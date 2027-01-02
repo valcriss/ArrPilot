@@ -151,3 +151,32 @@ owned by the runtime UID, separate from installation secrets; see
 the [observability guide](https://github.com/valcriss/ArrPilot/blob/main/docs/observability/README.md) for the token format,
 permissions, private scrape and aggregate limitations. The overlay adds
 no ports or networks.
+
+### Optional daily sealed backup
+
+Add `docker/production/compose.web-backup.example.yml` only after
+explicitly preparing the storage. In the existing backup mount,
+pre-create separate `daily/` and `journal/` directories, owned by
+UID/GID 10001, mode 0700. Do not mix with manual archives. Prepare a
+private regular archive-key file (0600 or 0400, runtime UID 10001, no
+links) containing an independent random 32-byte key encoded as 64
+lowercase hex digits; set `ARRPILOT_LIVE_BACKUP_KEY_HOST_FILE` in the
+Compose environment. The key must not reuse installation/session keys or
+the Prometheus bearer. Never log or share it.
+
+Cleartext scratch is a dedicated private tmpfs, no persistent fallback,
+bounded to 128 MiB in this example. Review database size, container
+memory and volume capacity before adjusting the bound. Insufficient
+space must result in failure, never deletion of foreign archives.
+The overlay adds no ports or networks, changes no memory limit, mounts
+the key file read-only and does not create host directories.
+
+The persisted installation timezone determines the 03:00 daily window
+and the existing durable journal limits attempts to three. Default
+retention is seven daily, four weekly, six monthly archives
+(`ARRPILOT_LIVE_BACKUP_KEEP_DAILY` 1–30, `..._WEEKLY` 1–12,
+`..._MONTHLY` 1–12). Invalid configuration blocks admission. A backup
+failure does not make other services unavailable. Use the offline
+recovery guide to verify and restore archives, not an HTTP/MCP action.
+Keep required historical keys and an off-server copy separately. The
+opt-in is not evidence of deployment acceptance.

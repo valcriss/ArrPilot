@@ -132,7 +132,7 @@ export async function readLocalMetricsTokenFile(path: string) {
 }
 export async function readProductionMetricsTokenFile(
   path: string,
-  keys: readonly [KeyObject, KeyObject],
+  keys: readonly [KeyObject, KeyObject, ...KeyObject[]],
 ) {
   return readMetricsTokenFile(path, keys);
 }

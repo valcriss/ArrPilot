@@ -95,3 +95,20 @@ sources, alertes et commandes ne déclenchent aucun appel Arr. Une
 sauvegarde non observée reste inconnue, un collecteur non activé ne
 vaut pas preuve de disponibilité. Aucune mise en route de sauvegarde
 ou de collecte, aucun changement de paramètre n'est possible ici.
+
+## Sauvegarde quotidienne activée explicitement
+
+Le runtime de production peut activer le même cycle de sauvegarde
+SQLite scellée via l'overlay indépendant
+`docker/production/compose.web-backup.example.yml` (voir les guides
+d'installation pour stockage, clé, limite mémoire et rétention).
+Ni le panneau santé ni Prometheus ne déclenchent de sauvegarde.
+Lorsque le cycle est activé, le rapport administrateur MFA sépare la
+date du dernier succès historique de la preuve d'intégrité actuelle
+de l'archive, indique les tentatives et le retard >48 h. Les mêmes
+agrégats protégés sont disponibles par bearer Prometheus :
+`arrpilot_backup_enabled`, `arrpilot_backup_archive_verified`,
+`arrpilot_backup_overdue` et, lorsqu'elle est observée,
+`arrpilot_backup_last_success_timestamp_seconds`. Une preuve absente
+ou modifiée n'est jamais un nouveau succès ; aucun nom ou chemin
+d'archive, aucune clé, aucun contenu de données n'est divulgué.

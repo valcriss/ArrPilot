@@ -1,0 +1,25 @@
+# Explicit optional overlay. Pre-create daily/ and journal/ as private 0700
+# directories owned by runtime UID 10001 in the existing backup volume.
+# The separate archive key is a service-owned private regular file.
+services:
+  arrpilot:
+    environment:
+      ARRPILOT_PRODUCTION_LIVE_BACKUP: "1"
+      ARRPILOT_LIVE_BACKUP_ARCHIVE_DIR: /app/backups/daily
+      ARRPILOT_LIVE_BACKUP_JOURNAL_FILE: /app/backups/journal/daily.sqlite
+      ARRPILOT_LIVE_BACKUP_SCRATCH_DIR: /run/arrpilot-live-backup
+      ARRPILOT_LIVE_BACKUP_KEY_FILE: /run/arrpilot-archive-key/key
+      ARRPILOT_LIVE_BACKUP_KEEP_DAILY: ${ARRPILOT_LIVE_BACKUP_KEEP_DAILY:-7}
+      ARRPILOT_LIVE_BACKUP_KEEP_WEEKLY: ${ARRPILOT_LIVE_BACKUP_KEEP_WEEKLY:-4}
+      ARRPILOT_LIVE_BACKUP_KEEP_MONTHLY: ${ARRPILOT_LIVE_BACKUP_KEEP_MONTHLY:-6}
+    volumes:
+      - type: bind
+        source: ${ARRPILOT_LIVE_BACKUP_KEY_HOST_FILE:?Specify a separate private archive key file}
+        target: /run/arrpilot-archive-key/key
+        read_only: true
+        bind:
+          create_host_path: false
+    # Deliberately bounded; larger databases need a reviewed memory/scratch
+    # budget. No plaintext fallback to the persistent backup volume.
+    tmpfs:
+      - /run/arrpilot-live-backup:rw,noexec,nosuid,nodev,size=128m,uid=10001,gid=10001,mode=0700

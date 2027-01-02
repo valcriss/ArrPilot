@@ -34,6 +34,10 @@ render() {
     ARRPILOT_PRODUCTION_TARGETED_SEARCH="${ARRPILOT_PRODUCTION_TARGETED_SEARCH:-0}" \
     ARRPILOT_PRODUCTION_RELEASE_GRAB="${ARRPILOT_PRODUCTION_RELEASE_GRAB:-0}" \
     ARRPILOT_METRICS_TOKEN_HOST_FILE="${ARRPILOT_METRICS_TOKEN_HOST_FILE-$scratch/metrics-token}" \
+    ARRPILOT_LIVE_BACKUP_KEY_HOST_FILE="${ARRPILOT_LIVE_BACKUP_KEY_HOST_FILE-$scratch/archive-key}" \
+    ARRPILOT_LIVE_BACKUP_KEEP_DAILY="${ARRPILOT_LIVE_BACKUP_KEEP_DAILY:-7}" \
+    ARRPILOT_LIVE_BACKUP_KEEP_WEEKLY="${ARRPILOT_LIVE_BACKUP_KEEP_WEEKLY:-4}" \
+    ARRPILOT_LIVE_BACKUP_KEEP_MONTHLY="${ARRPILOT_LIVE_BACKUP_KEEP_MONTHLY:-6}" \
     ARRPILOT_ENCRYPTION_KEY_PATH="$scratch/secrets/encryption_key" ARRPILOT_SESSION_SECRET_PATH="$scratch/secrets/session_secret" \
     "${base[@]}" "$@" config --format json
 }
@@ -71,6 +75,44 @@ if ARRPILOT_METRICS_TOKEN_HOST_FILE="" render "${metrics_overlay[@]}" >/dev/null
   exit 1
 fi
 test ! -e "$scratch/metrics-token"
+# Backup can be opted in separately or alongside metrics without changing
+# ports, networks, runtime user, existing storage, resource limits or edge.
+backup_overlay=(-f "$root/docker/secrets/docker-compose.secrets.yml" -f "$root/docker/traefik/docker-compose.traefik.yml" -f "$root/docker/production/compose.web-backup.example.yml")
+render "${backup_overlay[@]}" > "$scratch/backup.json"
+ARRPILOT_LIVE_BACKUP_KEEP_DAILY=9 render "${metrics_overlay[@]}" -f "$root/docker/production/compose.web-backup.example.yml" > "$scratch/backup-metrics.json"
+python3 - "$scratch/traefik.json" "$scratch/backup.json" "$scratch/metrics.json" "$scratch/backup-metrics.json" "$scratch/archive-key" <<'PYTHON'
+import json, sys
+base, backup, metrics, combined = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:5]]
+for expected, actual, daily in ((base, backup, "7"), (metrics, combined, "9")):
+    runtime = actual["services"]["arrpilot"]
+    values = {
+      "ARRPILOT_PRODUCTION_LIVE_BACKUP": "1",
+      "ARRPILOT_LIVE_BACKUP_ARCHIVE_DIR": "/app/backups/daily",
+      "ARRPILOT_LIVE_BACKUP_JOURNAL_FILE": "/app/backups/journal/daily.sqlite",
+      "ARRPILOT_LIVE_BACKUP_SCRATCH_DIR": "/run/arrpilot-live-backup",
+      "ARRPILOT_LIVE_BACKUP_KEY_FILE": "/run/arrpilot-archive-key/key",
+      "ARRPILOT_LIVE_BACKUP_KEEP_DAILY": daily,
+      "ARRPILOT_LIVE_BACKUP_KEEP_WEEKLY": "4",
+      "ARRPILOT_LIVE_BACKUP_KEEP_MONTHLY": "6",
+    }
+    for key,value in values.items():
+        assert runtime["environment"].pop(key) == value
+    mounts = [entry for entry in runtime["volumes"] if entry["target"] == "/run/arrpilot-archive-key/key"]
+    assert len(mounts) == 1
+    assert mounts[0]["type"] == "bind" and mounts[0]["source"] == sys.argv[5]
+    assert mounts[0]["read_only"] is True and mounts[0].get("bind", {}).get("create_host_path", False) is False
+    runtime["volumes"].remove(mounts[0])
+    scratch = [entry for entry in runtime["tmpfs"] if entry.split(":",1)[0] == "/run/arrpilot-live-backup"]
+    assert len(scratch) == 1
+    assert set(scratch[0].split(":",1)[1].split(",")) == {"rw","noexec","nosuid","nodev","size=128m","uid=10001","gid=10001","mode=0700"}
+    runtime["tmpfs"].remove(scratch[0])
+    assert actual == expected
+PYTHON
+if ARRPILOT_LIVE_BACKUP_KEY_HOST_FILE="" render "${backup_overlay[@]}" >/dev/null 2>&1; then
+  echo "Missing private archive key unexpectedly rendered." >&2
+  exit 1
+fi
+test ! -e "$scratch/archive-key"
 # The source overlay independently opts in to the collector and qualified Web singleton additions.
 source_overlay=(-f "$root/docker/secrets/docker-compose.secrets.yml" -f "$root/docker/traefik/docker-compose.traefik.yml" -f "$root/docker/production/docker-compose.arr-network.yml" -f "$root/docker/production/compose.web-sources.example.yml")
 render "${source_overlay[@]}" > "$scratch/source-off.json"

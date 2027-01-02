@@ -10,6 +10,17 @@ const backupStates = [
   "missing-or-changed",
 ] as const;
 type BackupState = (typeof backupStates)[number];
+const archiveEvidenceStates = [
+  "unknown",
+  "verified",
+  "missing-or-changed",
+] as const;
+type BackupEvidence = {
+  archive: (typeof archiveEvidenceStates)[number];
+  lastSuccessAtMs: number | null;
+  overdue: boolean;
+  attemptsToday: number;
+};
 const sourceStates = [
   "operational",
   "degraded",
@@ -34,6 +45,7 @@ type Report = {
   collector: Loop;
   mcpAvailable: boolean;
   backup: BackupState;
+  backupEvidence?: BackupEvidence;
 };
 function record(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value))
@@ -82,6 +94,35 @@ export function readProductionSystemHealthPanel(value: unknown): Report {
     !backupStates.includes(backup as BackupState)
   )
     throw Error("Invalid system health status");
+  let backupEvidence: BackupEvidence | undefined;
+  if (runtime.backup !== undefined) {
+    const details = record(runtime.backup),
+      archive = details.archiveEvidence,
+      lastSuccessAtMs =
+        details.lastSuccessAtMs === null
+          ? null
+          : count(details.lastSuccessAtMs),
+      attemptsToday = count(details.attemptsToday);
+    if (
+      details.enabled !== true ||
+      details.state !== backup ||
+      !archiveEvidenceStates.includes(archive as BackupEvidence["archive"]) ||
+      (lastSuccessAtMs !== null &&
+        (lastSuccessAtMs === 0 || lastSuccessAtMs > 8_640_000_000_000_000)) ||
+      attemptsToday > 3 ||
+      (archive === "verified" && lastSuccessAtMs === null) ||
+      (backup === "verified" && archive !== "verified")
+    )
+      throw Error("Invalid backup evidence");
+    backupEvidence = {
+      archive: archive as BackupEvidence["archive"],
+      lastSuccessAtMs,
+      attemptsToday,
+      overdue: flag(details.overdue),
+    };
+  } else if (backup !== "unknown") {
+    throw Error("Missing backup evidence");
+  }
   return {
     observedAtMs,
     uptimeSeconds: count(process.uptimeSeconds),
@@ -98,6 +139,7 @@ export function readProductionSystemHealthPanel(value: unknown): Report {
     collector: loop(runtime.collector),
     mcpAvailable: flag(runtime.mcpAvailable),
     backup: backup as BackupState,
+    ...(backupEvidence ? { backupEvidence } : {}),
   };
 }
 type State =
@@ -152,6 +194,15 @@ export function ProductionSystemHealthPanel({ locale }: { locale: Locale }) {
     maintenance: text("En maintenance", "In maintenance"),
     unknown: text("État inconnu", "Unknown state"),
   };
+  const archiveLabels: Record<BackupEvidence["archive"], string> = {
+    unknown: text("Non vérifiée", "Unverified"),
+    verified: text("Vérifiée", "Verified"),
+    "missing-or-changed": text("Absente ou modifiée", "Missing or changed"),
+  };
+  const time = new Intl.DateTimeFormat(locale, {
+    dateStyle: "short",
+    timeStyle: "short",
+  });
   const backupLabels: Record<BackupState, string> = {
     unknown: text("Inconnu / non activé", "Unknown / not enabled"),
     pending: text("En attente", "Pending"),
@@ -281,10 +332,63 @@ export function ProductionSystemHealthPanel({ locale }: { locale: Locale }) {
                         : ""
                   }
                 >
-                  {backupLabels[state.report.backup]}
+                  {state.report.backup === "unknown" &&
+                  state.report.backupEvidence
+                    ? text("En attente de preuve", "Awaiting evidence")
+                    : backupLabels[state.report.backup]}
                 </StatusBadge>
               </dd>
             </div>
+            {state.report.backupEvidence && (
+              <>
+                <div className="line">
+                  <dt>
+                    {text(
+                      "Preuve actuelle de l’archive",
+                      "Current archive evidence",
+                    )}
+                  </dt>
+                  <dd>{archiveLabels[state.report.backupEvidence.archive]}</dd>
+                </div>
+                <div className="line">
+                  <dt>
+                    {text(
+                      "Dernière sauvegarde réussie",
+                      "Last successful backup",
+                    )}
+                  </dt>
+                  <dd>
+                    {state.report.backupEvidence.lastSuccessAtMs === null ? (
+                      text("Aucune preuve", "No evidence")
+                    ) : (
+                      <time
+                        dateTime={new Date(
+                          state.report.backupEvidence.lastSuccessAtMs,
+                        ).toISOString()}
+                      >
+                        {time.format(
+                          state.report.backupEvidence.lastSuccessAtMs,
+                        )}
+                      </time>
+                    )}
+                  </dd>
+                </div>
+                <div className="line">
+                  <dt>{text("Tentatives aujourd’hui", "Attempts today")}</dt>
+                  <dd>{state.report.backupEvidence.attemptsToday} / 3</dd>
+                </div>
+                {state.report.backupEvidence.overdue && (
+                  <div className="line">
+                    <dt>{text("Retard de sauvegarde", "Backup overdue")}</dt>
+                    <dd>
+                      <StatusBadge tone="warn">
+                        {text("Plus de 48 h", "Over 48 h")}
+                      </StatusBadge>
+                    </dd>
+                  </div>
+                )}
+              </>
+            )}
           </dl>
         </>
       )}

@@ -59,6 +59,10 @@ const key = createSecretKey(Buffer.alloc(32, 11));
 const vault = { open: vi.fn(), seal: vi.fn() };
 const lease = {
   status: "verified",
+  settings: { locale: "fr", timeZone: "Europe/Paris" },
+  validateLiveBackup: vi.fn(),
+  runLiveDailyBackup: vi.fn(),
+  recordBackupNotifications: vi.fn(),
   release: vi.fn(async () => {}),
   readInstallationAdmission: vi.fn(async () => ready),
   readLocalReadiness: vi.fn(async () => true),
@@ -804,6 +808,151 @@ test("administrator system health is independent of pinned sources and optional 
       }),
     ).toBeNull();
     expect(lease.readLocalSystemHealth).toHaveBeenCalledOnce();
+  } finally {
+    await runtime.close();
+  }
+});
+
+test("production daily backup validates durable storage before a single independent monitor and drains before lease release", async () => {
+  const values = {
+    ...env,
+    ARRPILOT_DATA_PATH: "/app/data",
+    ARRPILOT_BACKUP_PATH: "/app/backups",
+    ARRPILOT_PRODUCTION_LIVE_BACKUP: "1",
+    ARRPILOT_LIVE_BACKUP_ARCHIVE_DIR: "/app/backups/daily",
+    ARRPILOT_LIVE_BACKUP_JOURNAL_FILE: "/app/backups/journal/daily.sqlite",
+    ARRPILOT_LIVE_BACKUP_SCRATCH_DIR: "/run/arrpilot-live-backup",
+    ARRPILOT_LIVE_BACKUP_KEY_FILE: "/run/archive-key/key",
+  };
+  const admission = {
+    origin,
+    databaseFile: "/fixture/database",
+    createVault: () => vault,
+    browserCookieKey: () => key,
+  };
+  await expect(assembleProductionWebRuntime(values)).rejects.toThrow(
+    "installation admission blocked",
+  );
+  expect(mock.acquire).not.toHaveBeenCalled();
+  const liveBackup = {
+    archives: values.ARRPILOT_LIVE_BACKUP_ARCHIVE_DIR,
+    journal: values.ARRPILOT_LIVE_BACKUP_JOURNAL_FILE,
+    scratch: values.ARRPILOT_LIVE_BACKUP_SCRATCH_DIR,
+    retention: { daily: 7, weekly: 4, monthly: 6 },
+    loadArchiveKey: () => key,
+  };
+  mock.preflight.mockResolvedValue({ ...admission, liveBackup });
+  await expect(assembleProductionWebRuntime(env)).rejects.toThrow(
+    "installation admission blocked",
+  );
+  expect(mock.acquire).not.toHaveBeenCalled();
+  const close = vi.fn(async () => {});
+  const snapshot = vi.fn(() => ({
+    installed: true,
+    running: false,
+    lastStartedAtMs: null,
+    lastFinishedAtMs: null,
+    lastDurationMs: null,
+    lastOutcome: null,
+    nextDueAtMs: null,
+  }));
+  let cycle: ((signal: AbortSignal) => Promise<unknown>) | undefined;
+  const schedule = vi.fn(
+    (callback: (signal: AbortSignal) => Promise<unknown>) => {
+      cycle = callback;
+      return { available: () => true, close, snapshot };
+    },
+  );
+  const deps = { scheduleBackup: schedule };
+  lease.validateLiveBackup.mockResolvedValueOnce(false);
+  await expect(
+    assembleProductionWebRuntime(values, undefined, deps),
+  ).rejects.toThrow("Production live backup configuration blocked");
+  expect(schedule).not.toHaveBeenCalled();
+  expect(mock.routes).not.toHaveBeenCalled();
+  expect(lease.release).toHaveBeenCalledOnce();
+  lease.validateLiveBackup.mockResolvedValueOnce(true);
+  const runtime = await assembleProductionWebRuntime(values, undefined, deps);
+  try {
+    expect(runtime.config.liveBackupEnabled).toBe(true);
+    expect(runtime.releaseReady).toBe(false);
+    expect(schedule).toHaveBeenCalledOnce();
+    expect(schedule).toHaveBeenCalledWith(expect.any(Function), 60000);
+    expect(lease.validateLiveBackup).toHaveBeenLastCalledWith({
+      archives: liveBackup.archives,
+      scratch: liveBackup.scratch,
+      journal: liveBackup.journal,
+      timeZone: "Europe/Paris",
+      retention: liveBackup.retention,
+    });
+    expect(lease.runLiveDailyBackup).not.toHaveBeenCalled();
+    const status = {
+      enabled: true,
+      state: "verified",
+      archiveEvidence: "verified",
+      lastSuccessAtMs: 1800000000000,
+      lastAttemptAtMs: 1800000000000,
+      attemptsToday: 1,
+      overdue: false,
+    };
+    lease.runLiveDailyBackup.mockResolvedValueOnce(status);
+    await cycle!(new AbortController().signal);
+    expect(lease.runLiveDailyBackup).toHaveBeenCalledWith({
+      ...liveBackup,
+      timeZone: "Europe/Paris",
+      loadVault: expect.any(Function),
+      verifyExistingArchive: true,
+    });
+    expect(lease.recordBackupNotifications).toHaveBeenCalledWith(status);
+    const options = mock.routes.mock.calls[0]![0] as Parameters<
+      typeof createLocalWebLoginRoutes
+    >[0];
+    lease.readLocalSystemHealth.mockResolvedValueOnce({
+      observedAtMs: 1800000000000,
+      database: {
+        journalMode: "wal",
+        allocatedBytes: 8192,
+        reusableBytes: 4096,
+        schemaMigrations: 10,
+      },
+      sources: {
+        enabled: 0,
+        drafts: 0,
+        operational: 0,
+        degraded: 0,
+        unavailable: 0,
+        maintenance: 0,
+        unknown: 0,
+      },
+      scheduler: { enabledRules: 0, suspendedRules: 0, claimedRuns: 0 },
+      activeAlerts: 0,
+      unresolvedCommands: 0,
+    });
+    const report = await options.privateSystemHealth!("admin", token, {
+      signal: new AbortController().signal,
+      stillSignedIn: async () => true,
+    });
+    expect(report?.runtime).toMatchObject({
+      backupStatus: "verified",
+      backup: status,
+    });
+    expect(mock.active).not.toHaveBeenCalled();
+    expect(await options.privateReadiness!()).toBe(false);
+    // Shutdown drains the actual monitor before releasing the SQLite lease.
+    let finish!: () => void;
+    close.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const stopping = runtime.close();
+    await Promise.resolve();
+    expect(close).toHaveBeenCalledOnce();
+    expect(lease.release).toHaveBeenCalledTimes(1);
+    finish();
+    await stopping;
+    expect(lease.release).toHaveBeenCalledTimes(2);
   } finally {
     await runtime.close();
   }

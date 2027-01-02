@@ -24,6 +24,7 @@ test("production runtime declaration separates the internal listener from host p
     language: "fr",
     logLevel: "info",
     metricsEnabled: false,
+    liveBackupEnabled: false,
     releaseReady: false,
   });
   expect(JSON.stringify(result)).not.toContain(env.ARRPILOT_ENCRYPTION_KEY);
@@ -673,6 +674,31 @@ test("production metrics require explicit dedicated canonical file and do not ex
       ARRPILOT_METRICS_ENABLED: "true",
       ARRPILOT_METRICS_TOKEN_FILE: path,
     })),
+  ])
+    expect(readProductionWebRuntimeConfig(invalid)).toBeNull();
+});
+
+test("production live backup requires explicit complete declaration and returns no private paths", () => {
+  const values = {
+    ...env,
+    ARRPILOT_PRODUCTION_LIVE_BACKUP: "1",
+    ARRPILOT_LIVE_BACKUP_ARCHIVE_DIR: "/app/backups/daily",
+    ARRPILOT_LIVE_BACKUP_JOURNAL_FILE: "/app/backups/journal/daily.sqlite",
+    ARRPILOT_LIVE_BACKUP_SCRATCH_DIR: "/run/arrpilot-live-backup",
+    ARRPILOT_LIVE_BACKUP_KEY_FILE: "/run/arrpilot-archive-key/key",
+  };
+  const admitted = readProductionWebRuntimeConfig(values);
+  expect(admitted).toMatchObject({
+    liveBackupEnabled: true,
+    releaseReady: false,
+  });
+  expect(JSON.stringify(admitted)).not.toContain("/run/arrpilot");
+  for (const invalid of [
+    { ...values, ARRPILOT_PRODUCTION_LIVE_BACKUP: "0" },
+    { ...env, ARRPILOT_PRODUCTION_LIVE_BACKUP: "1" },
+    { ...values, ARRPILOT_LIVE_BACKUP_KEEP_WEEKLY: "13" },
+    { ...values, ARRPILOT_LIVE_BACKUP_SCRATCH_DIR: "/app/data/scratch" },
+    { ...values, ARRPILOT_LIVE_BACKUP: "1" },
   ])
     expect(readProductionWebRuntimeConfig(invalid)).toBeNull();
 });

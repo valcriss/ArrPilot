@@ -1,4 +1,8 @@
 import { createLocalMetricsReader } from "./local-metrics.js";
+import {
+  createLiveBackupMonitor,
+  unknownLiveBackupStatus,
+} from "./live-backup-monitor.js";
 import { createPrivateSystemHealth } from "./private-system-health.js";
 import { createProductionObservationCycle } from "./production-observation-cycle.js";
 import { startSchedulerLoop } from "./scheduled-search-loop.js";
@@ -69,6 +73,7 @@ export async function assembleProductionWebRuntime(
   signal?: AbortSignal,
   dependencies: Readonly<{
     scheduleObservations?: typeof startSchedulerLoop;
+    scheduleBackup?: typeof startSchedulerLoop;
     /** Internal read-transport qualification seam. Never supplied from
      * request data or environment; normal runtime uses its verified channel. */
     connectPrivateArrRead?: import("./verified-arr-status.js").VerifiedArrConnect;
@@ -107,7 +112,8 @@ export async function assembleProductionWebRuntime(
     !admission ||
     signal?.aborted ||
     admission.origin !== config.origin ||
-    config.metricsEnabled !== !!admission.metricsAuthorize
+    config.metricsEnabled !== !!admission.metricsAuthorize ||
+    config.liveBackupEnabled !== !!admission.liveBackup
   )
     throw new Error("Production Web installation admission blocked");
   const vault = admission.createVault();
@@ -151,6 +157,11 @@ export async function assembleProductionWebRuntime(
   let oauth:
     Awaited<ReturnType<typeof assembleProductionOAuthRuntime>> | undefined;
   let observationLoop: ReturnType<typeof startSchedulerLoop> | undefined;
+  let backupMonitor: ReturnType<typeof createLiveBackupMonitor> | undefined;
+  const readBackup = () =>
+    backupMonitor?.read() ??
+    (admission.liveBackup ? unknownLiveBackupStatus() : undefined);
+
   let closing: Promise<void> | undefined;
   const verifiedSessions = new Map<string, string | null>();
   const operations = createBoundedSerialOperationQueue();
@@ -168,6 +179,8 @@ export async function assembleProductionWebRuntime(
       signal?.removeEventListener("abort", stop);
       verifiedSessions.clear();
       try {
+        // Drain the independent SQLite backup lease before any teardown.
+        await backupMonitor?.close();
         oauth?.close();
         await observationLoop?.close();
         firstFactor?.close();
@@ -228,6 +241,33 @@ export async function assembleProductionWebRuntime(
       throw new Error(
         "Production Web requires offline administrator and MFA setup",
       );
+    const backup = admission.liveBackup;
+    const timeZone = lease.settings?.timeZone;
+    const backupConfig =
+      backup && timeZone
+        ? { ...backup, timeZone, loadVault: () => vault }
+        : undefined;
+    if (backup && !backupConfig)
+      throw new Error("Production live backup configuration blocked");
+    if (backupConfig) {
+      // The durable validator additionally checks distinct directory
+      // identities, tmpfs and an existing journal's owned SQLite header.
+      // No archive, timer or listener is created until it succeeds.
+      try {
+        if (
+          !(await lease.validateLiveBackup({
+            archives: backupConfig.archives,
+            scratch: backupConfig.scratch,
+            journal: backupConfig.journal,
+            timeZone: backupConfig.timeZone,
+            retention: backupConfig.retention,
+          }))
+        )
+          throw Error("Invalid backup storage");
+      } catch {
+        throw new Error("Production live backup configuration blocked");
+      }
+    }
     const page = await loadLocalWebPreviewBundle();
     if (page.html.split("data-packaged-preview>").length !== 2)
       throw new Error("Production Web bundle admission blocked");
@@ -678,6 +718,7 @@ export async function assembleProductionWebRuntime(
       ? createLocalMetricsReader(lease, {
           scheduler: () => undefined,
           collector: () => observationLoop?.snapshot(),
+          backup: readBackup,
         })
       : undefined;
     // Session revalidation itself uses the serial installation queue.
@@ -693,6 +734,7 @@ export async function assembleProductionWebRuntime(
         scheduler: () => undefined,
         collector: () => observationLoop?.snapshot(),
         mcpAvailable: () => oauth !== undefined && !closing && !signal?.aborted,
+        backup: readBackup,
       },
     );
     const webHandler = createLocalWebLoginRoutes({
@@ -1097,6 +1139,15 @@ export async function assembleProductionWebRuntime(
       observationLoop = (
         dependencies.scheduleObservations ?? startSchedulerLoop
       )(cycle, 60_000);
+    }
+    if (backupConfig) {
+      if (closing || signal?.aborted)
+        throw new Error("Production Web admission cancelled");
+      backupMonitor = createLiveBackupMonitor(
+        lease,
+        backupConfig,
+        dependencies.scheduleBackup ?? startSchedulerLoop,
+      );
     }
     signal?.addEventListener("abort", stop, { once: true });
     if (signal?.aborted || closing)

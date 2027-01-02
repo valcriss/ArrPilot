@@ -151,3 +151,36 @@ un fichier privé pour l'UID du service, distinct des clés de l'installation ;
 consulter le [guide de supervision](https://github.com/valcriss/ArrPilot/blob/main/docs/observability/README.md) pour le
 format, les permissions, le scrape privé et les limites des agrégats.
 L'overlay n'ajoute aucun port ni réseau.
+
+### Sauvegarde quotidienne scellée (option indépendante)
+
+Ajouter `docker/production/compose.web-backup.example.yml` uniquement
+après avoir préparé le stockage et choisi de l'activer. L'overlay utilise le
+volume de sauvegarde existant : créer au préalable les sous-répertoires
+`daily/` et `journal/` détenus par UID/GID 10001 en mode 0700,
+distincts l'un de l'autre. Ne pas réutiliser un répertoire d'archives
+manuelles. Préparer séparément un fichier régulier privé (0600 ou 0400,
+service UID 10001, pas de lien) avec une clé d'archive aléatoire indépendante
+de 32 octets représentés par 64 caractères hexadécimaux minuscules.
+L'indiquer par `ARRPILOT_LIVE_BACKUP_KEY_HOST_FILE` dans l'environnement
+Compose. Ne jamais journaliser ou partager cette clé, ni réutiliser les
+clés d'installation, de session ou le bearer Prometheus.
+
+Le stockage temporaire du contenu en clair est un tmpfs privé sans
+repli persistant, plafonné à 128 Mio dans cet exemple. Évaluer la taille
+de la base, la marge mémoire du conteneur et le volume disponible avant
+d'adapter la capacité ; une capacité insuffisante doit rester un échec,
+jamais une suppression d'archives étrangères. L'overlay ne change ni
+ports, ni réseau, ni plafond mémoire du runtime. La clé est montée en
+lecture seule et aucune création de répertoire implicite n'est permise.
+
+La fenêtre quotidienne est 03 h dans le fuseau enregistré de
+l'installation, au plus trois tentatives ; rétention par défaut
+7 quotidiennes / 4 hebdomadaires / 6 mensuelles (variables
+`ARRPILOT_LIVE_BACKUP_KEEP_DAILY` 1–30, `..._WEEKLY` 1–12,
+`..._MONTHLY` 1–12). Une configuration invalide bloque l'admission.
+Une sauvegarde ratée ne rend pas les autres services indisponibles.
+Restaurer et qualifier hors ligne selon le guide de récupération, jamais
+automatiquement via HTTP/MCP. Conserver les clés historiques
+nécessaires et une copie hors serveur. Pas de preuve de recette réelle
+par la seule activation de cette option.

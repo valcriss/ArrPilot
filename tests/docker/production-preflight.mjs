@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -61,6 +62,64 @@ try {
   assert.equal(preflight({}, 3).checks.secretSeparation, "same-material");
   assert.deepEqual(await readdir(data), []);
   assert.deepEqual(await readdir(backup), []);
+  // The actual final image runs non-root with a private tmpfs. This checks
+  // optional production backup admission on both native architectures,
+  // using only disposable paths and independent fictional secrets.
+  await writeFile(session, "cd".repeat(32));
+  const archives = join(backup, "daily"),
+    journalDir = join(backup, "journal"),
+    scratch = join(dir, "scratch"),
+    archiveKey = join(dir, "archive-key"),
+    metricsToken = join(dir, "metrics");
+  await Promise.all(
+    [archives, journalDir, scratch].map((path) => mkdir(path, { mode: 0o700 })),
+  );
+  await writeFile(archiveKey, "71".repeat(32), { mode: 0o600 });
+  const daily = {
+    ARRPILOT_PRODUCTION_LIVE_BACKUP: "1",
+    ARRPILOT_LIVE_BACKUP_ARCHIVE_DIR: archives,
+    ARRPILOT_LIVE_BACKUP_JOURNAL_FILE: join(journalDir, "daily.sqlite"),
+    ARRPILOT_LIVE_BACKUP_SCRATCH_DIR: scratch,
+    ARRPILOT_LIVE_BACKUP_KEY_FILE: archiveKey,
+  };
+  const admitted = preflight(daily, 0);
+  assert.equal(
+    admitted.checks.liveBackup,
+    "private-storage-and-distinct-key-validated",
+  );
+  assert.ok(!JSON.stringify(admitted).includes(dir));
+  assert.ok(!JSON.stringify(admitted).includes("71".repeat(32)));
+  await writeFile(
+    metricsToken,
+    "mtr1_" + Buffer.alloc(32, 0x71).toString("base64url"),
+    { mode: 0o600 },
+  );
+  const withMetrics = {
+    ...daily,
+    ARRPILOT_METRICS_ENABLED: "true",
+    ARRPILOT_METRICS_TOKEN_FILE: metricsToken,
+  };
+  assert.equal(
+    preflight(withMetrics, 3).checks.metricsToken,
+    "invalid-or-inaccessible",
+  );
+  await writeFile(
+    metricsToken,
+    "mtr1_" + Buffer.alloc(32, 0x72).toString("base64url"),
+  );
+  assert.equal(
+    preflight(withMetrics, 0).checks.metricsToken,
+    "private-distinct-file-validated",
+  );
+  await writeFile(archiveKey, "ab".repeat(32));
+  assert.equal(
+    preflight(daily, 3).checks.liveBackup,
+    "invalid-or-inaccessible",
+  );
+  assert.deepEqual(await readdir(archives), []);
+  assert.deepEqual(await readdir(journalDir), []);
+  assert.deepEqual(await readdir(scratch), []);
+  assert.deepEqual(await readdir(data), []);
 } finally {
   await rm(dir, { recursive: true, force: true });
 }
