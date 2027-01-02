@@ -32,8 +32,10 @@ uses the same results, identifiers and warnings.
 Ce jalon couvre la sélection sur données fictives uniquement (MCP-005 ;
 une partie de AC-15-02 et AC-15-03). Il ne valide ni une ressource MCP Apps
 dans un hôte, ni OAuth, ni une action sur un média. Les captures desktop et
-mobile sont disponibles dans l’artefact CI `arrpilot-web-previews`.
+mobile sont disponibles dans les artefacts CI `arrpilot-web-previews-chromium`
+et `arrpilot-web-previews-chromium-mobile`.
 
 **EN:** This milestone covers fixture-based selection only. It does not
 validate an MCP Apps host resource, OAuth or any media action. Desktop and
-mobile screenshots are included in the `arrpilot-web-previews` CI artifact.
+mobile screenshots are included in the `arrpilot-web-previews-chromium`
+and `arrpilot-web-previews-chromium-mobile` CI artifacts.

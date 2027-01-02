@@ -62,13 +62,18 @@ export type ProductionAdmittedScope =
   | "media:add"
   | "series:add"
   | "downloads:write"
-  | "release:grab";
+  | "release:grab"
+  | "monitoring:bulk"
+  | "media:bulk"
+  | "series:bulk";
 export function productionAdmittedScopes(
   enablePreferenceWrite = false,
   enableMonitoringWrite = false,
   enableAdditionWrite = false,
   enableTargetedSearchWrite = false,
   enableReleaseGrabWrite = false,
+  enableMonitoringBulk = false,
+  enableAdditionBulk = false,
 ): readonly ProductionAdmittedScope[] {
   return [
     ...productionAdmittedReadScopes,
@@ -77,6 +82,12 @@ export function productionAdmittedScopes(
     ...(enableAdditionWrite ? (["media:add", "series:add"] as const) : []),
     ...(enableTargetedSearchWrite ? ["downloads:write" as const] : []),
     ...(enableReleaseGrabWrite ? ["release:grab" as const] : []),
+    ...(enableMonitoringWrite && enableMonitoringBulk
+      ? ["monitoring:bulk" as const]
+      : []),
+    ...(enableAdditionWrite && enableAdditionBulk
+      ? (["media:bulk", "series:bulk"] as const)
+      : []),
   ];
 }
 export function parseAdmittedProductionScopes(
@@ -86,6 +97,8 @@ export function parseAdmittedProductionScopes(
   enableAdditionWrite = false,
   enableTargetedSearchWrite = false,
   enableReleaseGrabWrite = false,
+  enableMonitoringBulk = false,
+  enableAdditionBulk = false,
 ): readonly ProductionAdmittedScope[] | null {
   const scopes = parseProductionOAuthGrantScopes(
     value,
@@ -94,6 +107,8 @@ export function parseAdmittedProductionScopes(
     enableAdditionWrite,
     enableTargetedSearchWrite,
     enableReleaseGrabWrite,
+    enableMonitoringBulk,
+    enableAdditionBulk,
   );
   return scopes?.every((s) =>
     productionAdmittedScopes(
@@ -102,6 +117,8 @@ export function parseAdmittedProductionScopes(
       enableAdditionWrite,
       enableTargetedSearchWrite,
       enableReleaseGrabWrite,
+      enableMonitoringBulk,
+      enableAdditionBulk,
     ).includes(s as ProductionAdmittedScope),
   )
     ? (scopes as readonly ProductionAdmittedScope[])
@@ -123,4 +140,10 @@ export const productionScopeLabels: Readonly<
     "Saisir une release compatible précise après examen des doublons et confirmation explicite ; peut déclencher un téléchargement, aucun remplacement de fichier.",
   "monitoring:write":
     "Modifier la surveillance native d’un film ou d’un épisode précis, après aperçu et confirmation explicite ; aucune recherche ni téléchargement demandé",
+  "monitoring:bulk":
+    "Autoriser un groupe borné de films ou d’épisodes identifiés, avec aperçu complet, confirmation explicite et reçu par élément ; aucune recherche ni téléchargement.",
+  "media:bulk":
+    "Autoriser un groupe borné de films exacts dans les destinations approuvées, après examen complet et confirmation explicite ; aucun ajout implicite.",
+  "series:bulk":
+    "Autoriser un groupe borné de séries exactes non surveillées, après examen complet et confirmation explicite ; aucune recherche ni surveillance implicite.",
 });

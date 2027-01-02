@@ -282,8 +282,9 @@ export function createActiveSeriesAdditionExecution(
       >;
       token: NativeAdditionCredential;
     }) => Promise<T>,
+    childId?: string,
   ): Promise<T | typeof denied> {
-    const credential = nativeAdditionCredential(cap);
+    const credential = nativeAdditionCredential(cap, childId);
     if (
       !nativeQualified() ||
       !cap.actor ||
@@ -464,12 +465,11 @@ export function createActiveSeriesAdditionExecution(
     sweep();
     if (
       childId !== undefined &&
-      (batchPrepared.has(childId) ||
-        !(nativeAdditionCredential(cap) instanceof Uint8Array))
+      (batchPrepared.has(childId) || !nativeAdditionCredential(cap, childId))
     )
       return denied;
     const proofStamp = nativeAdditionCredentialStamp(
-      nativeAdditionCredential(cap),
+      nativeAdditionCredential(cap, childId),
     );
     if (!proofStamp) return denied;
     const { source, tvdbId, selection } = request.data;
@@ -561,6 +561,7 @@ export function createActiveSeriesAdditionExecution(
           authorization: "confirmation-required" as const,
         };
       },
+      childId,
     );
   }
   async function prepare(cap: AnySeriesAdditionCapability, raw: unknown) {
@@ -582,9 +583,9 @@ export function createActiveSeriesAdditionExecution(
     const q = seriesAdditionConfirmQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
-    const credential = nativeAdditionCredential(cap);
-    if (!credential || (batch && !(credential instanceof Uint8Array)))
-      return denied;
+    const childId = batch ? q.data.proof : undefined;
+    const credential = nativeAdditionCredential(cap, childId);
+    if (!credential) return denied;
     const proofStamp = nativeAdditionCredentialStamp(credential);
     const map = batch ? batchPrepared : prepared;
     const proof = map.get(q.data.proof);
@@ -625,13 +626,20 @@ export function createActiveSeriesAdditionExecution(
         );
         return coordinator(cap.actor, token, proof.intent);
       },
+      childId,
     );
   }
   async function observeBatchExisting(
     cap: AnySeriesAdditionCapability,
     raw: unknown,
+    childId?: string,
   ) {
-    if (!(nativeAdditionCredential(cap) instanceof Uint8Array)) return null;
+    const credential = nativeAdditionCredential(cap, childId);
+    if (
+      !credential ||
+      (childId === undefined && !(credential instanceof Uint8Array))
+    )
+      return null;
     const query = seriesAdditionPrepareQuery.safeParse(raw);
     if (!query.success) return null;
     const result = await withLive(
@@ -643,6 +651,7 @@ export function createActiveSeriesAdditionExecution(
           ? observed.nativeSeriesId
           : null;
       },
+      childId,
     );
     return typeof result === "number" ? result : null;
   }
@@ -653,11 +662,16 @@ export function createActiveSeriesAdditionExecution(
   function discardBatchChildren(ids: readonly string[]) {
     for (const id of ids) batchPrepared.delete(id);
   }
-  async function readReceipt(cap: AnySeriesAdditionCapability, raw: unknown) {
+  async function readReceipt(
+    cap: AnySeriesAdditionCapability,
+    raw: unknown,
+    childId?: string,
+  ) {
     const q = seriesAdditionReceiptQuery.safeParse(raw);
-    const credential = nativeAdditionCredential(cap);
+    const credential = nativeAdditionCredential(cap, childId);
     if (
       !q.success ||
+      (childId !== undefined && childId !== q.data.operationId) ||
       !cap.actor ||
       !cap.scope ||
       !credential ||

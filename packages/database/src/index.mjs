@@ -86,8 +86,12 @@ export async function createPasskeyRelyingParty(origin) {
 // MCP tool responses or exposed as a Web-session credential.
 export {
   isProductionNativeMonitoringAuthority,
+  isProductionNativeMonitoringGroupAuthority,
+  productionNativeMonitoringGroupBinding,
   productionNativeMonitoringStamp,
   isProductionNativeAdditionAuthority,
+  isProductionNativeAdditionGroupAuthority,
+  productionNativeAdditionGroupBinding,
   productionNativeAdditionStamp,
   isProductionNativeCommandAuthority,
   productionNativeCommandStamp,

@@ -13,9 +13,14 @@ import {
   isProductionNativeCommandAuthority,
   isProductionNativeMonitoringAuthority,
   productionNativeMonitoringStamp,
+  isProductionNativeMonitoringGroupAuthority,
+  productionNativeMonitoringGroupBinding,
   checkProductionNativeMonitoringAuthority,
   nativeMonitoringLedgerAttribution,
   isProductionNativeAdditionAuthority,
+  isProductionNativeAdditionGroupAuthority,
+  productionNativeAdditionGroupBinding,
+  productionNativeAdditionStamp,
   checkProductionNativeAdditionAuthority,
   nativeAdditionLedgerAttribution,
   productionOAuthGrantLifetimeMs as lifetime,
@@ -2131,4 +2136,230 @@ test("native command OAuth grants have independent scopes and immutable singleto
       ),
     /IMMUTABLE/,
   );
+});
+
+test("group qualifiers bind native authority to the exact grant, family, parent plan and one child without expanding singleton consent", async (t) => {
+  const f = await fixture(t);
+  const flags = { enableMonitoringWrite: true, enableAdditionWrite: true },
+    store = f.create({
+      ...flags,
+      enableMonitoringBulk: true,
+      enableAdditionBulk: true,
+    }),
+    disabled = f.create(flags),
+    activation = "11111111-1111-4111-8111-111111111112",
+    monitoringEpoch = "22222222-2222-4222-8222-222222222222",
+    additionEpoch = "33333333-3333-4333-8333-333333333333",
+    group = Object.freeze({
+      batchRef: "44444444-4444-4444-8444-444444444444",
+      planDigest: "a".repeat(64),
+      childId: "55555555-5555-4555-8555-555555555555",
+    }),
+    otherChild = "66666666-6666-4666-8666-666666666666";
+  f.sql((db) => {
+    db.prepare("INSERT INTO arr_movie_monitoring_grants VALUES(?,?,?,?,?)").run(
+      "owner",
+      sourceB,
+      activation,
+      monitoringEpoch,
+      start,
+    );
+    db.prepare("INSERT INTO arr_movie_addition_grants VALUES(?,?,?,?,?)").run(
+      "owner",
+      sourceB,
+      activation,
+      additionEpoch,
+      start,
+    );
+  });
+  const monitoringReview = await store.monitoringConsentRevision(
+      "owner",
+      sourceB,
+      digestA,
+    ),
+    additionReview = await store.additionConsentRevision(
+      "owner",
+      sourceB,
+      "movie-addition",
+      digestA,
+    );
+  assert.match(monitoringReview, /^[0-9a-f]{64}$/);
+  assert.match(additionReview, /^[0-9a-f]{64}$/);
+  const singleton = "library:read media:search monitoring:write media:add";
+  const activate = (id, scope, instance = store) =>
+    f.activate(
+      instance,
+      id,
+      chatgpt,
+      [sourceB],
+      digestA,
+      "owner",
+      scope,
+      { [sourceB]: monitoringReview },
+      { [sourceB]: additionReview },
+    );
+  assert.equal(await activate("single", singleton), true);
+  assert.equal(
+    await activate(
+      "disabled",
+      singleton + " monitoring:bulk media:bulk",
+      disabled,
+    ),
+    false,
+  );
+  assert.equal(
+    await activate("group", singleton + " monitoring:bulk media:bulk"),
+    true,
+  );
+  assert.equal(
+    await activate("movie-only-bulk", singleton + " media:bulk"),
+    true,
+  );
+  assert.deepEqual((await store.read(chatgpt, "group")).additionalScopes, [
+    "media:search",
+    "monitoring:write",
+    "media:add",
+    "monitoring:bulk",
+    "media:bulk",
+  ]);
+  const expiry = Math.floor(start / 1000) + 60,
+    signal = new globalThis.AbortController();
+  const monitoring = (id, child, instance = store) =>
+    instance.nativeMonitoringAuthority(
+      chatgpt,
+      id,
+      "owner",
+      sourceB,
+      "movie-monitoring",
+      expiry,
+      signal.signal,
+      child,
+    );
+  const addition = (id, child, instance = store) =>
+    instance.nativeAdditionAuthority(
+      chatgpt,
+      id,
+      "owner",
+      sourceB,
+      "movie-addition",
+      expiry,
+      signal.signal,
+      child,
+    );
+  assert.equal(monitoring("single", group), null);
+  assert.equal(addition("single", group), null);
+  assert.equal(monitoring("group", group, disabled), null);
+  assert.equal(addition("group", group, disabled), null);
+  assert.equal(monitoring("movie-only-bulk", group), null);
+  assert.ok(addition("movie-only-bulk", group));
+  for (const invalid of [
+    null,
+    {},
+    { ...group, extra: true },
+    { ...group, batchRef: group.childId },
+    { ...group, childId: "bad" },
+    { ...group, planDigest: "bad" },
+  ]) {
+    assert.equal(monitoring("group", invalid), null);
+    assert.equal(addition("group", invalid), null);
+  }
+  const m = monitoring("group", group),
+    a = addition("group", group),
+    mSingle = monitoring("group"),
+    aSingle = addition("group");
+  assert.ok(m && a && mSingle && aSingle);
+  assert.equal(isProductionNativeMonitoringGroupAuthority(m), true);
+  assert.equal(isProductionNativeAdditionGroupAuthority(a), true);
+  assert.equal(isProductionNativeMonitoringGroupAuthority(mSingle), false);
+  assert.equal(isProductionNativeAdditionGroupAuthority(aSingle), false);
+  assert.deepEqual(productionNativeMonitoringGroupBinding(m), group);
+  assert.deepEqual(productionNativeAdditionGroupBinding(a), group);
+  assert.notEqual(
+    productionNativeMonitoringStamp(m),
+    productionNativeMonitoringStamp(mSingle),
+  );
+  assert.notEqual(
+    productionNativeAdditionStamp(a),
+    productionNativeAdditionStamp(aSingle),
+  );
+  assert.equal(
+    productionNativeMonitoringStamp(m),
+    productionNativeMonitoringStamp(monitoring("group", group)),
+  );
+  assert.equal(
+    productionNativeAdditionStamp(a),
+    productionNativeAdditionStamp(addition("group", group)),
+  );
+  assert.notEqual(
+    productionNativeMonitoringStamp(m),
+    productionNativeMonitoringStamp(
+      monitoring("group", { ...group, planDigest: "b".repeat(64) }),
+    ),
+  );
+  assert.notEqual(
+    productionNativeAdditionStamp(a),
+    productionNativeAdditionStamp(
+      addition("group", {
+        ...group,
+        batchRef: "77777777-7777-4777-8777-777777777777",
+      }),
+    ),
+  );
+  const binding = (table, operation, epoch) =>
+    f.sql((db) => {
+      const row = db
+        .prepare(
+          "SELECT b.binding_revision FROM " +
+            table +
+            " b JOIN oauth_production_read_grants g ON g.grant_digest=b.grant_digest WHERE b.source_id=? ORDER BY g.grant_digest LIMIT 1",
+        )
+        .get(sourceB);
+      return {
+        actor: "owner",
+        source: sourceB,
+        operation,
+        revision: row.binding_revision,
+        activationId: activation,
+        writeEpoch: epoch,
+      };
+    });
+  const me = binding(
+      "oauth_prod_native_monitoring_bindings",
+      "movie-monitoring",
+      monitoringEpoch,
+    ),
+    ae = binding(
+      "oauth_prod_native_addition_bindings",
+      "movie-addition",
+      additionEpoch,
+    );
+  assert.equal(
+    f.sql((db) => checkProductionNativeMonitoringAuthority(m, db, me, start)),
+    true,
+  );
+  assert.equal(
+    f.sql((db) => checkProductionNativeAdditionAuthority(a, db, ae, start)),
+    true,
+  );
+  assert.ok(nativeMonitoringLedgerAttribution(m, me, group.childId));
+  assert.ok(nativeAdditionLedgerAttribution(a, ae, group.childId));
+  assert.equal(nativeMonitoringLedgerAttribution(m, me, otherChild), null);
+  assert.equal(nativeAdditionLedgerAttribution(a, ae, otherChild), null);
+  assert.ok(nativeMonitoringLedgerAttribution(mSingle, me, otherChild));
+  assert.ok(nativeAdditionLedgerAttribution(aSingle, ae, otherChild));
+  assert.equal(await store.revokeGrant(chatgpt, "group", "owner"), true);
+  assert.equal(
+    f.sql((db) => checkProductionNativeMonitoringAuthority(m, db, me, start)),
+    false,
+  );
+  assert.equal(
+    f.sql((db) => checkProductionNativeAdditionAuthority(a, db, ae, start)),
+    false,
+  );
+  assert.ok(nativeMonitoringLedgerAttribution(m, me, group.childId));
+  assert.ok(nativeAdditionLedgerAttribution(a, ae, group.childId));
+  assert.equal(monitoring("group", group), null);
+  assert.equal(addition("group", group), null);
+  disabled.close();
+  store.close();
 });

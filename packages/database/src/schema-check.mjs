@@ -2365,11 +2365,11 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     const scopeMigration = manifest.get(
-      "20261230020000_oauth_production_read_scope_sets",
+      "20270102062000_oauth_production_group_scope_capacity",
     );
     requireSchema(scopeMigration, "DATABASE_SCHEMA_LAYOUT");
     const scopeObjects = scopeMigration.sql
-      .split(/\n(?=CREATE |COMMIT;)/u)
+      .split(/\n(?=CREATE |INSERT |DROP |ALTER |COMMIT;)/u)
       .filter((part) => part.startsWith("CREATE "));
     const storedScopeObjects = db
       .prepare(

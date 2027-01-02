@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   isProductionNativeAdditionAuthority,
+  productionNativeAdditionGroupBinding,
   productionNativeAdditionStamp,
   type ProductionNativeAdditionAuthority,
 } from "@arrpilot/database";
@@ -28,13 +29,26 @@ type Existing = Readonly<{
 }>;
 export function nativeAdditionCredential(
   cap: Existing | ProductionNativeAdditionCapability,
+  groupChildId?: string,
 ): NativeAdditionCredential | null {
   if ("productionAuthority" in cap) {
-    return cap.channel === "mcp" &&
-      cap.sessionDigest === undefined &&
-      isProductionNativeAdditionAuthority(cap.productionAuthority)
-      ? cap.productionAuthority
-      : null;
+    if (
+      cap.channel !== "mcp" ||
+      cap.sessionDigest !== undefined ||
+      !isProductionNativeAdditionAuthority(cap.productionAuthority)
+    )
+      return null;
+    const group = productionNativeAdditionGroupBinding(cap.productionAuthority);
+    // Default callers are singleton paths. Only a trusted batch child path
+    // may pass its exact deterministic child ID; singleton grants cannot
+    // acquire batch authority by using the same scope or source.
+    if (
+      groupChildId === undefined
+        ? group !== null
+        : group?.childId !== groupChildId
+    )
+      return null;
+    return cap.productionAuthority;
   }
   return cap.sessionDigest instanceof Uint8Array &&
     cap.sessionDigest.byteLength === 32

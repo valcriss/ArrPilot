@@ -38,7 +38,7 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
       (additionalScopes !== undefined &&
         (!Array.isArray(additionalScopes) ||
           additionalScopes.length < 1 ||
-          additionalScopes.length > 17 ||
+          additionalScopes.length > 20 ||
           new Set(additionalScopes).size !== additionalScopes.length ||
           !additionalScopes.every((scope) =>
             [
@@ -59,6 +59,9 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
               "series:add",
               "downloads:write",
               "release:grab",
+              "monitoring:bulk",
+              "media:bulk",
+              "series:bulk",
             ].includes(scope),
           ) ||
           (additionalScopes.includes("preferences:write") &&
@@ -74,7 +77,13 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
               "preferences:read",
             ].every((scope) => additionalScopes.includes(scope))) ||
           (additionalScopes.includes("release:grab") &&
-            !additionalScopes.includes("releases:search")))) ||
+            !additionalScopes.includes("releases:search")) ||
+          (additionalScopes.includes("monitoring:bulk") &&
+            !additionalScopes.includes("monitoring:write")) ||
+          (additionalScopes.includes("media:bulk") &&
+            !additionalScopes.includes("media:add")) ||
+          (additionalScopes.includes("series:bulk") &&
+            !additionalScopes.includes("series:add")))) ||
       ![item.createdAtMs, item.refreshedAtMs, item.expiresAtMs].every(
         (time) =>
           typeof time === "number" &&
@@ -97,6 +106,26 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
   if (new Set(items.map((item) => item.id)).size !== items.length)
     throw Error("Invalid grant duplicates");
   return { items, truncated: value.truncated, csrf: value.csrf };
+}
+const productionWriteScopeLabels = new Set([
+  "preferences:write",
+  "monitoring:write",
+  "media:add",
+  "series:add",
+  "downloads:write",
+  "release:grab",
+  "monitoring:bulk",
+  "media:bulk",
+  "series:bulk",
+]);
+export function productionGrantHasLimitedWrite(
+  item: Pick<Grant, "additionalScopes">,
+) {
+  return (
+    item.additionalScopes?.some((scope) =>
+      productionWriteScopeLabels.has(scope),
+    ) ?? false
+  );
 }
 const labels = {
   "chatgpt-metadata": ["Document client ChatGPT", "ChatGPT client metadata"],
@@ -202,8 +231,11 @@ export function ProductionOAuthGrantsPanel({ locale }: { locale: Locale }) {
                 <strong>
                   {labels[item.clientKind][locale === "fr" ? 0 : 1]}
                 </strong>{" "}
-                · {copy("Lecture seule", "Read only")} · {item.sources.length}{" "}
-                {copy("source(s)", "source(s)")} ·{" "}
+                ·{" "}
+                {productionGrantHasLimitedWrite(item)
+                  ? copy("Écritures limitées", "Limited write")
+                  : copy("Lecture seule", "Read only")}{" "}
+                · {item.sources.length} {copy("source(s)", "source(s)")} ·{" "}
                 {[item.scope, ...(item.additionalScopes ?? [])].join(", ")} ·{" "}
                 {copy("Expire le", "Expires")}{" "}
                 <time dateTime={new Date(item.expiresAtMs).toISOString()}>

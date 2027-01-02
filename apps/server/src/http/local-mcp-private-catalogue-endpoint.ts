@@ -1,4 +1,8 @@
 import {
+  registerProductionNativeGroupTools,
+  type ProductionNativeGroup,
+} from "./production-native-group-tools.js";
+import {
   registerProductionNativeCommandTools,
   type ProductionNativeCommands,
 } from "./production-native-command-tools.js";
@@ -711,6 +715,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   productionNativeMonitoring?: ProductionNativeMonitoring;
   productionNativeAddition?: ProductionNativeAddition;
   productionNativeCommands?: ProductionNativeCommands;
+  productionNativeGroup?: ProductionNativeGroup;
   readCalendarPage?: ReadPage;
   listInstances?: ReturnType<typeof createProductionMcpInstanceList>;
   readEpisodes?: ReadEpisodes;
@@ -870,11 +875,19 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   if (
     (options.productionNativeMonitoring ||
       options.productionNativeAddition ||
-      options.productionNativeCommands) &&
+      options.productionNativeCommands ||
+      options.productionNativeGroup) &&
     (!options.productionScopeGating ||
       options.originMode !== "trusted-https-edge")
   )
     throw new Error("Production native monitoring endpoint unavailable");
+  if (
+    (options.productionNativeGroup?.monitoring &&
+      !options.productionNativeMonitoring) ||
+    (options.productionNativeGroup?.addition &&
+      !options.productionNativeAddition)
+  )
+    throw new Error("Production native group prerequisites unavailable");
   const libraryAppHtml = options.libraryOverview
     ? loadLibraryOverviewApp()
     : null;
@@ -1011,6 +1024,16 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           server,
           authInfo,
           options.productionNativeCommands,
+        );
+      if (
+        authInfo &&
+        options.productionScopeGating &&
+        options.productionNativeGroup
+      )
+        registerProductionNativeGroupTools(
+          server,
+          authInfo,
+          options.productionNativeGroup,
         );
       const calendarReadError = () => ({
         isError: true as const,
@@ -7910,6 +7933,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         options.productionNativeCommands?.targeted === true,
       enableReleaseGrabWrite:
         options.productionNativeCommands?.releaseGrab === true,
+      enableMonitoringBulk: options.productionNativeGroup?.monitoring === true,
+      enableAdditionBulk: options.productionNativeGroup?.addition === true,
       enableTargetedSearch:
         options.executeTargetedSearch !== undefined &&
         options.readPersonalPreference !== undefined,

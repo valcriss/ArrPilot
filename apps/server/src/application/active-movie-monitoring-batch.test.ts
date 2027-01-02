@@ -612,3 +612,45 @@ test("bounded group child retains exact custom role proof inside deadline; wrong
   });
   expect(f.executeBatchChild).toHaveBeenCalledTimes(2);
 });
+
+test("the trusted access seam receives the same exact parent and deterministic child through prepare, execute and recovered receipts", async () => {
+  const f = fixture();
+  const captured: Parameters<MovieMonitoringBatchAccess>[2][] = [];
+  const access: MovieMonitoringBatchAccess = async (source, work, child) => {
+    captured.push(child);
+    return f.access(source, work, child);
+  };
+  const reviewed = await f.batch.prepare(principal, plan, access);
+  if (reviewed.state !== "batch-review") throw Error("review required");
+  const expected = plan.items.map((_, i) => ({
+    batchRef: reviewed.batchRef,
+    planDigest: reviewed.planDigest,
+    childId: movieMonitoringBatchChildId(reviewed.batchRef, plan, i),
+  }));
+  expect(captured).toEqual(expected);
+  captured.length = 0;
+  f.executeBatchChild.mockResolvedValue({ state: "not-submitted" });
+  await f.batch.execute(
+    principal,
+    { batchRef: reviewed.batchRef, planDigest: reviewed.planDigest },
+    access,
+  );
+  expect(captured).toEqual(expected);
+  captured.length = 0;
+  const recovered = fixture();
+  const recoveredAccess: MovieMonitoringBatchAccess = async (
+    source,
+    work,
+    child,
+  ) => {
+    captured.push(child);
+    return recovered.access(source, work, child);
+  };
+  await recovered.batch.readReceipts(
+    principal,
+    { plan, batchRef: reviewed.batchRef },
+    recoveredAccess,
+  );
+  expect(captured).toEqual(expected);
+  expect(recovered.executeBatchChild).not.toHaveBeenCalled();
+});

@@ -81,6 +81,23 @@ class AdmissionTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 admission.admit(*value, jobs_complete=True)
 
+    def test_both_browser_projects_have_independent_mandatory_evidence(self):
+        names = {"Chromium smoke (chromium)", "Chromium smoke (chromium-mobile)"}
+        self.assertTrue(names <= admission.REQUIRED)
+        self.assertNotIn("Chromium smoke", admission.REQUIRED)
+        for missing in names:
+            value = fixture()
+            job = next(item for item in value[5] if item["name"] == missing)
+            job["name"] = "Chromium smoke"
+            with self.subTest(missing=missing), self.assertRaises(ValueError):
+                admission.admit(*value, jobs_complete=True)
+        for failed in names:
+            value = fixture()
+            job = next(item for item in value[5] if item["name"] == failed)
+            job["conclusion"] = "cancelled"
+            with self.subTest(failed=failed), self.assertRaises(ValueError):
+                admission.admit(*value, jobs_complete=True)
+
     def test_every_required_latest_attempt_job_must_succeed(self):
         value = fixture()
         with self.assertRaises(ValueError):

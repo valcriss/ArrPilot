@@ -1,3 +1,5 @@
+import type { ProductionNativeAdditionCapability } from "./native-addition-credential.js";
+import type { NativeGroupChildBinding } from "@arrpilot/database";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -126,7 +128,10 @@ type Principal = Readonly<
 >;
 export type SeriesAdditionBatchAccess = <T>(
   source: string,
-  work: (cap: SeriesAdditionCapability) => Promise<T>,
+  work: (
+    cap: SeriesAdditionCapability | ProductionNativeAdditionCapability,
+  ) => Promise<T>,
+  groupChild: NativeGroupChildBinding,
 ) => Promise<T | null>;
 type Execution = Pick<
   ReturnType<typeof createActiveSeriesAdditionExecution>,
@@ -261,31 +266,38 @@ export function createActiveSeriesAdditionBatch(
     entry: Plan["items"][number],
     deadline: number,
     withCap: SeriesAdditionBatchAccess,
-    work: (cap: SeriesAdditionCapability) => Promise<T>,
+    groupChild: NativeGroupChildBinding,
+    work: (
+      cap: SeriesAdditionCapability | ProductionNativeAdditionCapability,
+    ) => Promise<T>,
   ) {
     if (clock() >= deadline)
       return { invoked: false, failed: false, value: null };
     let invoked = false;
     try {
-      const value = await withCap(entry.source, async (cap) => {
-        if (
-          !samePrincipal(principal, cap) ||
-          cap.permission.signal.aborted ||
-          clock() >= deadline
-        )
-          return null as T | null;
-        const signal = AbortSignal.any([
-          cap.permission.signal,
-          AbortSignal.timeout(Math.max(1, Math.floor(deadline - clock()))),
-        ]);
-        const stillSignedIn = async () =>
-          !signal.aborted &&
-          clock() < deadline &&
-          (await cap.permission.stillSignedIn());
-        if (!(await stillSignedIn())) return null as T | null;
-        invoked = true;
-        return work({ ...cap, permission: { signal, stillSignedIn } });
-      });
+      const value = await withCap(
+        entry.source,
+        async (cap) => {
+          if (
+            !samePrincipal(principal, cap) ||
+            cap.permission.signal.aborted ||
+            clock() >= deadline
+          )
+            return null as T | null;
+          const signal = AbortSignal.any([
+            cap.permission.signal,
+            AbortSignal.timeout(Math.max(1, Math.floor(deadline - clock()))),
+          ]);
+          const stillSignedIn = async () =>
+            !signal.aborted &&
+            clock() < deadline &&
+            (await cap.permission.stillSignedIn());
+          if (!(await stillSignedIn())) return null as T | null;
+          invoked = true;
+          return work({ ...cap, permission: { signal, stillSignedIn } });
+        },
+        groupChild,
+      );
       return { invoked, failed: false, value };
     } catch {
       return { invoked, failed: true, value: null };
@@ -332,6 +344,7 @@ export function createActiveSeriesAdditionBatch(
           entry,
           deadline,
           withCap,
+          { batchRef, planDigest, childId: ids[index]! },
           (cap) => execution.prepareBatchChild(cap, entry, ids[index]!),
         );
         const raw = response.invoked ? response.value : null;
@@ -452,8 +465,17 @@ export function createActiveSeriesAdditionBatch(
           continue;
         }
         if (preview.outcome === "already-registered") {
-          const r = await access(principal, entry, deadline, withCap, (cap) =>
-            execution.observeBatchExisting(cap, entry),
+          const r = await access(
+            principal,
+            entry,
+            deadline,
+            withCap,
+            {
+              batchRef: q.data.batchRef,
+              planDigest: q.data.planDigest,
+              childId: ids[index]!,
+            },
+            (cap) => execution.observeBatchExisting(cap, entry, ids[index]!),
           );
           if (!r.invoked || r.value !== preview.nativeSeriesId) {
             output.outcome = "refused";
@@ -463,11 +485,21 @@ export function createActiveSeriesAdditionBatch(
           output.nativeSeriesId = preview.nativeSeriesId;
           continue;
         }
-        const r = await access(principal, entry, deadline, withCap, (cap) =>
-          execution.executeBatchChild(cap, {
-            source: entry.source,
-            proof: ids[index]!,
-          }),
+        const r = await access(
+          principal,
+          entry,
+          deadline,
+          withCap,
+          {
+            batchRef: q.data.batchRef,
+            planDigest: q.data.planDigest,
+            childId: ids[index]!,
+          },
+          (cap) =>
+            execution.executeBatchChild(cap, {
+              source: entry.source,
+              proof: ids[index]!,
+            }),
         );
         if (!r.invoked) {
           output.outcome = r.failed ? "error-before-dispatch" : "refused";
@@ -572,11 +604,16 @@ export function createActiveSeriesAdditionBatch(
           entry,
           deadline,
           withCap,
+          { batchRef, planDigest, childId: ids[i]! },
           (cap) =>
-            execution.readReceipt(cap, {
-              source: entry.source,
-              operationId: ids[i]!,
-            }),
+            execution.readReceipt(
+              cap,
+              {
+                source: entry.source,
+                operationId: ids[i]!,
+              },
+              ids[i]!,
+            ),
         );
         const checked = seriesAdditionReceiptOutput.safeParse(
           observed.invoked ? observed.value : null,

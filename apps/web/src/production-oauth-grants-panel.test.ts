@@ -1,5 +1,8 @@
 import { expect, test } from "vitest";
-import { parseProductionOAuthGrantView } from "./production-oauth-grants-panel";
+import {
+  parseProductionOAuthGrantView,
+  productionGrantHasLimitedWrite,
+} from "./production-oauth-grants-panel";
 const item = {
   id: "a".repeat(64),
   clientKind: "manual-client",
@@ -68,4 +71,51 @@ test("account grant panel only accepts bounded redacted grant references, scopes
     ].map((change) => ({ ...view, items: [{ ...item, ...change }] })),
   ])
     expect(() => parseProductionOAuthGrantView(malformed)).toThrow();
+});
+
+test("group grants require their exact singleton scopes and never present write consent as read only", () => {
+  const full = [
+    "calendar:read",
+    "statistics:read",
+    "downloads:read",
+    "history:read",
+    "health:read",
+    "diagnostics:read",
+    "preferences:read",
+    "media:search",
+    "supervision:read",
+    "quality:read",
+    "releases:search",
+    "preferences:write",
+    "monitoring:write",
+    "media:add",
+    "series:add",
+    "downloads:write",
+    "release:grab",
+    "monitoring:bulk",
+    "media:bulk",
+    "series:bulk",
+  ];
+  const parsed = (scopes: string[]) =>
+    parseProductionOAuthGrantView({
+      ...view,
+      items: [{ ...item, additionalScopes: scopes }],
+    }).items[0]!;
+  expect(productionGrantHasLimitedWrite({})).toBe(false);
+  expect(
+    productionGrantHasLimitedWrite(parsed(["calendar:read", "downloads:read"])),
+  ).toBe(false);
+  expect(
+    productionGrantHasLimitedWrite(parsed(["media:search", "media:add"])),
+  ).toBe(true);
+  expect(productionGrantHasLimitedWrite(parsed(full))).toBe(true);
+  for (const [bulk, singleton] of [
+    ["monitoring:bulk", "monitoring:write"],
+    ["media:bulk", "media:add"],
+    ["series:bulk", "series:add"],
+  ] as const) {
+    expect(() => parsed([bulk])).toThrow();
+    expect(() => parsed(full.filter((s) => s !== singleton))).toThrow();
+    expect(() => parsed([...full, bulk])).toThrow();
+  }
 });

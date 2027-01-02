@@ -218,8 +218,9 @@ export function createActiveEpisodeMonitoringExecution(
       >;
       token: NativeMonitoringCredential;
     }) => Promise<T>,
+    childId?: string,
   ): Promise<T | typeof denied> {
-    const credential = nativeMonitoringCredential(cap);
+    const credential = nativeMonitoringCredential(cap, childId);
     if (
       !nativeQualified() ||
       !cap.actor ||
@@ -390,7 +391,7 @@ export function createActiveEpisodeMonitoringExecution(
     }
   }
 
-  async function inspect(cap: Capability, raw: unknown) {
+  async function inspect(cap: Capability, raw: unknown, childId?: string) {
     const q = episodeMonitoringInspectQuery.safeParse(raw);
     if (!q.success) return denied;
     return withLive(
@@ -423,6 +424,7 @@ export function createActiveEpisodeMonitoringExecution(
           searchRequested: false as const,
         };
       },
+      childId,
     );
   }
   // Mode review is owned by a single source, actor, session, and channel.
@@ -672,13 +674,11 @@ export function createActiveEpisodeMonitoringExecution(
     undo?: UndoBinding,
     batchChildId?: string,
   ) {
-    const proofStamp = nativeMonitoringCredentialStamp(
-      nativeMonitoringCredential(cap),
-    );
+    const credential = nativeMonitoringCredential(cap, batchChildId);
+    const proofStamp = nativeMonitoringCredentialStamp(credential);
     if (
       !proofStamp ||
-      (!(nativeMonitoringCredential(cap) instanceof Uint8Array) &&
-        (selected.length !== 1 || batchChildId !== undefined))
+      (!(credential instanceof Uint8Array) && selected.length !== 1)
     )
       return denied;
     const { source, seriesId, tvdbId } = exact;
@@ -766,8 +766,9 @@ export function createActiveEpisodeMonitoringExecution(
     const q = episodeMonitoringPrepareQuery.safeParse(raw);
     if (
       !q.success ||
-      (!(nativeMonitoringCredential(cap) instanceof Uint8Array) &&
-        (q.data.positions.length !== 1 || batchChildId !== undefined))
+      !nativeMonitoringCredential(cap, batchChildId) ||
+      (!(nativeMonitoringCredential(cap, batchChildId) instanceof Uint8Array) &&
+        q.data.positions.length !== 1)
     )
       return denied;
     sweep();
@@ -805,6 +806,7 @@ export function createActiveEpisodeMonitoringExecution(
           batchChildId,
         );
       },
+      batchChildId,
     );
   }
   async function prepareUndo(cap: Capability, raw: unknown) {
@@ -959,12 +961,12 @@ export function createActiveEpisodeMonitoringExecution(
     undoConfirmed = false,
     batchChild = false,
   ) {
-    const credential = nativeMonitoringCredential(cap);
-    const proofStamp = nativeMonitoringCredentialStamp(credential);
-    if (!proofStamp || (batchChild && !(credential instanceof Uint8Array)))
-      return denied;
     const q = episodeMonitoringConfirmQuery.safeParse(raw);
     if (!q.success) return denied;
+    const childId = batchChild ? q.data.proof : undefined;
+    const credential = nativeMonitoringCredential(cap, childId);
+    const proofStamp = nativeMonitoringCredentialStamp(credential);
+    if (!proofStamp) return denied;
     sweep();
     const target = batchChild ? batchPrepared : prepared;
     const proof = target.get(q.data.proof);
@@ -1007,13 +1009,15 @@ export function createActiveEpisodeMonitoringExecution(
         );
         return coordinator(cap.actor, token, proof.intent);
       },
+      childId,
     );
   }
-  async function readReceipt(cap: Capability, raw: unknown) {
-    const credential = nativeMonitoringCredential(cap);
+  async function readReceipt(cap: Capability, raw: unknown, childId?: string) {
+    const credential = nativeMonitoringCredential(cap, childId);
     const q = episodeMonitoringReceiptQuery.safeParse(raw);
     if (
       !q.success ||
+      (childId !== undefined && childId !== q.data.operationId) ||
       !cap.actor ||
       !cap.scope ||
       !credential ||
@@ -1210,27 +1214,34 @@ export function createActiveEpisodeMonitoringExecution(
     executeMode,
     cancelMode,
     prepare: (cap: Capability, raw: unknown) => prepare(cap, raw),
-    prepareBatchChild: (
-      cap: EpisodeMonitoringCapability,
-      raw: unknown,
-      childId: string,
-    ) =>
+    prepareBatchChild: (cap: Capability, raw: unknown, childId: string) =>
       z.uuidv4().safeParse(childId).success
         ? prepare(cap, raw, childId)
         : Promise.resolve(denied),
-    executeBatchChild: (cap: EpisodeMonitoringCapability, raw: unknown) =>
+    executeBatchChild: (cap: Capability, raw: unknown) =>
       execute(cap, raw, false, true),
     async observeBatchConfigured(
-      cap: EpisodeMonitoringCapability,
+      cap: Capability,
       raw: unknown,
+      childId?: string,
     ) {
       const q = episodeMonitoringPrepareQuery.safeParse(raw);
       if (!q.success) return false;
-      const r = await inspect(cap, {
-        source: q.data.source,
-        seriesId: q.data.seriesId,
-        tvdbId: q.data.tvdbId,
-      });
+      const credential = nativeMonitoringCredential(cap, childId);
+      if (
+        !credential ||
+        (!(credential instanceof Uint8Array) && q.data.positions.length !== 1)
+      )
+        return false;
+      const r = await inspect(
+        cap,
+        {
+          source: q.data.source,
+          seriesId: q.data.seriesId,
+          tvdbId: q.data.tvdbId,
+        },
+        childId,
+      );
       return (
         r.state === "episode-monitoring-inspection" &&
         (q.data.operation !== "add-only" || r.seriesMonitored) &&

@@ -2,10 +2,17 @@ import { expect, test, vi } from "vitest";
 const fake = vi.hoisted(() =>
   Object.freeze({ kind: "production-native-addition" }),
 );
+const grouped = vi.hoisted(() =>
+  Object.freeze({ kind: "production-native-addition", testGroup: true }),
+);
+const groupChild = vi.hoisted(() => "11111111-1111-4111-8111-111111111111");
 vi.mock("@arrpilot/database", () => ({
-  isProductionNativeAdditionAuthority: (v: unknown) => v === fake,
+  isProductionNativeAdditionAuthority: (v: unknown) =>
+    v === fake || v === grouped,
+  productionNativeAdditionGroupBinding: (v: unknown) =>
+    v === grouped ? { childId: groupChild } : null,
   productionNativeAdditionStamp: (v: unknown) =>
-    v === fake ? "private-stamp" : null,
+    v === fake ? "private-stamp" : v === grouped ? "group-stamp" : null,
 }));
 import {
   nativeAdditionCredential,
@@ -70,4 +77,27 @@ test("opaque capability accepts only the distinct brand and MCP channel; Web dig
   expect(isAdditionCredentialForChannel(token, "web")).toBe(true);
   expect(isAdditionCredentialForChannel(new Uint8Array(31), "mcp")).toBe(false);
   expect(isAdditionCredentialForChannel({ ...fake }, "mcp")).toBe(false);
+});
+
+test("group addition authority cannot enter a singleton or a different child path", () => {
+  const cap = {
+    channel: "mcp",
+    productionAuthority: grouped,
+  } as unknown as ProductionNativeAdditionCapability;
+  const single = {
+    ...cap,
+    productionAuthority: fake,
+  } as unknown as ProductionNativeAdditionCapability;
+  expect(nativeAdditionCredential(cap)).toBeNull();
+  expect(nativeAdditionCredential(cap, "wrong-child")).toBeNull();
+  expect(nativeAdditionCredential(cap, groupChild)).toBe(grouped);
+  expect(nativeAdditionCredential(single, groupChild)).toBeNull();
+  expect(nativeAdditionCredential(single)).toBe(fake);
+  const local = new Uint8Array(32);
+  expect(
+    nativeAdditionCredential(
+      { channel: "web", sessionDigest: local },
+      groupChild,
+    ),
+  ).toBe(local);
 });

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   isProductionNativeMonitoringAuthority,
+  productionNativeMonitoringGroupBinding,
   productionNativeMonitoringStamp,
   type ProductionNativeMonitoringAuthority,
 } from "@arrpilot/database";
@@ -28,13 +29,28 @@ type Existing = Readonly<{
 }>;
 export function nativeMonitoringCredential(
   cap: Existing | ProductionNativeMonitoringCapability,
+  groupChildId?: string,
 ): NativeMonitoringCredential | null {
   if ("productionAuthority" in cap) {
-    return cap.channel === "mcp" &&
-      cap.sessionDigest === undefined &&
-      isProductionNativeMonitoringAuthority(cap.productionAuthority)
-      ? cap.productionAuthority
-      : null;
+    if (
+      cap.channel !== "mcp" ||
+      cap.sessionDigest !== undefined ||
+      !isProductionNativeMonitoringAuthority(cap.productionAuthority)
+    )
+      return null;
+    const group = productionNativeMonitoringGroupBinding(
+      cap.productionAuthority,
+    );
+    // Default callers are singleton paths. Only a trusted batch child path
+    // may pass its exact deterministic child ID; singleton grants cannot
+    // acquire batch authority by using the same scope or source.
+    if (
+      groupChildId === undefined
+        ? group !== null
+        : group?.childId !== groupChildId
+    )
+      return null;
+    return cap.productionAuthority;
   }
   return cap.sessionDigest instanceof Uint8Array &&
     cap.sessionDigest.byteLength === 32

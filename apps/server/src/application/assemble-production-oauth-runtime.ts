@@ -1,3 +1,26 @@
+import {
+  createActiveMovieMonitoringBatch,
+  type MovieMonitoringBatchAccess,
+} from "./active-movie-monitoring-batch.js";
+import {
+  createActiveEpisodeMonitoringBatch,
+  type EpisodeMonitoringBatchAccess,
+} from "./active-episode-monitoring-batch.js";
+import {
+  createActiveMovieAdditionBatch,
+  type MovieAdditionBatchAccess,
+} from "./active-movie-addition-batch.js";
+import {
+  createActiveSeriesAdditionBatch,
+  type SeriesAdditionBatchAccess,
+} from "./active-series-addition-batch.js";
+import {
+  productionGroupInput,
+  productionGroupScopes,
+  type ProductionGroupOperation,
+  type ProductionGroupAction,
+} from "./production-native-group-contract.js";
+import type { NativeGroupChildBinding } from "@arrpilot/database";
 import { createProductionNativeCommandService } from "./production-native-command-service.js";
 import {
   productionCommandScopes,
@@ -151,6 +174,8 @@ export async function assembleProductionOAuthRuntime({
   enableAdditionWrite = false,
   enableTargetedSearchWrite = false,
   enableReleaseGrabWrite = false,
+  enableMonitoringBulk = false,
+  enableAdditionBulk = false,
   nativeTargetedConnect,
   nativeReleaseGrabConnect,
   nativeMovieAdditionConnect,
@@ -171,6 +196,8 @@ export async function assembleProductionOAuthRuntime({
   enableAdditionWrite?: boolean;
   enableTargetedSearchWrite?: boolean;
   enableReleaseGrabWrite?: boolean;
+  enableMonitoringBulk?: boolean;
+  enableAdditionBulk?: boolean;
   nativeTargetedConnect?: NonNullable<
     Parameters<
       typeof createProductionNativeCommandService
@@ -197,6 +224,11 @@ export async function assembleProductionOAuthRuntime({
     Parameters<typeof createActiveMovieMonitoringExecution>[0]["connect"]
   >;
 }>) {
+  if (
+    (enableMonitoringBulk && !enableMonitoringWrite) ||
+    (enableAdditionBulk && !enableAdditionWrite)
+  )
+    throw new Error("Production native group prerequisites unavailable");
   const origin = new URL(admission.origin),
     proxyAddresses = admission.proxyAddresses;
   const admitsTransport = createTrustedProxyTransportPolicy({
@@ -228,6 +260,8 @@ export async function assembleProductionOAuthRuntime({
       ...(enableAdditionWrite ? { enableAdditionWrite: true } : {}),
       ...(enableTargetedSearchWrite ? { enableTargetedSearchWrite: true } : {}),
       ...(enableReleaseGrabWrite ? { enableReleaseGrabWrite: true } : {}),
+      ...(enableMonitoringBulk ? { enableMonitoringBulk: true } : {}),
+      ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
     });
     const consent = grants;
     const policy = createProductionOAuthProviderConfig({
@@ -239,6 +273,8 @@ export async function assembleProductionOAuthRuntime({
       ...(enableAdditionWrite ? { enableAdditionWrite: true } : {}),
       ...(enableTargetedSearchWrite ? { enableTargetedSearchWrite: true } : {}),
       ...(enableReleaseGrabWrite ? { enableReleaseGrabWrite: true } : {}),
+      ...(enableMonitoringBulk ? { enableMonitoringBulk: true } : {}),
+      ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
       isKnownAccount: async (actor) => (await consent.list(actor)) !== null,
       ...(manualClient ? { manualClient } : {}),
       ...(metadata ? { metadata } : {}),
@@ -296,6 +332,8 @@ export async function assembleProductionOAuthRuntime({
       ...(enableAdditionWrite ? { enableAdditionWrite: true } : {}),
       ...(enableTargetedSearchWrite ? { enableTargetedSearchWrite: true } : {}),
       ...(enableReleaseGrabWrite ? { enableReleaseGrabWrite: true } : {}),
+      ...(enableMonitoringBulk ? { enableMonitoringBulk: true } : {}),
+      ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
       async readSources(actor, sessionDigest, requestedScopes) {
         const identity = await lease.readWebBusinessRoleProof(
           actor,
@@ -436,6 +474,8 @@ export async function assembleProductionOAuthRuntime({
       ...(enableAdditionWrite ? { enableAdditionWrite: true } : {}),
       ...(enableTargetedSearchWrite ? { enableTargetedSearchWrite: true } : {}),
       ...(enableReleaseGrabWrite ? { enableReleaseGrabWrite: true } : {}),
+      ...(enableMonitoringBulk ? { enableMonitoringBulk: true } : {}),
+      ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
     });
     const sourceOptions = {
       approval,
@@ -1225,6 +1265,361 @@ export async function assembleProductionOAuthRuntime({
         productionRequests.delete(initial.actor);
       }
     };
+    const movieMonitoringGroup =
+      enableMonitoringWrite && enableMonitoringBulk && nativeMovie
+        ? createActiveMovieMonitoringBatch(nativeMovie)
+        : null;
+    const episodeMonitoringGroup =
+      enableMonitoringWrite && enableMonitoringBulk && nativeEpisode
+        ? createActiveEpisodeMonitoringBatch(nativeEpisode)
+        : null;
+    const movieAdditionGroup =
+      enableAdditionWrite && enableAdditionBulk && nativeMovieAddition
+        ? createActiveMovieAdditionBatch(nativeMovieAddition)
+        : null;
+    const seriesAdditionGroup =
+      enableAdditionWrite && enableAdditionBulk && nativeSeriesAddition
+        ? createActiveSeriesAdditionBatch(nativeSeriesAddition)
+        : null;
+    // The principal is deliberately independent of the access token and its
+    // expiration, but not of the issuer, client, actor, exact grant, resource,
+    // family or current scope subset. Legitimate refresh can read the original
+    // receipt; a different grant/client/scope/family cannot replay a plan.
+    async function exactGroupToken(
+      auth: AuthInfo,
+      operation: ProductionGroupOperation,
+      signal: AbortSignal,
+    ) {
+      const enabled =
+        operation === "movie-monitoring" || operation === "episode-monitoring"
+          ? !!movieMonitoringGroup && !!episodeMonitoringGroup
+          : !!movieAdditionGroup && !!seriesAdditionGroup;
+      const required = productionGroupScopes(operation);
+      if (
+        !enabled ||
+        closing ||
+        signal.aborted ||
+        auth.extra?.["customRole"] ||
+        !required.every((scope) => auth.scopes.includes(scope))
+      )
+        return null;
+      const fresh = await readToken(auth.token);
+      if (
+        !fresh ||
+        fresh.extra?.["customRole"] ||
+        fresh.token !== auth.token ||
+        fresh.clientId !== auth.clientId ||
+        fresh.resource?.href !== auth.resource?.href ||
+        fresh.expiresAt !== auth.expiresAt ||
+        fresh.extra?.["accountId"] !== auth.extra?.["accountId"] ||
+        fresh.extra?.["consentId"] !== auth.extra?.["consentId"] ||
+        !required.every((scope) => fresh.scopes.includes(scope)) ||
+        [...fresh.scopes].sort().join(" ") !==
+          [...auth.scopes].sort().join(" ") ||
+        signal.aborted
+      )
+        return null;
+      const actor = fresh.extra?.["accountId"],
+        id = fresh.extra?.["consentId"],
+        expiry = fresh.expiresAt;
+      if (
+        typeof actor !== "string" ||
+        typeof id !== "string" ||
+        typeof expiry !== "number"
+      )
+        return null;
+      const grant = await readConsent(id, fresh.clientId);
+      if (
+        !grant ||
+        grant.accountId !== actor ||
+        grant.customRole ||
+        !required.every((scope) =>
+          scope === "library:read"
+            ? grant.scope === scope
+            : grant.additionalScopes?.includes(
+                scope as NonNullable<typeof grant.additionalScopes>[number],
+              ),
+        ) ||
+        signal.aborted
+      )
+        return null;
+      const scope = createHmac("sha256", admission.oauthReadConsentKey())
+        .update(
+          JSON.stringify([
+            "arrpilot-production-native-group-principal-v1",
+            origin.origin,
+            fresh.resource?.href,
+            fresh.clientId,
+            actor,
+            id,
+            operation,
+            [...fresh.scopes].sort(),
+          ]),
+        )
+        .digest("hex");
+      return { actor, id, expiry, client: fresh.clientId, scope };
+    }
+    const productionNativeGroup = {
+      monitoring: !!movieMonitoringGroup && !!episodeMonitoringGroup,
+      addition: !!movieAdditionGroup && !!seriesAdditionGroup,
+      async run(
+        auth: AuthInfo,
+        operation: ProductionGroupOperation,
+        action: ProductionGroupAction,
+        raw: unknown,
+        signal: AbortSignal,
+      ): Promise<unknown> {
+        const input = productionGroupInput(operation, action, raw);
+        if (!input) return null;
+        const initial = await exactGroupToken(auth, operation, signal);
+        if (
+          !initial ||
+          !(await productionRequests.acquire(initial.actor, signal))
+        )
+          return null;
+        try {
+          const principal = {
+            actor: initial.actor,
+            scope: initial.scope,
+            channel: "mcp" as const,
+          };
+          const liveGroup = async () => {
+            const fresh = await exactGroupToken(auth, operation, signal);
+            return (
+              fresh !== null &&
+              fresh.scope === initial.scope &&
+              fresh.actor === initial.actor &&
+              fresh.id === initial.id &&
+              !signal.aborted
+            );
+          };
+          const monitoringAccess: MovieMonitoringBatchAccess &
+            EpisodeMonitoringBatchAccess = async <T>(
+            source: string,
+            work: (cap: ProductionNativeMonitoringCapability) => Promise<T>,
+            child: NativeGroupChildBinding,
+          ): Promise<T | null> => {
+            if (
+              !(await liveGroup()) ||
+              !(await exactMonitoringToken(auth, source, signal))
+            )
+              return null;
+            if (action === "execute" && !admitWrite(initial.actor)) return null;
+            const op =
+              operation === "movie-monitoring"
+                ? "movie-monitoring"
+                : "episode-monitoring";
+            const authority = await consent.nativeMonitoringAuthority(
+              initial.client,
+              initial.id,
+              initial.actor,
+              source,
+              op,
+              initial.expiry,
+              signal,
+              child,
+            );
+            if (!authority) return null;
+            const stillSignedIn = async () => {
+              if (
+                !(await liveGroup()) ||
+                !(await exactMonitoringToken(auth, source, signal))
+              )
+                return false;
+              const fresh = await consent.nativeMonitoringAuthority(
+                initial.client,
+                initial.id,
+                initial.actor,
+                source,
+                op,
+                initial.expiry,
+                signal,
+                child,
+              );
+              return (
+                !!fresh &&
+                productionNativeMonitoringStamp(fresh) ===
+                  productionNativeMonitoringStamp(authority)
+              );
+            };
+            const result = await work({
+              ...principal,
+              productionAuthority: authority,
+              permission: { signal, stillSignedIn },
+            });
+            return (await stillSignedIn()) ? result : null;
+          };
+          const additionAccess: MovieAdditionBatchAccess &
+            SeriesAdditionBatchAccess = async <T>(
+            source: string,
+            work: (cap: ProductionNativeAdditionCapability) => Promise<T>,
+            child: NativeGroupChildBinding,
+          ): Promise<T | null> => {
+            const op =
+              operation === "movie-addition"
+                ? "movie-addition"
+                : "series-addition";
+            if (
+              !(await liveGroup()) ||
+              !(await exactAdditionToken(auth, op, source, signal))
+            )
+              return null;
+            if (action === "execute" && !admitWrite(initial.actor)) return null;
+            const authority = await consent.nativeAdditionAuthority(
+              initial.client,
+              initial.id,
+              initial.actor,
+              source,
+              op,
+              initial.expiry,
+              signal,
+              child,
+            );
+            if (!authority) return null;
+            const stillSignedIn = async () => {
+              if (
+                !(await liveGroup()) ||
+                !(await exactAdditionToken(auth, op, source, signal))
+              )
+                return false;
+              const fresh = await consent.nativeAdditionAuthority(
+                initial.client,
+                initial.id,
+                initial.actor,
+                source,
+                op,
+                initial.expiry,
+                signal,
+                child,
+              );
+              return (
+                !!fresh &&
+                productionNativeAdditionStamp(fresh) ===
+                  productionNativeAdditionStamp(authority)
+              );
+            };
+            const result = await work({
+              ...principal,
+              productionAuthority: authority,
+              permission: { signal, stillSignedIn },
+            });
+            return (await stillSignedIn()) ? result : null;
+          };
+          const proof = z
+            .strictObject({
+              batchRef: z.uuidv4(),
+              planDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+              confirmedByUser: z.literal(true),
+            })
+            .safeParse(input);
+          const confirmed = proof.success
+            ? {
+                batchRef: proof.data.batchRef,
+                planDigest: proof.data.planDigest,
+              }
+            : null;
+          if (action === "execute" && !confirmed) return null;
+          let result: unknown;
+          switch (operation) {
+            case "movie-monitoring":
+              if (!movieMonitoringGroup) return null;
+              result =
+                action === "prepare"
+                  ? await movieMonitoringGroup.prepare(
+                      principal,
+                      input,
+                      monitoringAccess,
+                    )
+                  : action === "execute"
+                    ? await movieMonitoringGroup.execute(
+                        principal,
+                        confirmed,
+                        monitoringAccess,
+                      )
+                    : action === "receipt"
+                      ? await movieMonitoringGroup.readReceipts(
+                          principal,
+                          input,
+                          monitoringAccess,
+                        )
+                      : movieMonitoringGroup.cancel(principal, input);
+              break;
+            case "episode-monitoring":
+              if (!episodeMonitoringGroup) return null;
+              result =
+                action === "prepare"
+                  ? await episodeMonitoringGroup.prepare(
+                      principal,
+                      input,
+                      monitoringAccess,
+                    )
+                  : action === "execute"
+                    ? await episodeMonitoringGroup.execute(
+                        principal,
+                        confirmed,
+                        monitoringAccess,
+                      )
+                    : action === "receipt"
+                      ? await episodeMonitoringGroup.readReceipts(
+                          principal,
+                          input,
+                          monitoringAccess,
+                        )
+                      : episodeMonitoringGroup.cancel(principal, input);
+              break;
+            case "movie-addition":
+              if (!movieAdditionGroup) return null;
+              result =
+                action === "prepare"
+                  ? await movieAdditionGroup.prepare(
+                      principal,
+                      input,
+                      additionAccess,
+                    )
+                  : action === "execute"
+                    ? await movieAdditionGroup.execute(
+                        principal,
+                        confirmed,
+                        additionAccess,
+                      )
+                    : action === "receipt"
+                      ? await movieAdditionGroup.readReceipts(
+                          principal,
+                          input,
+                          additionAccess,
+                        )
+                      : movieAdditionGroup.cancel(principal, input);
+              break;
+            case "series-addition":
+              if (!seriesAdditionGroup) return null;
+              result =
+                action === "prepare"
+                  ? await seriesAdditionGroup.prepare(
+                      principal,
+                      input,
+                      additionAccess,
+                    )
+                  : action === "execute"
+                    ? await seriesAdditionGroup.execute(
+                        principal,
+                        confirmed,
+                        additionAccess,
+                      )
+                    : action === "receipt"
+                      ? await seriesAdditionGroup.readReceipts(
+                          principal,
+                          input,
+                          additionAccess,
+                        )
+                      : seriesAdditionGroup.cancel(principal, input);
+              break;
+          }
+          return (await liveGroup()) ? result : null;
+        } finally {
+          productionRequests.delete(initial.actor);
+        }
+      },
+    };
     const gatePreference = <I, T>(
       reader: (
         auth: AuthInfo,
@@ -1497,6 +1892,9 @@ export async function assembleProductionOAuthRuntime({
       ...(enableMonitoringWrite ? { productionNativeMonitoring } : {}),
       ...(enableAdditionWrite ? { productionNativeAddition } : {}),
       ...(commandService ? { productionNativeCommands } : {}),
+      ...(productionNativeGroup.monitoring || productionNativeGroup.addition
+        ? { productionNativeGroup }
+        : {}),
       readRadarrCollections: gate(libraryScope, readPage.readRadarrCollections),
       readReleases: async (auth, input, signal) => {
         const query = productionReleaseSearchInput.safeParse(input);

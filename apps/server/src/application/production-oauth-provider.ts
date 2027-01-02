@@ -63,6 +63,8 @@ export function createProductionOAuthProviderConfig({
   enableAdditionWrite = false,
   enableTargetedSearchWrite = false,
   enableReleaseGrabWrite = false,
+  enableMonitoringBulk = false,
+  enableAdditionBulk = false,
   now = Date.now,
 }: Readonly<{
   issuer: string;
@@ -76,6 +78,8 @@ export function createProductionOAuthProviderConfig({
   enableAdditionWrite?: boolean;
   enableTargetedSearchWrite?: boolean;
   enableReleaseGrabWrite?: boolean;
+  enableMonitoringBulk?: boolean;
+  enableAdditionBulk?: boolean;
   now?: () => number;
 }>) {
   const origin = readProductionOrigin(issuer);
@@ -98,6 +102,8 @@ export function createProductionOAuthProviderConfig({
     enableAdditionWrite,
     enableTargetedSearchWrite,
     enableReleaseGrabWrite,
+    enableMonitoringBulk,
+    enableAdditionBulk,
   );
   async function callbackFor(value: unknown): Promise<string | null> {
     if (manualClient && value === manualClient.id)
@@ -150,6 +156,8 @@ export function createProductionOAuthProviderConfig({
           enableAdditionWrite,
           enableTargetedSearchWrite,
           enableReleaseGrabWrite,
+          enableMonitoringBulk,
+          enableAdditionBulk,
         ) !== null &&
         productionOAuthGrantScopeSubset(
           value.scope ?? localPrivateOAuthScope,
@@ -159,6 +167,8 @@ export function createProductionOAuthProviderConfig({
           enableAdditionWrite,
           enableTargetedSearchWrite,
           enableReleaseGrabWrite,
+          enableMonitoringBulk,
+          enableAdditionBulk,
         ) &&
         (await isKnownAccount(value.accountId))
       );
@@ -308,6 +318,8 @@ export function createProductionOAuthProviderConfig({
         enableAdditionWrite,
         enableTargetedSearchWrite,
         enableReleaseGrabWrite,
+        enableMonitoringBulk,
+        enableAdditionBulk,
       ),
     ],
     pkce: { required: () => true },
@@ -408,6 +420,8 @@ export function createProductionOAuthProviderConfig({
               enableAdditionWrite,
               enableTargetedSearchWrite,
               enableReleaseGrabWrite,
+              enableMonitoringBulk,
+              enableAdditionBulk,
             ).join(" "),
             audience: resource.href,
             accessTokenFormat: "opaque",

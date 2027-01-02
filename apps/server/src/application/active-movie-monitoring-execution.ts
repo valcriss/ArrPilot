@@ -163,8 +163,9 @@ export function createActiveMovieMonitoringExecution(
       >;
       token: NativeMonitoringCredential;
     }) => Promise<T>,
+    childId?: string,
   ): Promise<T | typeof denied> {
-    const credential = nativeMonitoringCredential(cap);
+    const credential = nativeMonitoringCredential(cap, childId);
     if (
       !nativeQualified() ||
       !cap.actor ||
@@ -317,7 +318,7 @@ export function createActiveMovieMonitoringExecution(
     }
   }
 
-  async function inspect(cap: Capability, raw: unknown) {
+  async function inspect(cap: Capability, raw: unknown, childId?: string) {
     const q = movieMonitoringInspectQuery.safeParse(raw);
     if (!q.success) return denied;
     return withLive(
@@ -337,6 +338,7 @@ export function createActiveMovieMonitoringExecution(
           searchRequested: false as const,
         };
       },
+      childId,
     );
   }
   async function rememberReview(
@@ -349,7 +351,7 @@ export function createActiveMovieMonitoringExecution(
     childId?: string,
   ) {
     const proofStamp = nativeMonitoringCredentialStamp(
-      nativeMonitoringCredential(cap),
+      nativeMonitoringCredential(cap, childId),
     );
     if (!proofStamp) return denied;
     const { source, tmdbId, nativeMovieId } = evidence;
@@ -415,7 +417,7 @@ export function createActiveMovieMonitoringExecution(
       !q.success ||
       (childId !== undefined &&
         (!z.uuidv4().safeParse(childId).success ||
-          !(nativeMonitoringCredential(cap) instanceof Uint8Array)))
+          !nativeMonitoringCredential(cap, childId)))
     )
       return denied;
     sweep();
@@ -436,6 +438,7 @@ export function createActiveMovieMonitoringExecution(
           childId,
         );
       },
+      childId,
     );
   }
   /** An undo review is a new, explicit inverse command, not a rollback of
@@ -566,12 +569,12 @@ export function createActiveMovieMonitoringExecution(
     batch = false,
     undoConfirmed?: boolean,
   ) {
-    const credential = nativeMonitoringCredential(cap);
-    const proofStamp = nativeMonitoringCredentialStamp(credential);
-    if (!proofStamp || (batch && !(credential instanceof Uint8Array)))
-      return denied;
     const q = movieMonitoringConfirmQuery.safeParse(raw);
     if (!q.success) return denied;
+    const childId = batch ? q.data.proof : undefined;
+    const credential = nativeMonitoringCredential(cap, childId);
+    const proofStamp = nativeMonitoringCredentialStamp(credential);
+    if (!proofStamp) return denied;
     sweep();
     const map = batch ? batchPrepared : prepared;
     const proof = map.get(q.data.proof);
@@ -614,13 +617,15 @@ export function createActiveMovieMonitoringExecution(
         );
         return coordinator(cap.actor, token, proof.intent);
       },
+      childId,
     );
   }
-  async function readReceipt(cap: Capability, raw: unknown) {
-    const credential = nativeMonitoringCredential(cap);
+  async function readReceipt(cap: Capability, raw: unknown, childId?: string) {
+    const credential = nativeMonitoringCredential(cap, childId);
     const q = movieMonitoringReceiptQuery.safeParse(raw);
     if (
       !q.success ||
+      (childId !== undefined && childId !== q.data.operationId) ||
       !cap.actor ||
       !cap.scope ||
       !credential ||
@@ -863,11 +868,15 @@ export function createActiveMovieMonitoringExecution(
     discardBatchChildren(ids: readonly string[]) {
       for (const id of ids) batchPrepared.delete(id);
     },
-    async observeBatchConfigured(cap: Capability, raw: unknown) {
+    async observeBatchConfigured(
+      cap: Capability,
+      raw: unknown,
+      childId?: string,
+    ) {
       const q = movieMonitoringPrepareQuery.safeParse(raw);
       if (!q.success) return false;
       const { monitored, ...identity } = q.data;
-      const result = await inspect(cap, identity);
+      const result = await inspect(cap, identity, childId);
       return (
         result.state === "movie-monitoring-inspection" &&
         result.monitored === monitored
