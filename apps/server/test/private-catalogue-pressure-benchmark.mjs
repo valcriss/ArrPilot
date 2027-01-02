@@ -3,20 +3,30 @@
  * the parent drives paced JSON-RPC requests. No real Arr or user data.
  * ARC-023 RSS is measured for the listener process, not the load driver. */
 import assert from "node:assert/strict";
-import { fork } from "node:child_process";
+import { fork, spawn } from "node:child_process";
+import { createServer } from "node:http";
+import { admitReferenceChild, referenceMemory } from "./reference-cgroup.mjs";
 import { once } from "node:events";
 import { performance, monitorEventLoopDelay } from "node:perf_hooks";
 import { getHeapStatistics } from "node:v8";
 import { arch, platform, availableParallelism, totalmem } from "node:os";
 import { fileURLToPath, URL } from "node:url";
 import { setTimeout as sleep } from "node:timers/promises";
-import { setInterval, clearInterval } from "node:timers";
+import {
+  setInterval,
+  clearInterval,
+  setTimeout,
+  clearTimeout,
+} from "node:timers";
 import { randomBytes, createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
 import process from "node:process";
 
 const { AbortSignal } = globalThis;
 const source = "arr-00000000-0000-0000-0000-000000000001";
+const sonarrSource = "arr-00000000-0000-0000-0000-000000000002";
+const referenceSeriesCount = 500,
+  referenceEpisodesPerSeries = 100;
 const profileDurationMs = 5000;
 const profiles = [
   [5, 5],
@@ -35,6 +45,7 @@ function stats(values) {
     samples: values.length,
     p50Ms: at(0.5),
     p95Ms: at(0.95),
+    p99Ms: at(0.99),
     maxMs: at(1),
   };
 }
@@ -53,7 +64,113 @@ function fixtureMovies(count) {
     ),
   );
 }
+async function startReferenceFixture(count) {
+  const bytes = fixtureMovies(count),
+    token = randomBytes(32).toString("base64url");
+  const mixed = count === 5000;
+  const series = mixed
+    ? Buffer.from(
+        JSON.stringify(
+          Array.from({ length: referenceSeriesCount }, (_, i) => ({
+            id: i + 1,
+            tvdbId: 100000 + i,
+            title: "Fixture series " + String(i + 1).padStart(4, "0"),
+            year: 2026,
+            monitored: true,
+            statistics: {
+              episodeFileCount: 50,
+              episodeCount: 100,
+              totalEpisodeCount: 100,
+            },
+          })),
+        ),
+      )
+    : null;
+  function episodeBytes(id) {
+    return Buffer.from(
+      JSON.stringify(
+        Array.from({ length: referenceEpisodesPerSeries }, (_, i) => ({
+          id: id * 100 + i + 1,
+          seriesId: id,
+          seasonNumber: Math.floor(i / 10) + 1,
+          episodeNumber: (i % 10) + 1,
+          title: "Fixture episode " + (i + 1),
+          monitored: true,
+          hasFile: i % 2 === 0,
+          airDateUtc: "2026-01-01T00:00:00Z",
+        })),
+      ),
+    );
+  }
+  const server = createServer((req, res) => {
+    if (
+      req.method !== "GET" ||
+      req.headers.authorization !== "Bearer " + token
+    ) {
+      res.writeHead(404).end();
+      return;
+    }
+    const episodeId = Number(
+      /^\/episodes\/([1-9][0-9]{0,3})$/u.exec(req.url)?.[1],
+    );
+    const data =
+      req.url === "/movies"
+        ? bytes
+        : req.url === "/series"
+          ? series
+          : mixed &&
+              Number.isInteger(episodeId) &&
+              episodeId <= referenceSeriesCount
+            ? episodeBytes(episodeId)
+            : null;
+    if (!data) {
+      res.writeHead(404).end();
+      return;
+    }
+    res.writeHead(200, {
+      "Content-Type": "application/json",
+      "Content-Length": String(data.length),
+      "Cache-Control": "no-store",
+    });
+    const timer = setTimeout(() => res.end(data), 10);
+    res.once("close", () => clearTimeout(timer));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return {
+    url: "http://127.0.0.1:" + server.address().port + "/movies",
+    token,
+    bytes: bytes.length,
+    seriesBytes: series?.length ?? 0,
+    episodes: mixed ? referenceSeriesCount * referenceEpisodesPerSeries : 0,
+    close: async () => {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+function referenceFixtureFromEnvironment() {
+  if (!process.argv.includes("--reference-worker")) return null;
+  const url = new URL(process.env.ARRPILOT_REFERENCE_FIXTURE_URL);
+  const token = process.env.ARRPILOT_REFERENCE_FIXTURE_TOKEN;
+  const count = Number(process.env.ARRPILOT_REFERENCE_FIXTURE_COUNT);
+  assert.ok(
+    url.protocol === "http:" &&
+      url.hostname === "127.0.0.1" &&
+      url.pathname === "/movies" &&
+      url.port &&
+      !url.search &&
+      !url.hash &&
+      !url.username &&
+      !url.password,
+  );
+  assert.ok(
+    /^[A-Za-z0-9_-]{43}$/u.test(token) && [5000, 10000].includes(count),
+  );
+  return { url, token, count, mixed: count === 5000 };
+}
 async function serve() {
+  const reference = referenceFixtureFromEnvironment();
   const { createLocalMcpAdminConsentCatalogue } =
     await import("../dist/application/local-mcp-private-arr.js");
   const { createLocalMcpPrivateCatalogueEndpoint } =
@@ -65,7 +182,9 @@ async function serve() {
   const { OAuthError, OAuthErrorCode } =
     await import("@modelcontextprotocol/server");
   const baseUrl = "https://synthetic-radarr.invalid:9444/arr",
-    address = "10.8.4.2";
+    address = "10.8.4.2",
+    sonarrUrl = "https://synthetic-sonarr.invalid:9444/arr",
+    sonarrAddress = "10.8.4.3";
   const revision = "pressure-benchmark-fixture",
     key = randomBytes(32).toString("base64url");
   const digest = createHash("sha256").update(key).digest();
@@ -81,6 +200,15 @@ async function serve() {
   const approval = {
     admit: createArrPrivateTargetPolicy([
       { instanceId: source, baseUrl, addresses: [address] },
+      ...(reference?.mixed
+        ? [
+            {
+              instanceId: sonarrSource,
+              baseUrl: sonarrUrl,
+              addresses: [sonarrAddress],
+            },
+          ]
+        : []),
     ]),
     find(id) {
       return id === source
@@ -90,18 +218,30 @@ async function serve() {
             address,
             keySha256: digest.toString("hex"),
           }
-        : null;
+        : reference?.mixed && id === sonarrSource
+          ? {
+              draftId: sonarrSource,
+              baseUrl: sonarrUrl,
+              address: sonarrAddress,
+              keySha256: digest.toString("hex"),
+            }
+          : null;
     },
   };
   const binding = (owner, id, url, candidate) =>
     accounts.has(owner) &&
-    id === source &&
-    url === baseUrl &&
+    ((id === source && url === baseUrl) ||
+      (reference?.mixed && id === sonarrSource && url === sonarrUrl)) &&
     digest.equals(candidate);
   const store = {
     async readPrivateArrDraftBinding(owner, id, url, candidate) {
       return binding(owner, id, url, candidate)
-        ? { id, kind: "radarr", baseUrl: url, revision }
+        ? {
+            id,
+            kind: id === source ? "radarr" : "sonarr",
+            baseUrl: url,
+            revision,
+          }
         : null;
     },
     async readApprovedArrDraftKey(
@@ -117,11 +257,14 @@ async function serve() {
         : null;
     },
   };
-  let movies = fixtureMovies(5000),
+  let movies = reference ? null : fixtureMovies(5000),
     active = 0,
     maximum = 0,
     statusReads = 0,
     upstreamReads = 0,
+    movieReads = 0,
+    seriesReads = 0,
+    episodeReads = 0,
     upstreamBytes = 0;
   let peak = process.memoryUsage().rss,
     beforeRss = peak,
@@ -134,35 +277,112 @@ async function serve() {
   timer.unref();
   delay.enable();
   const connect = async ({ identity, port }) => {
-    assert.equal(identity, "synthetic-radarr.invalid");
+    const sonarr = reference?.mixed && identity === "synthetic-sonarr.invalid";
+    assert.ok(sonarr || identity === "synthetic-radarr.invalid");
     assert.equal(port, 9444);
     return {
       peer: () => ({
-        address,
+        address: sonarr ? sonarrAddress : address,
         port,
         tls: { identity, authorized: true, protocol: "TLSv1.3" },
       }),
       close: () => undefined,
-      async exchange(request) {
+      async exchange(request, maxBytes = 1024 * 1024, signal) {
         assert.equal(request.method, "GET");
-        assert.equal(request.path, "/arr/api/v3/system/status");
-        statusReads++;
-        sample();
-        return {
-          status: 200,
-          contentType: "application/json",
-          body: Buffer.from('{"appName":"Radarr","version":"7.0.3.10918"}'),
-        };
+        if (request.path === "/arr/api/v3/system/status") {
+          statusReads++;
+          sample();
+          return {
+            status: 200,
+            contentType: "application/json",
+            body: Buffer.from(
+              JSON.stringify(
+                sonarr
+                  ? { appName: "Sonarr", version: "4.0.20.3014" }
+                  : { appName: "Radarr", version: "7.0.3.10918" },
+              ),
+            ),
+          };
+        }
+        assert.ok(sonarr);
+        const episode =
+          /^\/arr\/api\/v3\/episode\?seriesId=([1-9][0-9]{0,3})$/u.exec(
+            request.path,
+          );
+        assert.ok(request.path === "/arr/api/v3/series" || episode);
+        const url = new URL(
+          episode ? "/episodes/" + episode[1] : "/series",
+          reference.url,
+        );
+        active++;
+        maximum = Math.max(maximum, active);
+        upstreamReads++;
+        if (episode) episodeReads++;
+        else seriesReads++;
+        try {
+          const response = await globalThis.fetch(url, {
+            headers: {
+              Authorization: "Bearer " + reference.token,
+              Connection: "close",
+            },
+            signal,
+            redirect: "error",
+          });
+          assert.equal(response.status, 200);
+          assert.equal(
+            response.headers.get("content-type"),
+            "application/json",
+          );
+          const length = Number(response.headers.get("content-length"));
+          assert.ok(
+            Number.isSafeInteger(length) && length >= 0 && length <= maxBytes,
+          );
+          const body = Buffer.from(await response.arrayBuffer());
+          assert.equal(body.length, length);
+          upstreamBytes += body.length;
+          return { status: 200, contentType: "application/json", body };
+        } finally {
+          active--;
+          sample();
+        }
       },
       async exchangeMovieStream(request, signal, receive) {
         assert.equal(request.method, "GET");
         assert.equal(request.path, "/arr/api/v3/movie");
         upstreamReads++;
+        movieReads++;
         active++;
         maximum = Math.max(maximum, active);
-        upstreamBytes += movies.length;
         sample();
         try {
+          if (reference) {
+            const response = await globalThis.fetch(reference.url, {
+              headers: {
+                Authorization: "Bearer " + reference.token,
+                Connection: "close",
+              },
+              signal,
+              redirect: "error",
+            });
+            assert.equal(response.status, 200);
+            assert.equal(
+              response.headers.get("content-type"),
+              "application/json",
+            );
+            assert.ok(response.body);
+            const stream = response.body;
+            return await receive(
+              (async function* () {
+                for await (const chunk of stream) {
+                  signal.throwIfAborted();
+                  upstreamBytes += chunk.byteLength;
+                  yield Buffer.from(chunk);
+                }
+              })(),
+              "application/json",
+            );
+          }
+          upstreamBytes += movies.length;
           return await receive(
             (async function* () {
               await sleep(10, undefined, { signal });
@@ -185,7 +405,7 @@ async function serve() {
   };
   const catalogue = createLocalMcpAdminConsentCatalogue(
     { approval, store, connect, openEnvelope: () => null },
-    [source],
+    reference?.mixed ? [source, sonarrSource] : [source],
     async ({ token }) => tokens.get(token) ?? null,
     true,
   );
@@ -216,6 +436,9 @@ async function serve() {
           },
         },
         readPage: catalogue.readPage,
+        ...(reference?.mixed
+          ? { readEpisodes: catalogue.readPage.readEpisodes }
+          : {}),
       });
     },
   );
@@ -225,7 +448,7 @@ async function serve() {
       id: user.consentId,
       accountId: user.accountId,
       clientId: user.clientId,
-      sources: [source],
+      sources: reference?.mixed ? [source, sonarrSource] : [source],
       stillSignedIn: async () => true,
     });
   assert.equal(users.filter((u) => u.granted).length, 32);
@@ -235,6 +458,7 @@ async function serve() {
     users: users.map(({ token, granted }) => ({ token, granted })),
     idleRssMiB: mib(process.memoryUsage().rss),
     heapLimitMiB: mib(getHeapStatistics().heap_size_limit),
+    availableParallelism: availableParallelism(),
   });
   let commands = Promise.resolve();
   process.on("message", (message) => {
@@ -244,7 +468,8 @@ async function serve() {
           assert.equal(active, 0);
           if (message.movies !== undefined) {
             assert.ok([5000, 10000].includes(message.movies));
-            movies = fixtureMovies(message.movies);
+            if (reference) assert.equal(message.movies, reference.count);
+            else movies = fixtureMovies(message.movies);
           }
           await sleep(100);
           beforeRss = process.memoryUsage().rss;
@@ -254,6 +479,7 @@ async function serve() {
           maximum = 0;
           statusReads = 0;
           upstreamReads = 0;
+          movieReads = seriesReads = episodeReads = 0;
           upstreamBytes = 0;
           process.send({ kind: "reset", id: message.id });
         } else if (message.kind === "snapshot") {
@@ -274,6 +500,9 @@ async function serve() {
               endHeapTotalMiB: mib(process.memoryUsage().heapTotal),
               statusReads,
               upstreamReads,
+              movieReads,
+              seriesReads,
+              episodeReads,
               upstreamBytes,
               maxUpstreamConcurrency: maximum,
               cpuUserMs: Math.round(cpu.user / 1000),
@@ -311,20 +540,53 @@ async function drive() {
   const args = process.argv.slice(2);
   assert.ok(
     args.length <= 1,
-    "Use --baseline=5000 or --baseline=10000, or no arguments",
+    "Use --baseline=5000/10000, --reference=5000/10000, or no arguments",
   );
   const modeArg = args[0];
-  const baseline =
-    modeArg === undefined
-      ? null
-      : Number(/^--baseline=(5000|10000)$/u.exec(modeArg)?.[1]);
+  const baselineMatch = /^--baseline=(5000|10000)$/u.exec(modeArg ?? "");
+  const referenceMatch =
+    /^--reference=(5000|10000)(?::(fresh|warmed-cache|mixed-fresh))?$/u.exec(
+      modeArg ?? "",
+    );
   assert.ok(
-    baseline === null || [5000, 10000].includes(baseline),
+    modeArg === undefined || baselineMatch || referenceMatch,
     "Invalid pressure profile",
   );
-  const child = fork(fileURLToPath(import.meta.url), ["--worker"], {
-    stdio: ["ignore", "ignore", "ignore", "ipc"],
-  });
+  const baseline =
+    modeArg === undefined ? null : Number((baselineMatch ?? referenceMatch)[1]);
+  const reference = referenceMatch !== null;
+  const referenceMode = referenceMatch?.[2];
+  assert.ok(referenceMode !== "mixed-fresh" || baseline === 5000);
+  const durationMs = reference ? 10000 : profileDurationMs;
+  const fixture = reference ? await startReferenceFixture(baseline) : null;
+  const cgroup = reference ? process.env.ARRPILOT_REFERENCE_CGROUP : undefined;
+  // Gate a new shell PID on stdin. The CI cgroup admission happens before
+  // exec'ing Node, so even V8 initializes under the actual reference limits.
+  const child = reference
+    ? spawn(
+        "bash",
+        [
+          "-ec",
+          'IFS= read -r gate; test "$gate" = reference-start; exec "$@"',
+          "arrpilot-reference-admission",
+          process.execPath,
+          fileURLToPath(import.meta.url),
+          "--worker",
+          "--reference-worker",
+        ],
+        {
+          stdio: ["pipe", "ignore", "inherit", "ipc"],
+          env: {
+            ...process.env,
+            ARRPILOT_REFERENCE_FIXTURE_URL: fixture.url,
+            ARRPILOT_REFERENCE_FIXTURE_TOKEN: fixture.token,
+            ARRPILOT_REFERENCE_FIXTURE_COUNT: String(baseline),
+          },
+        },
+      )
+    : fork(fileURLToPath(import.meta.url), ["--worker"], {
+        stdio: ["ignore", "ignore", "inherit", "ipc"],
+      });
   let id = 0;
   function message(kind, payload = {}) {
     const sequence = ++id;
@@ -359,21 +621,27 @@ async function drive() {
   }
   let stopped = false;
   try {
-    const ready = await Promise.race([
+    const limits = reference ? admitReferenceChild(cgroup, child.pid) : null;
+    const readyPromise = Promise.race([
       once(child, "message").then(([v]) => v),
       once(child, "exit").then(() => {
         throw Error("Fixture startup failed");
+      }),
+      once(child, "error").then(([error]) => {
+        throw error;
       }),
       sleep(12000, undefined, { ref: false }).then(() => {
         throw Error("Fixture startup timed out");
       }),
     ]);
+    if (reference) child.stdin.end("reference-start\n");
+    const ready = await readyPromise;
     assert.equal(ready.kind, "ready");
     assert.match(ready.origin, /^http:\/\/127\.0\.0\.1:\d+$/u);
     const users = ready.users;
     assert.equal(users.length, 50);
     let rpcId = 0;
-    async function request(user, page, reuse = false) {
+    async function rpc(user, name, args) {
       const requestId = ++rpcId;
       const response = await globalThis.fetch(ready.origin + "/mcp", {
         method: "POST",
@@ -388,15 +656,7 @@ async function drive() {
           jsonrpc: "2.0",
           id: requestId,
           method: "tools/call",
-          params: {
-            name: "read_local_arr_catalogue_page",
-            arguments: {
-              source,
-              extendedRadarr: true,
-              page,
-              ...(reuse ? { reuseObservation: true } : {}),
-            },
-          },
+          params: { name, arguments: args },
         }),
         signal: AbortSignal.timeout(7500),
       });
@@ -432,7 +692,19 @@ async function drive() {
         assert.equal(result.rows, undefined);
         return { state: "unavailable" };
       }
+      return { state: "completed", result };
+    }
+    async function request(user, page, reuse = false) {
+      const wrapped = await rpc(user, "read_local_arr_catalogue_page", {
+        source,
+        extendedRadarr: true,
+        page,
+        ...(reuse ? { reuseObservation: true } : {}),
+      });
+      if (wrapped.state !== "completed") return wrapped;
+      const result = wrapped.result;
       assert.equal(result?.state, "observed");
+      assert.equal(result.kind, "radarr");
       assert.equal(result.page, page);
       assert.equal(result.rows.length, 20);
       if (reuse) {
@@ -445,16 +717,91 @@ async function drive() {
         reuse: result.observation?.reuse,
       };
     }
+    async function seriesPage(user, page) {
+      const wrapped = await rpc(user, "read_local_arr_catalogue_page", {
+        source: sonarrSource,
+        page,
+        includeEpisodeRefs: true,
+      });
+      if (wrapped.state !== "completed") return wrapped;
+      assert.equal(wrapped.result.kind, "sonarr");
+      assert.equal(wrapped.result.totalMatches, referenceSeriesCount);
+      assert.equal(wrapped.result.page, page);
+      assert.equal(wrapped.result.rows.length, 20);
+      assert.ok(
+        wrapped.result.rows.every((row) => typeof row.episodeRef === "string"),
+      );
+      return wrapped;
+    }
+    async function requestEpisode(user, page) {
+      const series = await seriesPage(user, page);
+      if (series.state !== "completed") return series;
+      const episode = await rpc(user, "list_local_sonarr_episodes", {
+        source: sonarrSource,
+        episodeRef: series.result.rows[0].episodeRef,
+        page: 1,
+      });
+      if (episode.state !== "completed") return episode;
+      assert.equal(episode.result.totalMatches, referenceEpisodesPerSeries);
+      assert.equal(episode.result.rows.length, 20);
+      return { state: "completed", total: referenceEpisodesPerSeries };
+    }
     // Zero upstream reads from known denied and revoked identities.
-    await message("reset", { movies: 5000 });
+    await message("reset", { movies: reference ? baseline : 5000 });
     assert.equal((await request(users[49], 1)).state, "refused");
     let negative = (await message("snapshot")).metrics;
     assert.equal(negative.upstreamReads, 0);
     assert.equal(negative.statusReads, 0);
+    if (reference && baseline === 5000) {
+      const positive = await requestEpisode(users[0], 1);
+      assert.equal(
+        positive.state,
+        "completed",
+        "same-user episode reference must work",
+      );
+      const series = await seriesPage(users[0], 1);
+      assert.equal(series.state, "completed");
+      await message("reset");
+      assert.equal(
+        (
+          await rpc(users[1], "list_local_sonarr_episodes", {
+            source: sonarrSource,
+            episodeRef: series.result.rows[0].episodeRef,
+            page: 1,
+          })
+        ).state,
+        "refused",
+      );
+      const negativeCrossScope = (await message("snapshot")).metrics;
+      assert.equal(negativeCrossScope.upstreamReads, 0);
+      assert.equal(negativeCrossScope.statusReads, 0);
+    }
     const results = [];
-    const scenarios =
+    const allScenarios =
       baseline !== null
-        ? [{ movies: baseline, actors: 5, rate: 5, mode: "fresh" }]
+        ? [
+            { movies: baseline, actors: 5, rate: 5, mode: "fresh" },
+            ...(reference
+              ? [
+                  {
+                    movies: baseline,
+                    actors: 5,
+                    rate: 5,
+                    mode: "warmed-cache",
+                  },
+                  ...(baseline === 5000
+                    ? [
+                        {
+                          movies: baseline,
+                          actors: 5,
+                          rate: 5,
+                          mode: "mixed-fresh",
+                        },
+                      ]
+                    : []),
+                ]
+              : []),
+          ]
         : [
             ...[5000, 10000].flatMap((movies) =>
               profiles.map(([actors, rate]) => ({
@@ -471,13 +818,19 @@ async function drive() {
               mode: "warmed-cache",
             })),
           ];
+    const scenarios = referenceMode
+      ? allScenarios.filter((p) => p.mode === referenceMode)
+      : allScenarios;
+    assert.ok(scenarios.length > 0);
     let cacheWarmup;
     for (const { movies, actors, rate, mode } of scenarios) {
       const reuse = mode === "warmed-cache";
       if (reuse && !cacheWarmup) {
         await message("reset", { movies });
         const warmed = [];
-        for (const user of users.filter((u) => u.granted)) {
+        for (const user of (reference ? users.slice(0, 5) : users).filter(
+          (u) => u.granted,
+        )) {
           const started = performance.now();
           const out = await request(user, 1, true);
           assert.equal(out.state, "completed");
@@ -491,10 +844,12 @@ async function drive() {
       }
       await message("reset", reuse ? {} : { movies });
       const start = performance.now(),
-        slots = Math.round((rate * profileDurationMs) / 1000),
+        slots = Math.round((rate * durationMs) / 1000),
         busy = new Set(),
         pending = new Set();
       const completed = [],
+        movieTimes = [],
+        episodeTimes = [],
         refused = [],
         unavailable = [],
         transportRefused = [],
@@ -503,7 +858,8 @@ async function drive() {
       let skippedBusy = 0,
         attempted = 0,
         grantedAttempts = 0,
-        ungrantedAttempts = 0;
+        ungrantedAttempts = 0,
+        episodeAttempts = 0;
       for (let slot = 0; slot < slots; slot++) {
         const scheduled = start + (slot * 1000) / rate;
         const wait = scheduled - performance.now();
@@ -518,14 +874,28 @@ async function drive() {
         attempted++;
         if (user.granted) grantedAttempts++;
         else ungrantedAttempts++;
-        const page = reuse ? 1 : slot % 2 ? movies / 20 : 1,
+        const isEpisode = mode === "mixed-fresh" && slot % 2 === 1;
+        if (isEpisode && user.granted) episodeAttempts++;
+        const page = isEpisode
+            ? 1 + (slot % (referenceSeriesCount / 20))
+            : reuse
+              ? 1
+              : slot % 2
+                ? movies / 20
+                : 1,
           began = performance.now();
-        const work = request(user, page, reuse)
+        const work = (
+          isEpisode ? requestEpisode(user, page) : request(user, page, reuse)
+        )
           .then(
             (out) => {
               const elapsed = performance.now() - began;
               if (out.state === "completed") {
-                assert.equal(out.total, movies);
+                assert.equal(
+                  out.total,
+                  isEpisode ? referenceEpisodesPerSeries : movies,
+                );
+                (isEpisode ? episodeTimes : movieTimes).push(elapsed);
                 if (reuse) assert.equal(out.reuse, "cached");
                 completed.push(elapsed);
               } else if (out.state === "refused") refused.push(elapsed);
@@ -566,10 +936,31 @@ async function drive() {
         assert.equal(metrics.upstreamReads, 0);
         assert.equal(metrics.statusReads, 0);
       } else assert.ok(completed.length <= metrics.upstreamReads);
-      assert.ok(
-        metrics.upstreamReads <= metrics.statusReads &&
-          metrics.statusReads <= grantedAttempts,
-      );
+      if (mode === "mixed-fresh") {
+        assert.ok(
+          movieTimes.length > 0 && episodeTimes.length > 0,
+          "mixed profile must actually complete both operations",
+        );
+        // The authorized exact episode reference does not require the separate
+        // catalogue status pre-read. Count that bounded GET independently.
+        assert.equal(
+          metrics.upstreamReads,
+          metrics.movieReads + metrics.seriesReads + metrics.episodeReads,
+        );
+        assert.ok(
+          metrics.movieReads <= grantedAttempts - episodeAttempts &&
+            metrics.seriesReads <= episodeAttempts &&
+            metrics.episodeReads <= metrics.seriesReads,
+        );
+        assert.ok(
+          metrics.movieReads + metrics.seriesReads <= metrics.statusReads &&
+            metrics.statusReads <= grantedAttempts * 2,
+        );
+      } else
+        assert.ok(
+          metrics.upstreamReads <= metrics.statusReads &&
+            metrics.statusReads <= grantedAttempts,
+        );
       assert.ok(metrics.maxUpstreamConcurrency <= 2);
       const elapsedMs = Math.round(performance.now() - start);
       results.push({
@@ -588,11 +979,18 @@ async function drive() {
         completedPerSecond:
           Math.round((completed.length / elapsedMs) * 10000) / 10,
         completed: stats(completed),
+        ...(reference
+          ? {
+              movie: stats(movieTimes),
+              sonarrSeriesAndEpisode: stats(episodeTimes),
+            }
+          : {}),
         refused: stats(refused),
         unavailable: stats(unavailable),
         transportRefused: stats(transportRefused),
         transportError: stats(transportError),
         listener: metrics,
+        ...(reference ? { referenceCgroup: referenceMemory(cgroup) } : {}),
       });
     }
     await message("revoke");
@@ -602,6 +1000,7 @@ async function drive() {
     negative = (await message("snapshot")).metrics;
     assert.equal(negative.upstreamReads, 0);
     assert.equal(negative.statusReads, 0);
+    const finalReferenceMemory = reference ? referenceMemory(cgroup) : null;
     await message("stop");
     stopped = true;
     process.stdout.write(
@@ -617,21 +1016,50 @@ async function drive() {
             cpus: availableParallelism(),
             totalMemoryMiB: mib(totalmem()),
           },
-          profileSet:
-            baseline === null ? "full-pressure" : "isolated-fresh-baseline",
-          durationPerProfileMs: profileDurationMs,
+          profileSet: reference
+            ? referenceMode
+              ? "reference-" + referenceMode
+              : baseline === 5000
+                ? "reference-fresh-warm-and-mixed"
+                : "reference-fresh-and-warm"
+            : baseline === null
+              ? "full-pressure"
+              : "isolated-fresh-baseline",
+          ...(reference
+            ? {
+                reference: {
+                  limits,
+                  fixtureProcess: "external-driver",
+                  fixtureBytes: fixture.bytes,
+                  seriesFixtureBytes: fixture.seriesBytes,
+                  episodePopulation: fixture.episodes,
+                  seriesPopulation: fixture.episodes ? referenceSeriesCount : 0,
+                  finalReferenceMemory,
+                  activeUsers: 5,
+                  ...(referenceMode
+                    ? { separateReferenceMode: referenceMode }
+                    : {}),
+                },
+              }
+            : {}),
+          durationPerProfileMs: durationMs,
           simulatedUpstreamDelayMs: 10,
           consentCapacity: 32,
           idleListenerRssMiB: ready.idleRssMiB,
           listenerHeapLimitMiB: ready.heapLimitMiB,
+          listenerAvailableParallelism: ready.availableParallelism,
           profiles: results,
           cacheWarmup,
           negativeControls: {
             unconsented: "refused-zero-upstream",
             revoked: "refused-zero-upstream",
+            ...(reference && baseline === 5000
+              ? { crossUserEpisodeRef: "refused-zero-upstream" }
+              : {}),
           },
-          acceptance:
-            "report-only; listener process excludes load driver but includes synthetic Arr buffer; no native Arr network, no real production load",
+          acceptance: reference
+            ? "report-only; listener excludes load driver and Arr fixture buffer; synthetic peer projection, no native Arr network or real production load; limits claimed only if verified"
+            : "report-only; listener process excludes load driver but includes synthetic Arr buffer; no native Arr network, no real production load",
         },
         null,
         2,
@@ -639,6 +1067,7 @@ async function drive() {
     );
   } finally {
     if (!stopped) child.kill();
+    if (fixture) await fixture.close();
   }
 }
 if (process.argv.includes("--worker")) await serve();
