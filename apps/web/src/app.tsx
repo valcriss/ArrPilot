@@ -27,7 +27,8 @@ import { DemoObservationInbox } from "./demo-observation-inbox";
 import { DemoCalendarPanel } from "./demo-calendar-panel";
 import { Button, Panel, StatusBadge } from "@arrpilot/ui";
 import { useEffect, useRef, useState } from "react";
-import { instanceLabel, readDemo, type Media, type Scenario } from "./demo";
+import { readDemo, type Scenario } from "./demo";
+import { DemoMediaRows } from "./demo-media-rows";
 
 import {
   copyFor,
@@ -83,51 +84,6 @@ const navIcons: Record<Page, string> = {
   instances: "M4 3h16v7H4z M4 14h16v7H4z M8 6.5h.01M8 17.5h.01",
   mcp: "m9 15 6-6m-7 11 3-3m2-10 3-3m-9 12-2-2a3 3 0 0 1 0-4l4-4a3 3 0 0 1 4 0m-2 12a3 3 0 0 0 4 0l4-4a3 3 0 0 0 0-4l-2-2",
 };
-
-function Rows({ rows, empty, t }: { rows: Media[]; empty: string; t: Copy }) {
-  if (rows.length === 0)
-    return (
-      <p className="empty" role="status">
-        {empty}
-      </p>
-    );
-  return (
-    <table>
-      <thead>
-        <tr>
-          <th scope="col"> {t("content")} </th>
-          <th scope="col" className="wide">
-            {" "}
-            {t("instance")}{" "}
-          </th>
-          <th scope="col"> {t("status")} </th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((row) => (
-          <tr key={row.id}>
-            <td>
-              <strong>{row.title}</strong>
-              <small>{t(row.description)}</small>
-            </td>
-            <td className="wide">{t(instanceLabel(row.instance))}</td>
-            <td>
-              <StatusBadge tone={row.tone}>{t(row.status)}</StatusBadge>
-              {row.progress !== undefined && (
-                <progress
-                  className="progress"
-                  max={100}
-                  value={row.progress}
-                  aria-label={t("progress", { value: row.progress })}
-                />
-              )}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
 
 function McpPanel({
   t,
@@ -368,7 +324,9 @@ export function App({
       )}
     </Panel>
   );
-  const queueRows = <Rows t={t} rows={view.queue} empty={queueEmpty} />;
+  const queueRows = (
+    <DemoMediaRows t={t} rows={view.queue} empty={queueEmpty} />
+  );
   const catalogue =
     cataloguePage && !fixtureSeriesPage ? view.catalogue(page, query) : [];
 
@@ -839,7 +797,7 @@ export function App({
                   title={t("demoCatalogue")}
                   note={t("result", { count: catalogue.length })}
                 >
-                  <Rows
+                  <DemoMediaRows
                     t={t}
                     rows={catalogue}
                     empty={
