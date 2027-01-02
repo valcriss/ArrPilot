@@ -145,6 +145,45 @@ test("administrator health panel works without sources, switches language and cl
           globalThis.innerWidth,
       ),
     ).toBe(true);
+    const previousSuccess = Date.now() - 3 * 86400000;
+    fixture.runtime.backupStatus = "missing-or-changed";
+    fixture.runtime.backup = {
+      enabled: true,
+      state: "missing-or-changed",
+      archiveEvidence: "missing-or-changed",
+      lastSuccessAtMs: previousSuccess,
+      attemptsToday: 3,
+      overdue: true,
+      privatePath: "private-fixture-must-not-render",
+    };
+    await english
+      .getByRole("button", { name: "Refresh ArrPilot health" })
+      .click();
+    await expect(
+      english.getByText("Current archive evidence", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      english.getByText("Missing or changed", { exact: true }),
+    ).toHaveCount(2);
+    await expect(
+      english.getByText("Last successful backup", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      english.locator(
+        'time[datetime="' + new Date(previousSuccess).toISOString() + '"]',
+      ),
+    ).toBeVisible();
+    await expect(english.getByText("Over 48 h", { exact: true })).toBeVisible();
+    await expect(
+      english.getByText("private-fixture-must-not-render"),
+    ).toHaveCount(0);
+    expect(
+      await page.evaluate(
+        () =>
+          globalThis.document.documentElement.scrollWidth <=
+          globalThis.innerWidth,
+      ),
+    ).toBe(true);
     allowed = false;
     await english
       .getByRole("button", { name: "Refresh ArrPilot health" })

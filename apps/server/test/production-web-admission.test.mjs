@@ -5,9 +5,12 @@ import { once } from "node:events";
 import {
   chmod,
   copyFile,
+  appendFile,
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
+  statfs,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -79,7 +82,27 @@ test(
     );
     const key = await readFile(keyFile),
       cert = await readFile(certFile);
-    let admitted, backend;
+    let admitted, backend, backupCycle;
+    let backupClosed = 0;
+    const scheduleBackup = (cycle, interval) => {
+      assert.equal(interval, 60000);
+      backupCycle = cycle;
+      return {
+        available: () => true,
+        snapshot: () => ({
+          installed: true,
+          running: false,
+          lastStartedAtMs: null,
+          lastFinishedAtMs: null,
+          lastDurationMs: null,
+          lastOutcome: null,
+          nextDueAtMs: null,
+        }),
+        close: async () => {
+          backupClosed++;
+        },
+      };
+    };
     const edge = createEdge({ key, cert }, (req, res) => {
       if (!backend) {
         res.writeHead(503).end();
@@ -175,7 +198,9 @@ test(
       });
     }
     async function start() {
-      admitted = await assembleProductionWebRuntime(env);
+      admitted = await assembleProductionWebRuntime(env, undefined, {
+        scheduleBackup,
+      });
       assert.equal(admitted.releaseReady, false);
       backend = createBackend(
         (req, res) => void admitted.handler(req, res),
@@ -221,9 +246,14 @@ test(
       assert.ok(observerEnvelope);
       const db = new DatabaseSync(file);
       try {
+        // A disposable fixture zone places the current local time well
+        // inside the due window regardless of the CI runner's UTC hour.
+        const utcHour = new Date().getUTCHours();
+        const backupZone =
+          utcHour < 6 ? "Etc/GMT-12" : utcHour >= 18 ? "Etc/GMT+12" : "UTC";
         db.prepare(
-          "INSERT INTO installation_settings VALUES(1,'fr','UTC') ON CONFLICT(id) DO UPDATE SET locale=excluded.locale, timeZone=excluded.timeZone",
-        ).run();
+          "INSERT INTO installation_settings VALUES(1,'fr',?) ON CONFLICT(id) DO UPDATE SET locale=excluded.locale, timeZone=excluded.timeZone",
+        ).run(backupZone);
         db.prepare("INSERT INTO arr_instances VALUES(?,?,?,0)").run(
           source,
           "sonarr",
@@ -307,6 +337,8 @@ test(
       await start();
       assert.equal((await send("/health/ready")).status, 503);
       assert.equal((await send("/metrics")).status, 404);
+      assert.equal(admitted.config.liveBackupEnabled, false);
+      assert.equal(backupCycle, undefined);
       assert.equal((await send("/health/details")).status, 401);
       assert.equal((await send("/api/v1/demo/session")).status, 401);
       assert.equal(
@@ -523,7 +555,79 @@ test(
       // any approved native source; existing authenticated drafts stay private.
       delete env.ARRPILOT_SOURCE_APPROVAL_FILE;
 
+      const tempfs =
+        (await statfs(tmpdir(), { bigint: true })).type === 0x01021994n
+          ? tmpdir()
+          : "/dev/shm";
+      assert.equal((await statfs(tempfs, { bigint: true })).type, 0x01021994n);
+      const backupScratch = await mkdtemp(
+        join(tempfs, "arrpilot-live-backup-proof-"),
+      );
+      t.after(() => rm(backupScratch, { recursive: true, force: true }));
+      const backupArchives = join(backups, "daily"),
+        backupJournalDir = join(backups, "journal"),
+        archiveKeyFile = join(root, "archive-key");
+      await mkdir(backupArchives, { mode: 0o700 });
+      await mkdir(backupJournalDir, { mode: 0o700 });
+      const archiveKey = "71".repeat(32);
+      await writeFile(archiveKeyFile, archiveKey, { mode: 0o600 });
+      Object.assign(env, {
+        ARRPILOT_PRODUCTION_LIVE_BACKUP: "1",
+        ARRPILOT_LIVE_BACKUP_ARCHIVE_DIR: backupArchives,
+        ARRPILOT_LIVE_BACKUP_JOURNAL_FILE: join(
+          backupJournalDir,
+          "daily.sqlite",
+        ),
+        ARRPILOT_LIVE_BACKUP_SCRATCH_DIR: backupScratch,
+        ARRPILOT_LIVE_BACKUP_KEY_FILE: archiveKeyFile,
+      });
+
+      // An existing foreign/corrupt journal is not adopted, replaced,
+      // deleted or "recovered" by startup. No monitor or listener opens.
+      const badJournal = env.ARRPILOT_LIVE_BACKUP_JOURNAL_FILE;
+      await writeFile(badJournal, "explicit foreign journal fixture", {
+        mode: 0o600,
+      });
+      await assert.rejects(
+        assembleProductionWebRuntime(env, undefined, { scheduleBackup }),
+        /Production live backup configuration blocked/,
+      );
+      assert.equal(backupCycle, undefined);
+      assert.equal(
+        await readFile(badJournal, "utf8"),
+        "explicit foreign journal fixture",
+      );
+      assert.deepEqual(await readdir(backupArchives), []);
+      await rm(badJournal);
       await start();
+      assert.equal(admitted.config.liveBackupEnabled, true);
+      assert.equal(typeof backupCycle, "function");
+      assert.deepEqual(await readdir(backupArchives), []);
+      assert.deepEqual(await readdir(backupJournalDir), []);
+      const initialBackup = await send("/health/details", undefined, cookie);
+      assert.equal(initialBackup.status, 200, initialBackup.body);
+      assert.equal(
+        JSON.parse(initialBackup.body).runtime.backupStatus,
+        "unknown",
+      );
+      await backupCycle(new globalThis.AbortController().signal);
+      const archives = await readdir(backupArchives);
+      assert.equal(archives.length, 1);
+      assert.match(archives[0], /\.enc$/u);
+      assert.deepEqual(await readdir(backupScratch), []);
+      const verifiedBackup = await send("/health/details", undefined, cookie);
+      assert.equal(verifiedBackup.status, 200, verifiedBackup.body);
+      const backupStatus = JSON.parse(verifiedBackup.body).runtime.backup;
+      assert.equal(backupStatus.state, "verified");
+      assert.equal(backupStatus.archiveEvidence, "verified");
+      assert.equal(backupStatus.attemptsToday, 1);
+      assert.ok(backupStatus.lastSuccessAtMs > 0);
+      assert.equal(verifiedBackup.body.includes(archiveKey), false);
+      assert.equal(verifiedBackup.body.includes(backupArchives), false);
+      assert.equal(verifiedBackup.body.includes(archives[0]), false);
+      await backupCycle(new globalThis.AbortController().signal);
+      assert.deepEqual(await readdir(backupArchives), archives);
+
       assert.equal(admitted.config.metricsEnabled, true);
       assert.equal((await send("/health/details")).status, 401);
       assert.equal(
@@ -569,6 +673,15 @@ test(
         false,
       );
       assert.equal(metrics.status, 200, metrics.body);
+      assert.match(metrics.body, /^arrpilot_backup_enabled 1$/mu);
+      assert.match(metrics.body, /^arrpilot_backup_archive_verified 1$/mu);
+      assert.match(
+        metrics.body,
+        /^arrpilot_backup_last_success_timestamp_seconds [0-9.]+$/mu,
+      );
+      assert.equal(metrics.body.includes(archiveKey), false);
+      assert.equal(metrics.body.includes(archives[0]), false);
+
       assert.match(
         metrics.headers["content-type"],
         /^text\/plain; version=0.0.4/,
@@ -583,6 +696,31 @@ test(
         metrics.body,
         /Production fixture draft|fixture-other-security-owner|mtr1_|@fixture|\/app\/data|apiKey/,
       );
+      // Change only the disposable fixture archive after verification.
+      // Historical success must not become a fresh verified claim.
+      await appendFile(join(backupArchives, archives[0]), Buffer.from([0]));
+      await backupCycle(new globalThis.AbortController().signal);
+      const changed = await send("/health/details", undefined, cookie);
+      assert.equal(changed.status, 200, changed.body);
+      const changedStatus = JSON.parse(changed.body).runtime.backup;
+      assert.equal(changedStatus.state, "missing-or-changed");
+      assert.equal(changedStatus.archiveEvidence, "missing-or-changed");
+      assert.equal(changedStatus.lastSuccessAtMs, backupStatus.lastSuccessAtMs);
+      assert.deepEqual(await readdir(backupArchives), archives);
+      const changedMetrics = await send(
+        "/metrics",
+        undefined,
+        undefined,
+        { Authorization: "Bearer " + metricsToken },
+        false,
+      );
+      assert.equal(changedMetrics.status, 200, changedMetrics.body);
+      assert.match(
+        changedMetrics.body,
+        /^arrpilot_backup_archive_verified 0$/mu,
+      );
+      assert.equal(changedMetrics.body.includes(archives[0]), false);
+
       assert.equal(
         (
           await send("/metrics", {}, undefined, {
@@ -659,6 +797,7 @@ test(
         401,
       );
       await stop();
+      assert.equal(backupClosed, 1);
       const verified = await acquireStartupDatabase(file);
       assert.equal(verified.status, "verified");
       if (verified.status === "verified") await verified.release();

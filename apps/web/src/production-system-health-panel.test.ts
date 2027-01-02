@@ -71,6 +71,14 @@ test("reads only display-safe aggregate data and keeps unobserved values unknown
       collector: { installed: false, running: false },
       mcpAvailable: true,
       backupStatus: "verified",
+      backup: {
+        enabled: true,
+        state: "verified",
+        archiveEvidence: "verified",
+        lastSuccessAtMs: 1800000000000,
+        attemptsToday: 1,
+        overdue: false,
+      },
     },
   });
   expect(known).toMatchObject({
@@ -78,6 +86,12 @@ test("reads only display-safe aggregate data and keeps unobserved values unknown
     collector: "not-installed",
     mcpAvailable: true,
     backup: "verified",
+    backupEvidence: {
+      archive: "verified",
+      lastSuccessAtMs: 1800000000000,
+      attemptsToday: 1,
+      overdue: false,
+    },
   });
 });
 test.each([
@@ -102,4 +116,77 @@ test.each([
   { ...fixture(), activeAlerts: Number.NaN },
 ])("rejects malformed or contradictory health evidence", (value) => {
   expect(() => readProductionSystemHealthPanel(value)).toThrow();
+});
+
+test("historical success remains separate from current changed archive evidence", () => {
+  const snapshot = fixture();
+  const report = readProductionSystemHealthPanel({
+    ...snapshot,
+    runtime: {
+      ...snapshot.runtime,
+      backupStatus: "missing-or-changed",
+      backup: {
+        enabled: true,
+        state: "missing-or-changed",
+        archiveEvidence: "missing-or-changed",
+        lastSuccessAtMs: 1799999999999,
+        attemptsToday: 3,
+        overdue: true,
+        privatePath: "/never",
+      },
+    },
+  });
+  expect(report).toMatchObject({
+    backup: "missing-or-changed",
+    backupEvidence: {
+      archive: "missing-or-changed",
+      lastSuccessAtMs: 1799999999999,
+      attemptsToday: 3,
+      overdue: true,
+    },
+  });
+  expect(JSON.stringify(report)).not.toContain("/never");
+});
+test.each([
+  { backupStatus: "verified" },
+  {
+    backupStatus: "verified",
+    backup: {
+      enabled: true,
+      state: "verified",
+      archiveEvidence: "unknown",
+      lastSuccessAtMs: 1800000000000,
+      attemptsToday: 1,
+      overdue: false,
+    },
+  },
+  {
+    backupStatus: "failed",
+    backup: {
+      enabled: true,
+      state: "verified",
+      archiveEvidence: "verified",
+      lastSuccessAtMs: 1800000000000,
+      attemptsToday: 1,
+      overdue: false,
+    },
+  },
+  {
+    backupStatus: "pending",
+    backup: {
+      enabled: true,
+      state: "pending",
+      archiveEvidence: "unknown",
+      lastSuccessAtMs: null,
+      attemptsToday: 4,
+      overdue: false,
+    },
+  },
+])("rejects contradictory or unbounded backup evidence", (runtime) => {
+  expect(() =>
+    readProductionSystemHealthPanel({
+      ...fixture(),
+      runtime: { ...fixture().runtime, ...runtime },
+    }),
+  ).toThrow();
 });

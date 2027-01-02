@@ -110,3 +110,8 @@ It separates process and SQLite evidence, known and unknown source
 states, alerts, unresolved commands, collector and backup status.
 It performs no Arr requests or changes and is not acceptance evidence.
 An unverified backup remains unknown.
+
+When the operator enables sealed daily backups, the health panel
+separates historical success from current archive evidence, today's
+attempt count and overdue status (>48 hours). The view cannot initiate
+or restore a backup.

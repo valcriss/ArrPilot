@@ -1,4 +1,5 @@
 import { Buffer } from "node:buffer";
+import { createSecretKey } from "node:crypto";
 import { createSecretEnvelope } from "@arrpilot/security";
 import {
   chmod,
@@ -8,6 +9,7 @@ import {
   readdir,
   rm,
   symlink,
+  statfs,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -465,5 +467,138 @@ test.skipIf(!supported)(
       );
       expect(await admitProductionInstallation(enabled)).toBeNull();
     }
+  },
+);
+
+test.skipIf(!supported)(
+  "production daily backup validates private tmpfs, separate storage and independently decoded keys without creating a journal",
+  async () => {
+    const { root, data, backup, env } = await fixture();
+    const tempfs =
+      (await statfs(tmpdir(), { bigint: true })).type === 0x01021994n
+        ? tmpdir()
+        : "/dev/shm";
+    // A normal Linux production CI runner has /dev/shm. Never substitute
+    // persistent disk or mark this branch successful without actual tmpfs.
+    expect((await statfs(tempfs, { bigint: true })).type).toBe(0x01021994n);
+    const scratch = await mkdtemp(join(tempfs, "arrpilot-backup-scratch-"));
+    paths.push(scratch);
+    const archives = join(backup, "daily"),
+      journalDir = join(backup, "journal"),
+      journal = join(journalDir, "daily.sqlite"),
+      keyFile = join(root, "archive-key");
+    await Promise.all([
+      mkdir(archives, { mode: 0o700 }),
+      mkdir(journalDir, { mode: 0o700 }),
+    ]);
+    await writeFile(keyFile, "33".repeat(32), { mode: 0o600 });
+    const enabled = {
+      ...env,
+      ARRPILOT_PRODUCTION_LIVE_BACKUP: "1",
+      ARRPILOT_LIVE_BACKUP_ARCHIVE_DIR: archives,
+      ARRPILOT_LIVE_BACKUP_JOURNAL_FILE: journal,
+      ARRPILOT_LIVE_BACKUP_SCRATCH_DIR: scratch,
+      ARRPILOT_LIVE_BACKUP_KEY_FILE: keyFile,
+    };
+    const report = await productionInstallationPreflight(enabled);
+    expect(report).toMatchObject({
+      status: "configuration-and-local-access-checked",
+      checks: { liveBackup: "private-storage-and-distinct-key-validated" },
+      verified: { filesAndValues: true, database: false, runtime: false },
+    });
+    expect(JSON.stringify(report)).not.toContain(root);
+    expect(JSON.stringify(report)).not.toContain(scratch);
+    expect(JSON.stringify(report)).not.toContain("33".repeat(32));
+    const result = await admitProductionInstallation(enabled);
+    expect(result?.liveBackup).toMatchObject({
+      archives,
+      scratch,
+      journal,
+      retention: { daily: 7, weekly: 4, monthly: 6 },
+    });
+    expect(
+      result?.liveBackup
+        ?.loadArchiveKey()
+        .equals(createSecretKey(Buffer.alloc(32, 0x33))),
+    ).toBe(true);
+    expect(await readdir(archives)).toEqual([]);
+    expect(await readdir(journalDir)).toEqual([]);
+    expect(await readdir(data)).toEqual([]);
+    expect(await readdir(scratch)).toEqual([]);
+    await writeFile(keyFile, "34".repeat(32));
+    expect(
+      result?.liveBackup
+        ?.loadArchiveKey()
+        .equals(createSecretKey(Buffer.alloc(32, 0x33))),
+    ).toBe(true);
+    expect(
+      (await admitProductionInstallation(enabled))?.liveBackup
+        ?.loadArchiveKey()
+        .equals(createSecretKey(Buffer.alloc(32, 0x34))),
+    ).toBe(true);
+    for (const byte of ["ab", "cd"]) {
+      await writeFile(keyFile, byte.repeat(32));
+      expect(await admitProductionInstallation(enabled)).toBeNull();
+    }
+    await writeFile(keyFile, "33".repeat(32));
+    const metricsFile = join(root, "metrics");
+    await writeFile(
+      metricsFile,
+      "mtr1_" + Buffer.alloc(32, 0x33).toString("base64url"),
+      { mode: 0o600 },
+    );
+    const withMetrics = {
+      ...enabled,
+      ARRPILOT_METRICS_ENABLED: "true",
+      ARRPILOT_METRICS_TOKEN_FILE: metricsFile,
+    };
+    expect(await admitProductionInstallation(withMetrics)).toBeNull();
+    await writeFile(
+      metricsFile,
+      "mtr1_" + Buffer.alloc(32, 0x35).toString("base64url"),
+    );
+    expect(
+      (await admitProductionInstallation(withMetrics))?.metricsAuthorize,
+    ).toBeTypeOf("function");
+    await chmod(archives, 0o755);
+    expect(await admitProductionInstallation(enabled)).toBeNull();
+    await chmod(archives, 0o700);
+    await chmod(keyFile, 0o644);
+    expect(await admitProductionInstallation(enabled)).toBeNull();
+    await chmod(keyFile, 0o600);
+    const keyAlias = join(root, "alias-archive");
+    await symlink(keyFile, keyAlias);
+    expect(
+      await admitProductionInstallation({
+        ...enabled,
+        ARRPILOT_LIVE_BACKUP_KEY_FILE: keyAlias,
+      }),
+    ).toBeNull();
+    const hard = join(root, "hard-archive");
+    await link(keyFile, hard);
+    expect(await admitProductionInstallation(enabled)).toBeNull();
+    await rm(hard);
+    const persistentScratch = await mkdtemp(
+      join(process.cwd(), ".arrpilot-test-persistent-scratch-"),
+    );
+    paths.push(persistentScratch);
+    if (
+      (await statfs(persistentScratch, { bigint: true })).type !== 0x01021994n
+    )
+      expect(
+        await admitProductionInstallation({
+          ...enabled,
+          ARRPILOT_LIVE_BACKUP_SCRATCH_DIR: persistentScratch,
+        }),
+      ).toBeNull();
+    expect(
+      await admitProductionInstallation({
+        ...enabled,
+        ARRPILOT_PRODUCTION_LIVE_BACKUP: "0",
+      }),
+    ).toBeNull();
+    expect(
+      (await admitProductionInstallation(env))?.liveBackup,
+    ).toBeUndefined();
   },
 );

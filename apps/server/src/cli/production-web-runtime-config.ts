@@ -1,4 +1,5 @@
 import { readProductionOrigin } from "../network/production-origin.js";
+import { readProductionLiveBackupDeclaration } from "./production-live-backup-declaration.js";
 import { reviewDeploymentConfiguration } from "../application/deployment-configuration-review.js";
 import { createTrustedProxyTransportPolicy } from "../http/web-auth-origin.js";
 
@@ -19,6 +20,14 @@ const supported = new Set([
   "ARRPILOT_LOG_LEVEL",
   "ARRPILOT_METRICS_ENABLED",
   "ARRPILOT_METRICS_TOKEN_FILE",
+  "ARRPILOT_PRODUCTION_LIVE_BACKUP",
+  "ARRPILOT_LIVE_BACKUP_ARCHIVE_DIR",
+  "ARRPILOT_LIVE_BACKUP_SCRATCH_DIR",
+  "ARRPILOT_LIVE_BACKUP_JOURNAL_FILE",
+  "ARRPILOT_LIVE_BACKUP_KEY_FILE",
+  "ARRPILOT_LIVE_BACKUP_KEEP_DAILY",
+  "ARRPILOT_LIVE_BACKUP_KEEP_WEEKLY",
+  "ARRPILOT_LIVE_BACKUP_KEEP_MONTHLY",
   "ARRPILOT_SOURCE_APPROVAL_FILE",
   "ARRPILOT_PRODUCTION_MCP",
   "ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE",
@@ -60,6 +69,8 @@ export function readProductionWebRuntimeConfig(env: Env) {
     env.ARRPILOT_BIND_IP !== "127.0.0.1"
   )
     return null;
+  const backup = readProductionLiveBackupDeclaration(env);
+  if (!backup) return null;
   const origin = readProductionOrigin(env.ARRPILOT_PUBLIC_URL);
   const review = reviewDeploymentConfiguration(env);
   const language = env.ARRPILOT_DEFAULT_LANGUAGE ?? "en";
@@ -246,6 +257,7 @@ export function readProductionWebRuntimeConfig(env: Env) {
     language,
     logLevel,
     metricsEnabled: metricsFlag === "true",
+    liveBackupEnabled: backup.enabled,
     ...(mcp === "1" ? { mcpEnabled: true as const } : {}),
     ...(mcpPreferenceWrite === "1"
       ? { mcpPreferenceWriteEnabled: true as const }

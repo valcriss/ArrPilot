@@ -2,7 +2,8 @@ import { readProductionMetricsTokenFile } from "../infrastructure/local-metrics-
 import { Buffer } from "node:buffer";
 import { createHmac, createSecretKey, type KeyObject } from "node:crypto";
 import { constants } from "node:fs";
-import { access, lstat, realpath } from "node:fs/promises";
+import { access, lstat, realpath, statfs } from "node:fs/promises";
+import { readProductionLiveBackupDeclaration } from "./production-live-backup-declaration.js";
 import { readProductionOrigin } from "../network/production-origin.js";
 import { posix } from "node:path";
 import process from "node:process";
@@ -100,6 +101,31 @@ async function secret(
   }
 }
 
+/** The existing descriptor reader verifies private owner/nlink/format.
+ * Also compare the canonical path's identity before and after the read;
+ * no file location or key material is returned in the public report. */
+async function privateArchiveKey(path: string) {
+  if (!canonicalPath(path) || (await realpath(path)) !== path)
+    throw Error("Invalid archive key");
+  const before = await lstat(path, { bigint: true });
+  const key = await loadPrivateInstallationKeyFile(path);
+  const after = await lstat(path, { bigint: true });
+  if (
+    !after.isFile() ||
+    after.nlink !== 1n ||
+    after.uid !== BigInt(process.geteuid?.() ?? -1) ||
+    (after.mode & 0o077n) !== 0n ||
+    before.dev !== after.dev ||
+    before.ino !== after.ino ||
+    before.ctimeNs !== after.ctimeNs ||
+    before.size !== after.size ||
+    before.mode !== after.mode ||
+    (await realpath(path)) !== path
+  )
+    throw Error("Invalid archive key");
+  return key;
+}
+
 function edgePolicy(env: Env) {
   const review = reviewDeploymentConfiguration(env);
   if (
@@ -169,6 +195,67 @@ async function inspectProductionInstallation(env: Env) {
         ? "same-material"
         : "distinct-material"
       : "not-checked";
+  const backupDeclaration = readProductionLiveBackupDeclaration(env);
+  const backupDeclared =
+    backupDeclaration === null || backupDeclaration.enabled;
+  let liveBackup:
+    | {
+        archives: string;
+        scratch: string;
+        journal: string;
+        retention: { daily: number; weekly: number; monthly: number };
+        loadArchiveKey: () => KeyObject;
+      }
+    | undefined;
+  let archiveKey: KeyObject | undefined;
+  if (
+    backupDeclaration?.enabled &&
+    storageOk &&
+    separation === "distinct-material" &&
+    "key" in encryption &&
+    encryption.key &&
+    "key" in session &&
+    session.key
+  ) {
+    try {
+      const { archives, scratch, journal, keyFile, retention } =
+        backupDeclaration;
+      const privateDirectories = [archives, scratch, posix.dirname(journal)];
+      if (
+        !(await Promise.all(privateDirectories.map(directory))).every(
+          (result) => result === "private-readable-writable",
+        ) ||
+        (await statfs(scratch, { bigint: true })).type !== 0x01021994n ||
+        // Persistent keys and any source approval are never located in
+        // ephemeral plaintext scratch, nor in writable backup subtrees.
+        [
+          env.ARRPILOT_ENCRYPTION_KEY_FILE,
+          env.ARRPILOT_SESSION_SECRET_FILE,
+          env.ARRPILOT_METRICS_TOKEN_FILE,
+          env.ARRPILOT_SOURCE_APPROVAL_FILE,
+        ].some(
+          (file) =>
+            file !== undefined &&
+            privateDirectories.some((dir) => inside(dir, file)),
+        )
+      )
+        throw Error("Invalid private backup storage");
+      const key = await privateArchiveKey(keyFile);
+      if (key.equals(encryption.key) || key.equals(session.key))
+        throw Error("Archive key must be independent");
+      archiveKey = key;
+      liveBackup = Object.freeze({
+        archives,
+        scratch,
+        journal,
+        retention: Object.freeze({ ...retention }),
+        loadArchiveKey: () => key,
+      });
+    } catch {
+      /* fail closed; no path or material in report */
+    }
+  }
+  const backupOk = !backupDeclared || liveBackup !== undefined;
   const metricsFlag = env.ARRPILOT_METRICS_ENABLED,
     metricsFile = env.ARRPILOT_METRICS_TOKEN_FILE;
   const metricsDeclared =
@@ -196,6 +283,7 @@ async function inspectProductionInstallation(env: Env) {
       metricsAuthorize = await readProductionMetricsTokenFile(metricsFile, [
         encryption.key,
         session.key,
+        ...(archiveKey ? [archiveKey] : []),
       ]);
     } catch {
       /* fail closed without path, token or material */
@@ -216,6 +304,13 @@ async function inspectProductionInstallation(env: Env) {
     encryptionKey: encryption.check,
     sessionSecret: session.check,
     secretSeparation: separation,
+    ...(backupDeclared
+      ? {
+          liveBackup: liveBackup
+            ? "private-storage-and-distinct-key-validated"
+            : "invalid-or-inaccessible",
+        }
+      : {}),
     ...(metricsDeclared
       ? {
           metricsToken: metricsAuthorize
@@ -231,13 +326,15 @@ async function inspectProductionInstallation(env: Env) {
     checks.hostBind === "loopback" &&
     checks.publishedPort === "valid" &&
     separation === "distinct-material" &&
-    metricsOk;
+    metricsOk &&
+    backupOk;
   const report = {
     status: valid ? "configuration-and-local-access-checked" : "blocked",
     checks,
     readiness: "not-assessed",
     verified: {
-      filesAndValues: separation === "distinct-material" && metricsOk,
+      filesAndValues:
+        separation === "distinct-material" && metricsOk && backupOk,
       directoryAccess: storageOk,
       https: false,
       proxyTraffic: false,
@@ -283,6 +380,7 @@ async function inspectProductionInstallation(env: Env) {
     ),
     databaseFile: posix.join(data, "arrpilot.sqlite"),
     ...(metricsAuthorize ? { metricsAuthorize } : {}),
+    ...(liveBackup ? { liveBackup } : {}),
     createVault: () =>
       externalSecretEnvelopeFromKey("installation-v1", encryptionMaterial),
     browserCookieKey: () => cookieKey,

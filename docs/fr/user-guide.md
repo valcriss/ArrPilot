@@ -111,3 +111,8 @@ rapport distingue processus, SQLite, sources connues ou inconnues,
 alertes, commandes non résolues, collecteur et état de sauvegarde. Il
 n'effectue aucun appel Arr ni modification, et ne constitue pas une
 validation de recette. Une sauvegarde non vérifiée reste inconnue.
+
+Lorsque la sauvegarde scellée quotidienne est activée par l'opérateur, le
+panneau distingue le dernier succès historique et la preuve actuelle de
+l'archive, les tentatives du jour et le retard de plus de 48 heures.
+Il ne peut ni déclencher ni restaurer une sauvegarde.

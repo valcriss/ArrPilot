@@ -30,6 +30,10 @@ import { createSchedulerHealthObserver } from "../application/scheduled-search-h
 import { createSchedulerReconciliation } from "../application/scheduled-search-reconciliation.js";
 import { createScheduledSearchWorker } from "../application/scheduled-search-worker.js";
 import { startSchedulerLoop } from "../application/scheduled-search-loop.js";
+import {
+  createLiveBackupMonitor,
+  unknownLiveBackupStatus,
+} from "../application/live-backup-monitor.js";
 import { createPrivateArrDraftAddition } from "../application/private-arr-draft-addition.js";
 import { Buffer } from "node:buffer";
 import { once } from "node:events";
@@ -317,24 +321,14 @@ export async function runLocalPreviewServe(
         ReturnType<typeof startSchedulerLoop> | undefined;
       let healthMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
       let calendarMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
-      let backupLoop: ReturnType<typeof startSchedulerLoop> | undefined;
+      let backupLoop: ReturnType<typeof createLiveBackupMonitor> | undefined;
       let notificationRetentionLoop:
         ReturnType<typeof startSchedulerLoop> | undefined;
       let notificationDeliveryLoop:
         ReturnType<typeof startSchedulerLoop> | undefined;
-      let backupState:
-        Awaited<ReturnType<typeof lease.runLiveDailyBackup>> | undefined;
-      if (backupEnabled)
-        backupState = {
-          enabled: true,
-          state: "unknown",
-          archiveEvidence: "unknown",
-          lastSuccessAtMs: null,
-          lastAttemptAtMs: null,
-          attemptsToday: 0,
-          overdue: false,
-        };
-      const readBackup = () => backupState;
+      const readBackup = () =>
+        backupLoop?.read() ??
+        (backupEnabled ? unknownLiveBackupStatus() : undefined);
 
       let downloadMonitor: ReturnType<typeof startSchedulerLoop> | undefined;
       let libraryGrowthMonitor:
@@ -470,54 +464,15 @@ export async function runLocalPreviewServe(
             archiveKey &&
             lease.settings
           ) {
-            const timeZone = lease.settings.timeZone;
-            let verifyExistingArchive = true;
-            let keyVerificationFailedFor: number | null = null;
-            backupLoop = startSchedulerLoop(async (signal) => {
-              if (signal.aborted) return;
-              try {
-                const next = await lease.runLiveDailyBackup({
-                  archives,
-                  scratch,
-                  journal,
-                  timeZone,
-                  retention,
-                  verifyExistingArchive,
-                  loadArchiveKey: () => archiveKey,
-                  loadVault: () => vault,
-                });
-                if (
-                  verifyExistingArchive &&
-                  next.state === "failed" &&
-                  next.archiveEvidence === "unknown" &&
-                  next.lastSuccessAtMs !== null
-                )
-                  keyVerificationFailedFor = next.lastSuccessAtMs;
-                verifyExistingArchive = false;
-                if (
-                  keyVerificationFailedFor !== null &&
-                  next.lastSuccessAtMs !== keyVerificationFailedFor
-                )
-                  keyVerificationFailedFor = null;
-                backupState =
-                  keyVerificationFailedFor !== null &&
-                  next.archiveEvidence === "verified"
-                    ? { ...next, state: "failed", archiveEvidence: "unknown" }
-                    : next;
-              } catch {
-                backupState = {
-                  enabled: true,
-                  state: "failed",
-                  archiveEvidence: "unknown",
-                  lastSuccessAtMs: backupState?.lastSuccessAtMs ?? null,
-                  lastAttemptAtMs: Date.now(),
-                  attemptsToday: backupState?.attemptsToday ?? 0,
-                  overdue: backupState?.overdue ?? false,
-                };
-              }
-              if (!signal.aborted && backupState)
-                await lease.recordBackupNotifications(backupState);
-            }, 60000);
+            backupLoop = createLiveBackupMonitor(lease, {
+              archives,
+              scratch,
+              journal,
+              timeZone: lease.settings.timeZone,
+              retention,
+              loadArchiveKey: () => archiveKey,
+              loadVault: () => vault,
+            });
           }
           if (deliveryConfig) {
             const worker = createNotificationDeliveryWorker({
