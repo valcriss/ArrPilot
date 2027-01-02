@@ -38,7 +38,7 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
       (additionalScopes !== undefined &&
         (!Array.isArray(additionalScopes) ||
           additionalScopes.length < 1 ||
-          additionalScopes.length > 20 ||
+          additionalScopes.length > 22 ||
           new Set(additionalScopes).size !== additionalScopes.length ||
           !additionalScopes.every((scope) =>
             [
@@ -62,6 +62,8 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
               "monitoring:bulk",
               "media:bulk",
               "series:bulk",
+              "series:policy",
+              "season:policy",
             ].includes(scope),
           ) ||
           (additionalScopes.includes("preferences:write") &&
@@ -117,6 +119,8 @@ const productionWriteScopeLabels = new Set([
   "monitoring:bulk",
   "media:bulk",
   "series:bulk",
+  "series:policy",
+  "season:policy",
 ]);
 export function productionGrantHasLimitedWrite(
   item: Pick<Grant, "additionalScopes">,

@@ -145,6 +145,18 @@ jobs:
                 env -i PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 "$4=1" node --test apps/server/test/production-oauth-runtime.test.mjs
             ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")" "$capability"
           done
+      - name: Prove separately consented Sonarr series/future and season policies through production OAuth and isolated Arr TLS
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          sudo -n unshare --net -- /bin/bash -euc '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            ip address add 192.168.249.17/32 dev lo
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+              env -i PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 ARRPILOT_PRODUCTION_POLICY_WRITE_QUALIFICATION=1 \
+              node --test apps/server/test/production-oauth-native-policy.test.mjs
+          ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")"
       - run: pnpm --filter @arrpilot/server test:startup:post-oauth
       - name: Rehearse a loopback TLS proxy without opening a deployment
         run: node --test apps/server/test/proxy-rehearsal.test.mjs

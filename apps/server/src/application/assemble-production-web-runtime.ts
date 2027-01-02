@@ -606,6 +606,7 @@ export async function assembleProductionWebRuntime(
         enableReleaseGrabWrite: config.mcpReleaseGrabWriteEnabled === true,
         enableMonitoringBulk: config.mcpMonitoringBulkEnabled === true,
         enableAdditionBulk: config.mcpAdditionBulkEnabled === true,
+        enablePolicyWrite: config.mcpPolicyWriteEnabled === true,
         ...(dependencies.connectPrivateTargetedSearch
           ? { nativeTargetedConnect: dependencies.connectPrivateTargetedSearch }
           : {}),
@@ -631,6 +632,18 @@ export async function assembleProductionWebRuntime(
           ? {
               nativeEpisodeConnect:
                 dependencies.connectPrivateEpisodeMonitoring,
+            }
+          : {}),
+        ...(dependencies.connectPrivateSeriesMonitoringPolicy
+          ? {
+              nativeSeriesPolicyConnect:
+                dependencies.connectPrivateSeriesMonitoringPolicy,
+            }
+          : {}),
+        ...(dependencies.connectPrivateSeasonMonitoringPolicy
+          ? {
+              nativeSeasonPolicyConnect:
+                dependencies.connectPrivateSeasonMonitoringPolicy,
             }
           : {}),
         ...(dependencies.connectPrivateArrRead

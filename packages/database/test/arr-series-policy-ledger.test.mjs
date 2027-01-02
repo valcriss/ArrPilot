@@ -1080,3 +1080,293 @@ test("monitoring worker: concurrent episode writes blocked, restart quarantines 
     "cancelled",
   );
 });
+
+test("production policy grant credentials isolate ledger attribution, undo, observation and revocation", async (t) => {
+  const start = Date.now();
+  t.mock.method(Date, "now", () => start);
+  const f = await fixture(t);
+  const g = f.grant();
+  const sourceA = source,
+    seriesEpoch = g.writeEpoch,
+    activation = g.activationId,
+    digestA = token;
+  const seasonEpoch = "77777777-7777-4777-8777-777777777777";
+  f.sql((db) =>
+    db
+      .prepare("INSERT INTO arr_season_policy_grants VALUES(?,?,?,?,?)")
+      .run(owner, source, activation, seasonEpoch, start),
+  );
+  const { createSecretKey } = await import("node:crypto");
+  const { createProductionOAuthReadGrantStore } =
+    await import("../dist/production-oauth-read-grant.mjs");
+  const store = createProductionOAuthReadGrantStore(f.file, {
+    issuer: "https://arrpilot.example.com",
+    grantKey: createSecretKey(Buffer.alloc(32, 54)),
+    clock: () => start,
+    enablePolicyWrite: true,
+  });
+  t.after(() => store.close());
+  const client = "https://chatgpt.com/oauth/client.json",
+    otherClient = "aprod-abcdefghijklmnop";
+  const review = {
+    [source]: {
+      "series-policy": await store.policyConsentRevision(
+        owner,
+        source,
+        "series-policy",
+        token,
+      ),
+      "season-policy": await store.policyConsentRevision(
+        owner,
+        source,
+        "season-policy",
+        token,
+      ),
+    },
+  };
+  assert.match(review[source]["series-policy"], /^[a-f0-9]{64}$/u);
+  assert.match(review[source]["season-policy"], /^[a-f0-9]{64}$/u);
+  for (const [clientId, grantId] of [
+    [client, "both"],
+    [otherClient, "foreign"],
+  ]) {
+    assert.equal(
+      await store.activate({
+        clientId,
+        grantId,
+        accountId: owner,
+        sessionDigest: token,
+        scope: "library:read series:policy season:policy",
+        sources: [source],
+        revisions: { [source]: g.revision },
+        policyRevisions: review,
+      }),
+      true,
+    );
+  }
+  const signal = new globalThis.AbortController();
+  const authority = (clientId, grantId, operation) =>
+    store.nativePolicyAuthority(
+      clientId,
+      grantId,
+      owner,
+      source,
+      operation,
+      Math.floor(start / 1000) + 60,
+      signal.signal,
+    );
+  const a = authority(client, "both", "series-policy"),
+    b = authority(client, "both", "season-policy"),
+    foreign = authority(otherClient, "foreign", "series-policy");
+  assert.ok(a && b && foreign);
+  const { readActiveSeasonMonitoringPolicyMaterialUnderLease } =
+    await import("../dist/arr-active-connection.js");
+  const envelope = createSecretEnvelope(
+    "fixture",
+    new Map([["fixture", Buffer.alloc(32, 12)]]),
+  );
+  const keyDigest = createHash("sha256").update("fictional-key").digest();
+  const material = (family, credential, exactBinding = false) => {
+    const read =
+      family === "series"
+        ? readActiveSeriesMonitoringPolicyMaterialUnderLease
+        : readActiveSeasonMonitoringPolicyMaterialUnderLease;
+    return read(
+      f.file,
+      owner,
+      source,
+      "https://fixture.invalid",
+      "127.0.0.1",
+      keyDigest,
+      credential,
+      envelope.open,
+      ...(exactBinding
+        ? [
+            g.revision,
+            activation,
+            family === "series" ? seriesEpoch : seasonEpoch,
+          ]
+        : []),
+    );
+  };
+  assert.deepEqual(material("series", a), {
+    id: source,
+    kind: "sonarr",
+    baseUrl: "https://fixture.invalid",
+    revision: g.revision,
+    activationId: activation,
+    writeEpoch: seriesEpoch,
+  });
+  assert.equal(material("series", b), null);
+  assert.equal(material("season", a), null);
+  const handed = material("season", b, true);
+  assert.deepEqual(handed, Buffer.from("fictional-key"));
+  handed.fill(0);
+
+  const exact = { revision: g.revision },
+    intent = "88888888-8888-4888-8888-888888888888";
+  const {
+    captureSeriesMonitoringPolicyRequest,
+    runSeriesMonitoringPolicyLedgerUnderLease,
+  } = await import("../dist/arr-series-policy-ledger.mjs");
+  const {
+    captureSeasonMonitoringPolicyRequest,
+    runSeasonMonitoringPolicyLedgerUnderLease,
+  } = await import("../dist/arr-season-policy-ledger.mjs");
+  const call = (family, action, value, credential) => {
+    const [capture, run] =
+      family === "series"
+        ? [
+            captureSeriesMonitoringPolicyRequest,
+            runSeriesMonitoringPolicyLedgerUnderLease,
+          ]
+        : [
+            captureSeasonMonitoringPolicyRequest,
+            runSeasonMonitoringPolicyLedgerUnderLease,
+          ];
+    const request = capture("owner", action, value, credential);
+    if (!request) return { state: "invalid" };
+    try {
+      return run(f.file, request);
+    } finally {
+      if (request.token instanceof Uint8Array) request.token.fill(0);
+    }
+  };
+  const makePlan = (id, revision, epoch, seriesId, change) => ({
+    intent: {
+      operationId: id,
+      source: sourceA,
+      activationId: activation,
+      writeEpoch: epoch,
+      revision,
+      channel: "mcp",
+      seriesId,
+      tvdbId: seriesId + 1,
+      change,
+      evidenceDigest: "a".repeat(64),
+    },
+    expectedObservationDigest: "b".repeat(64),
+    beforeEnabled: false,
+  });
+  const seasonExact = f.sql(
+    (db) =>
+      db
+        .prepare(
+          "SELECT binding_revision AS revision FROM oauth_prod_native_policy_bindings WHERE source_id=? AND operation=? LIMIT 1",
+        )
+        .get(sourceA, "season-policy").revision,
+  );
+  const seriesPlan = makePlan(intent, exact.revision, seriesEpoch, 100, {
+    kind: "future-seasons",
+    monitorNewItems: "all",
+  });
+  const seasonPlan = makePlan(
+    "99999999-9999-4999-8999-999999999999",
+    seasonExact,
+    seasonEpoch,
+    200,
+    { seasonNumber: 0, monitored: true, includeSpecials: true },
+  );
+  assert.equal(
+    call("series", "access", { source: sourceA }, a).state,
+    "invalid",
+  );
+  assert.equal(call("series", "reserve", seriesPlan, b).state, "denied");
+  assert.equal(call("series", "reserve", seriesPlan, a).state, "reserved");
+  assert.equal(call("series", "reserve", seriesPlan, foreign).state, "denied");
+  assert.equal(call("series", "reserve", seriesPlan, digestA).state, "denied");
+  assert.equal(call("series", "reserve", seriesPlan, a).state, "replayed");
+  assert.equal(call("series", "claim", seriesPlan, foreign).state, "denied");
+  assert.equal(call("series", "claim", seriesPlan, digestA).state, "denied");
+  const claim = call("series", "claim", seriesPlan, a);
+  assert.equal(claim.state, "claimed");
+  const admission = { plan: seriesPlan, claimId: claim.claimId };
+  assert.equal(call("series", "admit", admission, foreign).state, "denied");
+  assert.equal(call("series", "admit", admission, a).state, "admitted");
+  assert.equal(call("series", "admit", admission, a).state, "denied");
+  assert.equal(
+    call("series", "read", { operationId: intent }, foreign).state,
+    "denied",
+  );
+  assert.equal(
+    call("series", "read", { operationId: intent }, a).state,
+    "observed",
+  );
+  assert.equal(call("season", "reserve", seasonPlan, a).state, "denied");
+  assert.equal(call("season", "reserve", seasonPlan, b).state, "reserved");
+  const seasonClaim = call("season", "claim", seasonPlan, b);
+  assert.equal(seasonClaim.state, "claimed");
+  assert.equal(
+    call(
+      "season",
+      "admit",
+      { plan: seasonPlan, claimId: seasonClaim.claimId },
+      b,
+    ).state,
+    "admitted",
+  );
+  assert.equal(
+    call(
+      "season",
+      "settle",
+      { plan: seasonPlan, claimId: seasonClaim.claimId, outcome: "reported" },
+      b,
+    ).receipt.state,
+    "reported",
+  );
+  const observation = {
+    source: sourceA,
+    operationId: seasonPlan.intent.operationId,
+    revision: seasonPlan.intent.revision,
+    observationDigest: seasonPlan.expectedObservationDigest,
+    observedAtMs: start,
+  };
+  assert.equal(
+    call("season", "reconcile", observation, digestA).state,
+    "denied",
+  );
+  assert.equal(
+    call("season", "reconcile", observation, b).receipt.state,
+    "change-observed",
+  );
+  assert.equal(
+    call(
+      "season",
+      "undo-check",
+      { source: sourceA, operationId: seasonPlan.intent.operationId },
+      b,
+    ).state,
+    "undo-ready",
+  );
+  assert.equal(
+    call(
+      "season",
+      "undo-check",
+      { source: sourceA, operationId: seasonPlan.intent.operationId },
+      digestA,
+    ).state,
+    "denied",
+  );
+
+  assert.equal(await store.revokeGrant(client, "both", owner), true);
+  assert.equal(material("series", a), null);
+  assert.equal(material("season", b, true), null);
+  assert.equal(
+    call("series", "settle", { ...admission, outcome: "reported" }, foreign)
+      .state,
+    "denied",
+  );
+  assert.equal(
+    call("series", "settle", { ...admission, outcome: "reported" }, a).receipt
+      .state,
+    "outcome-unknown",
+  );
+  assert.equal(
+    call("series", "read", { operationId: intent }, a).state,
+    "denied",
+  );
+  assert.equal(
+    call("series", "read", { operationId: intent }, digestA).receipt.state,
+    "outcome-unknown",
+  );
+});

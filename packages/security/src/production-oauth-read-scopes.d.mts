@@ -32,6 +32,8 @@ export const productionOAuthSeriesAdditionScope: "series:add";
 export const productionOAuthMonitoringBulkScope: "monitoring:bulk";
 export const productionOAuthMovieAdditionBulkScope: "media:bulk";
 export const productionOAuthSeriesAdditionBulkScope: "series:bulk";
+export const productionOAuthSeriesPolicyScope: "series:policy";
+export const productionOAuthSeasonPolicyScope: "season:policy";
 export type ProductionOAuthGrantScope =
   | ProductionOAuthReadScope
   | "preferences:write"
@@ -42,7 +44,9 @@ export type ProductionOAuthGrantScope =
   | "release:grab"
   | "monitoring:bulk"
   | "media:bulk"
-  | "series:bulk";
+  | "series:bulk"
+  | "series:policy"
+  | "season:policy";
 export function parseProductionOAuthGrantScopes(
   value: unknown,
   enablePreferenceWrite?: boolean,
@@ -52,6 +56,7 @@ export function parseProductionOAuthGrantScopes(
   enableReleaseGrabWrite?: boolean,
   enableMonitoringBulk?: boolean,
   enableAdditionBulk?: boolean,
+  enablePolicyWrite?: boolean,
 ): readonly ProductionOAuthGrantScope[] | null;
 export function productionOAuthGrantScopeSubset(
   requested: unknown,
@@ -63,4 +68,5 @@ export function productionOAuthGrantScopeSubset(
   enableReleaseGrabWrite?: boolean,
   enableMonitoringBulk?: boolean,
   enableAdditionBulk?: boolean,
+  enablePolicyWrite?: boolean,
 ): boolean;

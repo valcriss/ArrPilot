@@ -2,6 +2,7 @@ import type {
   ProductionOAuthReadGrantOptions,
   ProductionOAuthReadGrantStore,
   ProductionNativeMonitoringAuthority,
+  ProductionNativePolicyAuthority,
   ProductionNativeAdditionAuthority,
   ProductionNativeCommandAuthority,
   NativeCommandOperation,
@@ -545,6 +546,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         Omit<
           ProductionOAuthReadGrantStore,
           | "nativeMonitoringAuthority"
+          | "nativePolicyAuthority"
           | "nativeAdditionAuthority"
           | "nativeCommandAuthority"
         > & {
@@ -553,6 +555,11 @@ export function acquireStartupDatabase(databasePath: string): Promise<
               ProductionOAuthReadGrantStore["nativeMonitoringAuthority"]
             >
           ) => Promise<ProductionNativeMonitoringAuthority | null>;
+          nativePolicyAuthority: (
+            ...args: Parameters<
+              ProductionOAuthReadGrantStore["nativePolicyAuthority"]
+            >
+          ) => Promise<ProductionNativePolicyAuthority | null>;
           nativeCommandAuthority: (
             ...args: Parameters<
               ProductionOAuthReadGrantStore["nativeCommandAuthority"]
@@ -972,6 +979,60 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         address: string,
         keyDigest: Uint8Array,
         credential: ProductionNativeMonitoringAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readProductionSeasonMonitoringPolicyBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativePolicyAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveSeasonMonitoringPolicyBinding | null>;
+      readonly readProductionSeasonMonitoringPolicyKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativePolicyAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readProductionSeriesMonitoringPolicyBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativePolicyAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveSeriesMonitoringPolicyBinding | null>;
+      readonly readProductionSeriesMonitoringPolicyKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativePolicyAuthority,
         open: (
           encoded: string,
           context: SecretEnvelopeContext,

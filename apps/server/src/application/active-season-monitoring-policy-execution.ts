@@ -1,7 +1,14 @@
+import {
+  nativePolicyCredential,
+  nativePolicyCredentialStamp,
+  copyNativePolicyCredential,
+  releaseNativePolicyCredential,
+  type NativePolicyCredential,
+  type ProductionNativePolicyCapability,
+} from "./native-policy-credential.js";
 import { customNativeWebProof } from "./custom-web-action-policy.js";
 import type { CustomSourceReadAuthorization } from "@arrpilot/database";
-import { createHash, randomUUID } from "node:crypto";
-import { z } from "zod";
+import { randomUUID } from "node:crypto";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
@@ -13,7 +20,6 @@ import {
 import { createVerifiedSonarrSeasonMonitoringPolicyTransport } from "./verified-sonarr-season-monitoring-policy.js";
 import {
   sonarrSeasonMonitoringPolicyIntent,
-  sonarrSeasonMonitoringPolicyChange,
   bindSonarrSeasonMonitoringPolicy,
   matchesSonarrSeasonMonitoringPolicyObservation,
   summarizeSonarrSeasonMonitoringPolicy,
@@ -21,38 +27,22 @@ import {
 } from "./sonarr-season-monitoring-policy-contract.js";
 import type { EpisodeMonitoringEvidence } from "./sonarr-episode-monitoring-contract.js";
 import { createSeasonMonitoringPolicyCoordinator } from "./season-monitoring-policy-coordinator.js";
-const source = z
-    .string()
-    .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u),
-  id = z.int().positive().max(2147483647);
-const seasonPolicyIdentity = z.strictObject({
-  source,
-  seriesId: id,
-  tvdbId: id,
-});
-export const seasonMonitoringPolicyInspectQuery = seasonPolicyIdentity.extend({
-  seasonNumber: z.int().min(0).max(999),
-});
-export const seasonMonitoringPolicyPrepareQuery = seasonPolicyIdentity.extend({
-  change: sonarrSeasonMonitoringPolicyChange,
-});
-export const seasonMonitoringPolicyConfirmQuery = z.strictObject({
-  source,
-  proof: z.uuidv4(),
-});
-export const seasonMonitoringPolicyReceiptQuery = z.strictObject({
-  source,
-  operationId: z.uuidv4(),
-});
-export const seasonMonitoringPolicyHistoryQuery = z.strictObject({
-  source,
-  limit: z.int().min(1).max(50),
-  before: z
-    .strictObject({ createdAtMs: z.int().positive(), operationId: z.uuidv4() })
-    .nullable(),
-});
-export const seasonMonitoringPolicyUndoQuery =
-  seasonMonitoringPolicyReceiptQuery;
+import {
+  seasonMonitoringPolicyInspectQuery,
+  seasonMonitoringPolicyPrepareQuery,
+  seasonMonitoringPolicyConfirmQuery,
+  seasonMonitoringPolicyReceiptQuery,
+  seasonMonitoringPolicyHistoryQuery,
+  seasonMonitoringPolicyUndoQuery,
+} from "./sonarr-policy-queries.js";
+export {
+  seasonMonitoringPolicyInspectQuery,
+  seasonMonitoringPolicyPrepareQuery,
+  seasonMonitoringPolicyConfirmQuery,
+  seasonMonitoringPolicyReceiptQuery,
+  seasonMonitoringPolicyHistoryQuery,
+  seasonMonitoringPolicyUndoQuery,
+} from "./sonarr-policy-queries.js";
 type UndoBinding = Readonly<{
   originalOperationId: string;
   currentObservationDigest: string;
@@ -68,7 +58,17 @@ type Store = Pick<
   | "readActiveSeasonMonitoringPolicyBinding"
   | "readActiveSeasonMonitoringPolicyKey"
   | "runArrSeasonMonitoringPolicyLedger"
->;
+> &
+  Partial<
+    Pick<
+      Extract<
+        Awaited<ReturnType<typeof acquireStartupDatabase>>,
+        { status: "verified" }
+      >,
+      | "readProductionSeasonMonitoringPolicyBinding"
+      | "readProductionSeasonMonitoringPolicyKey"
+    >
+  >;
 type Permission = Readonly<{
   customRead?: CustomSourceReadAuthorization | undefined;
   signal: AbortSignal;
@@ -85,12 +85,13 @@ export type SeasonMonitoringPolicyCapability = Readonly<{
   channel: "web" | "mcp";
   sessionDigest: Uint8Array;
   permission: Permission;
+  productionAuthority?: never;
 }>;
+type Capability =
+  SeasonMonitoringPolicyCapability | ProductionNativePolicyCapability;
 const ttl = 120000,
   maxProofs = 128;
 const denied = { state: "not-submitted" } as const;
-const stamp = (digest: Uint8Array) =>
-  createHash("sha256").update(digest).digest("hex");
 /** Web and MCP share this exact season policy review. It must be
  * reached only through a current MFA-bound source-specific season policy grant and
  * explicit channel consent. Consultative metadata previews confer no monitoring proof. */
@@ -131,7 +132,7 @@ export function createActiveSeasonMonitoringPolicyExecution(
     for (const [key, p] of prepared) if (now >= p.expires) prepared.delete(key);
   }
   async function withLive<T>(
-    cap: SeasonMonitoringPolicyCapability,
+    cap: Capability,
     sourceId: string,
     work: (ctx: {
       binding: NonNullable<
@@ -151,42 +152,60 @@ export function createActiveSeasonMonitoringPolicyExecution(
           ReturnType<typeof createVerifiedSonarrSeasonMonitoringPolicyTransport>
         >
       >;
-      token: Uint8Array;
+      token: NativePolicyCredential;
     }) => Promise<T>,
   ): Promise<T | typeof denied> {
+    const credential = nativePolicyCredential(cap);
     if (
       !nativeQualified() ||
       !cap.actor ||
       !cap.scope ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      cap.sessionDigest.byteLength !== 32 ||
+      !credential ||
       cap.permission.signal.aborted ||
       !(await cap.permission.stillSignedIn())
     )
       return denied;
-    const customWrite = customNativeWebProof(
-      cap.permission.customRead,
-      cap.channel,
-      cap.sessionDigest,
-      "season:policy",
-    );
+    const customWrite =
+      credential instanceof Uint8Array
+        ? customNativeWebProof(
+            cap.permission.customRead,
+            cap.channel,
+            credential,
+            "season:policy",
+          )
+        : undefined;
     if (customWrite === null) return denied;
     const pin = approval.find(sourceId);
-    if (!pin) return denied;
+    if (
+      !pin ||
+      (!(credential instanceof Uint8Array) &&
+        (!pin.baseUrl.startsWith("https://") || pin.allowPlainHttp === true))
+    )
+      return denied;
     const digest = Buffer.from(pin.keySha256, "hex"),
-      token = new Uint8Array(cap.sessionDigest);
+      token = copyNativePolicyCredential(credential);
     try {
       const current = () =>
-        store.readActiveSeasonMonitoringPolicyBinding(
-          cap.actor,
-          sourceId,
-          pin.baseUrl,
-          pin.address,
-          digest,
-          token,
-          openEnvelope,
-          ...(customWrite ? ([customWrite] as const) : []),
-        );
+        token instanceof Uint8Array
+          ? store.readActiveSeasonMonitoringPolicyBinding(
+              cap.actor,
+              sourceId,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              token,
+              openEnvelope,
+              ...(customWrite ? ([customWrite] as const) : []),
+            )
+          : (store.readProductionSeasonMonitoringPolicyBinding?.(
+              cap.actor,
+              sourceId,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              token,
+              openEnvelope,
+            ) ?? Promise.resolve(null));
       const binding = await current();
       if (
         !binding ||
@@ -218,19 +237,32 @@ export function createActiveSeasonMonitoringPolicyExecution(
       const readKey = async (id: string, signal: AbortSignal) =>
         id !== binding.id || signal.aborted || !(await canContinue())
           ? null
-          : store.readActiveSeasonMonitoringPolicyKey(
-              cap.actor,
-              id,
-              pin.baseUrl,
-              pin.address,
-              digest,
-              token,
-              openEnvelope,
-              binding.revision,
-              binding.activationId,
-              binding.writeEpoch,
-              ...(customWrite ? ([customWrite] as const) : []),
-            );
+          : token instanceof Uint8Array
+            ? store.readActiveSeasonMonitoringPolicyKey(
+                cap.actor,
+                id,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                token,
+                openEnvelope,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+                ...(customWrite ? ([customWrite] as const) : []),
+              )
+            : (store.readProductionSeasonMonitoringPolicyKey?.(
+                cap.actor,
+                id,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                token,
+                openEnvelope,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+              ) ?? Promise.resolve(null));
       const native = {
         kind: "Sonarr" as const,
         instanceId: sourceId,
@@ -276,11 +308,11 @@ export function createActiveSeasonMonitoringPolicyExecution(
       return denied;
     } finally {
       digest.fill(0);
-      token.fill(0);
+      releaseNativePolicyCredential(token);
     }
   }
 
-  async function inspect(cap: SeasonMonitoringPolicyCapability, raw: unknown) {
+  async function inspect(cap: Capability, raw: unknown) {
     const q = seasonMonitoringPolicyInspectQuery.safeParse(raw);
     if (!q.success) return denied;
     return withLive(
@@ -311,7 +343,7 @@ export function createActiveSeasonMonitoringPolicyExecution(
     );
   }
   async function rememberReview(
-    cap: SeasonMonitoringPolicyCapability,
+    cap: Capability,
     exact: {
       source: string;
       activationId: string;
@@ -325,6 +357,8 @@ export function createActiveSeasonMonitoringPolicyExecution(
     canContinue: () => Promise<boolean>,
     undo?: UndoBinding,
   ) {
+    const proofStamp = nativePolicyCredentialStamp(nativePolicyCredential(cap));
+    if (!proofStamp) return denied;
     const { source, seriesId, tvdbId } = exact;
     const draft = {
       ...exact,
@@ -354,7 +388,7 @@ export function createActiveSeasonMonitoringPolicyExecution(
       actor: cap.actor,
       scope: cap.scope,
       channel: cap.channel,
-      sessionStamp: stamp(cap.sessionDigest),
+      sessionStamp: proofStamp,
       revision: exact.revision,
       intent,
       ...(undo ? { undo } : {}),
@@ -378,7 +412,7 @@ export function createActiveSeasonMonitoringPolicyExecution(
       authorization: "confirmation-required" as const,
     };
   }
-  async function prepare(cap: SeasonMonitoringPolicyCapability, raw: unknown) {
+  async function prepare(cap: Capability, raw: unknown) {
     const q = seasonMonitoringPolicyPrepareQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
@@ -401,10 +435,7 @@ export function createActiveSeasonMonitoringPolicyExecution(
       },
     );
   }
-  async function prepareUndo(
-    cap: SeasonMonitoringPolicyCapability,
-    raw: unknown,
-  ) {
+  async function prepareUndo(cap: Capability, raw: unknown) {
     const q = seasonMonitoringPolicyUndoQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
@@ -533,13 +564,11 @@ export function createActiveSeasonMonitoringPolicyExecution(
       digest.fill(0);
     }
   }
-  async function execute(
-    cap: SeasonMonitoringPolicyCapability,
-    raw: unknown,
-    undoConfirmed = false,
-  ) {
+  async function execute(cap: Capability, raw: unknown, undoConfirmed = false) {
     const q = seasonMonitoringPolicyConfirmQuery.safeParse(raw);
     if (!q.success) return denied;
+    const proofStamp = nativePolicyCredentialStamp(nativePolicyCredential(cap));
+    if (!proofStamp) return denied;
     sweep();
     const proof = prepared.get(q.data.proof);
     if (
@@ -549,8 +578,7 @@ export function createActiveSeasonMonitoringPolicyExecution(
       proof.scope !== cap.scope ||
       proof.channel !== cap.channel ||
       proof.intent.source !== q.data.source ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      proof.sessionStamp !== stamp(cap.sessionDigest)
+      proof.sessionStamp !== proofStamp
     )
       return denied;
     prepared.delete(q.data.proof);
@@ -599,22 +627,28 @@ export function createActiveSeasonMonitoringPolicyExecution(
       },
     );
   }
-  async function readReceipt(
-    cap: SeasonMonitoringPolicyCapability,
-    raw: unknown,
-  ) {
+  async function readReceipt(cap: Capability, raw: unknown) {
     const q = seasonMonitoringPolicyReceiptQuery.safeParse(raw);
+    const credential = nativePolicyCredential(cap);
     if (
       !q.success ||
       !cap.actor ||
       !cap.scope ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      cap.sessionDigest.byteLength !== 32 ||
+      !credential ||
       cap.permission.signal.aborted ||
       !(await cap.permission.stillSignedIn())
     )
       return denied;
-    const token = new Uint8Array(cap.sessionDigest);
+    const pin = approval.find(q.data.source);
+    if (
+      !(credential instanceof Uint8Array) &&
+      (!nativeQualified() ||
+        !pin ||
+        !pin.baseUrl.startsWith("https://") ||
+        pin.allowPlainHttp === true)
+    )
+      return denied;
+    const token = copyNativePolicyCredential(credential);
     try {
       const result = await store.runArrSeasonMonitoringPolicyLedger(
         cap.actor,
@@ -633,28 +667,32 @@ export function createActiveSeasonMonitoringPolicyExecution(
     } catch {
       return denied;
     } finally {
-      token.fill(0);
+      releaseNativePolicyCredential(token);
     }
   }
-  async function reconcileReceipt(
-    cap: SeasonMonitoringPolicyCapability,
-    raw: unknown,
-  ) {
+  async function reconcileReceipt(cap: Capability, raw: unknown) {
     const q = seasonMonitoringPolicyReceiptQuery.safeParse(raw);
+    const credential = nativePolicyCredential(cap);
     if (
       !q.success ||
       !cap.actor ||
       !cap.scope ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      cap.sessionDigest.byteLength !== 32 ||
+      !credential ||
       cap.permission.signal.aborted ||
       !(await cap.permission.stillSignedIn())
     )
       return denied;
     const source = q.data.source,
       pin = approval.find(source);
-    if (!pin) return denied;
-    const token = new Uint8Array(cap.sessionDigest),
+    if (
+      !pin ||
+      (!(credential instanceof Uint8Array) &&
+        (!nativeQualified() ||
+          !pin.baseUrl.startsWith("https://") ||
+          pin.allowPlainHttp === true))
+    )
+      return denied;
+    const token = copyNativePolicyCredential(credential),
       digest = Buffer.from(pin.keySha256, "hex");
     try {
       const current = () =>
@@ -677,14 +715,24 @@ export function createActiveSeasonMonitoringPolicyExecution(
         return denied;
       const i = intent.data,
         binding = () =>
-          store.readActiveArrBinding(
-            cap.actor,
-            source,
-            pin.baseUrl,
-            pin.address,
-            digest,
-            openEnvelope,
-          );
+          token instanceof Uint8Array
+            ? store.readActiveArrBinding(
+                cap.actor,
+                source,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                openEnvelope,
+              )
+            : (store.readProductionSeasonMonitoringPolicyBinding?.(
+                cap.actor,
+                source,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                token,
+                openEnvelope,
+              ) ?? Promise.resolve(null));
       const readAllowed = async () => {
         if (
           cap.permission.signal.aborted ||
@@ -712,15 +760,28 @@ export function createActiveSeasonMonitoringPolicyExecution(
         connect,
         readKey: async (id, signal) =>
           id === source && !signal.aborted && (await readAllowed())
-            ? store.readActiveArrKey(
-                cap.actor,
-                source,
-                pin.baseUrl,
-                pin.address,
-                digest,
-                openEnvelope,
-                i.revision,
-              )
+            ? token instanceof Uint8Array
+              ? store.readActiveArrKey(
+                  cap.actor,
+                  source,
+                  pin.baseUrl,
+                  pin.address,
+                  digest,
+                  openEnvelope,
+                  i.revision,
+                )
+              : (store.readProductionSeasonMonitoringPolicyKey?.(
+                  cap.actor,
+                  source,
+                  pin.baseUrl,
+                  pin.address,
+                  digest,
+                  token,
+                  openEnvelope,
+                  i.revision,
+                  i.activationId,
+                  i.writeEpoch,
+                ) ?? Promise.resolve(null))
             : null,
       });
       const observed = await read(
@@ -783,7 +844,7 @@ export function createActiveSeasonMonitoringPolicyExecution(
     } catch {
       return denied;
     } finally {
-      token.fill(0);
+      releaseNativePolicyCredential(token);
       digest.fill(0);
     }
   }
@@ -792,10 +853,8 @@ export function createActiveSeasonMonitoringPolicyExecution(
     prepare,
     prepareUndo,
     history,
-    execute: (cap: SeasonMonitoringPolicyCapability, raw: unknown) =>
-      execute(cap, raw),
-    executeUndo: (cap: SeasonMonitoringPolicyCapability, raw: unknown) =>
-      execute(cap, raw, true),
+    execute: (cap: Capability, raw: unknown) => execute(cap, raw),
+    executeUndo: (cap: Capability, raw: unknown) => execute(cap, raw, true),
     readReceipt,
     reconcileReceipt,
     clearSource(sourceId: string) {

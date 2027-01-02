@@ -166,6 +166,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20270102040800_oauth_native_addition_bindings",
           "20270102044600_oauth_native_command_bindings",
           "20270102062000_oauth_production_group_scope_capacity",
+          "20270102085000_oauth_native_policy_bindings",
         ],
       );
       assert.deepEqual(readSettings(rerun), {
@@ -686,6 +687,147 @@ test("group scope capacity preserves existing consent text and MAC, immutable id
       "series:bulk",
     ].join(" ");
     assert.equal(full.length, 299);
+    assert.throws(
+      () =>
+        db
+          .prepare("INSERT INTO oauth_prod_scope_sets VALUES(?,?,?)")
+          .run(grantB, full, mac),
+      /CHECK constraint failed/,
+    );
+    db.exec(readFileSync(new URL(name + "/migration.sql", root), "utf8"));
+    assert.deepEqual(
+      db
+        .prepare("SELECT * FROM oauth_prod_scope_sets WHERE grant_digest=?")
+        .get(grantA),
+      before,
+    );
+    assert.equal(
+      db
+        .prepare(
+          "SELECT revoked FROM oauth_production_read_grants WHERE grant_digest=?",
+        )
+        .get(grantA).revoked,
+      0,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare("INSERT INTO oauth_prod_scope_sets VALUES(?,?,?)")
+          .run(grantB, full + " ", mac),
+      /CHECK constraint failed/,
+    );
+    db.prepare("INSERT INTO oauth_prod_scope_sets VALUES(?,?,?)").run(
+      grantB,
+      full,
+      mac,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "UPDATE oauth_prod_scope_sets SET scope_set=? WHERE grant_digest=?",
+          )
+          .run(existing, grantB),
+      /OAUTH_SCOPE_CONSENT_IMMUTABLE/,
+    );
+    db.prepare(
+      "DELETE FROM oauth_production_read_grants WHERE grant_digest=?",
+    ).run(grantB);
+    assert.equal(
+      db
+        .prepare("SELECT * FROM oauth_prod_scope_sets WHERE grant_digest=?")
+        .get(grantB),
+      undefined,
+    );
+    assert.deepEqual(
+      db
+        .prepare("SELECT * FROM oauth_prod_scope_sets WHERE grant_digest=?")
+        .get(grantA),
+      before,
+    );
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("policy scope capacity preserves existing consent text and MAC, immutable identity and grant cascade", async () => {
+  const sandbox = await mkdtemp(
+    join(tmpdir(), "arrpilot-policy-scope-migration-"),
+  );
+  const file = join(sandbox, "fixture.db"),
+    root = new URL("../prisma/migrations/", import.meta.url),
+    name = "20270102085000_oauth_native_policy_bindings";
+  const db = new DatabaseSync(file, { allowExtension: false });
+  try {
+    db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL");
+    const migrations = readdirSync(root, { withFileTypes: true })
+      .filter((x) => x.isDirectory())
+      .map((x) => x.name)
+      .sort();
+    assert.ok(migrations.includes(name));
+    for (const migration of migrations.filter((x) => x < name))
+      db.exec(
+        readFileSync(new URL(migration + "/migration.sql", root), "utf8"),
+      );
+    db.prepare(
+      "INSERT INTO user_accounts VALUES('fixture-owner','owner@fixture.invalid',1,'administrator',CURRENT_TIMESTAMP)",
+    ).run();
+    const grantA = "a".repeat(64),
+      grantB = "b".repeat(64),
+      issuer = "c".repeat(64),
+      client = "d".repeat(64),
+      mac = "e".repeat(64);
+    for (const id of [grantA, grantB]) {
+      db.prepare(
+        "INSERT INTO oauth_production_read_grants VALUES(?,?,?,'manual-client',?,?,'library:read',?,?,?,0)",
+      ).run(
+        id,
+        issuer,
+        client,
+        "fixture-session",
+        "fixture-owner",
+        1,
+        1,
+        7776000001,
+      );
+    }
+    const existing = "library:read monitoring:write monitoring:bulk";
+    db.prepare("INSERT INTO oauth_prod_scope_sets VALUES(?,?,?)").run(
+      grantA,
+      existing,
+      mac,
+    );
+    const before = db
+      .prepare("SELECT * FROM oauth_prod_scope_sets WHERE grant_digest=?")
+      .get(grantA);
+    const full = [
+      "library:read",
+      "calendar:read",
+      "statistics:read",
+      "downloads:read",
+      "history:read",
+      "health:read",
+      "diagnostics:read",
+      "preferences:read",
+      "media:search",
+      "supervision:read",
+      "quality:read",
+      "releases:search",
+      "preferences:write",
+      "monitoring:write",
+      "media:add",
+      "series:add",
+      "downloads:write",
+      "release:grab",
+      "monitoring:bulk",
+      "media:bulk",
+      "series:bulk",
+      "series:policy",
+      "season:policy",
+    ].join(" ");
+    assert.equal(full.length, 327);
     assert.throws(
       () =>
         db

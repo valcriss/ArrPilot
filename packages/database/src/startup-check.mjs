@@ -1,5 +1,6 @@
 import {
   isProductionNativeMonitoringAuthority,
+  isProductionNativePolicyAuthority,
   isProductionNativeAdditionAuthority,
   isProductionNativeCommandAuthority,
 } from "./production-oauth-read-grant.mjs";
@@ -145,6 +146,60 @@ export async function acquireStartupDatabase(databasePath) {
             operation === "movie-monitoring"
               ? material.readActiveMovieMonitoringMaterialUnderLease
               : material.readActiveEpisodeMonitoringMaterialUnderLease;
+          return read(
+            lease.database,
+            actor,
+            id,
+            url,
+            address,
+            key,
+            credential,
+            open,
+            revision,
+            activationId,
+            writeEpoch,
+          );
+        })
+        .catch(() => null)
+        .finally(() => key.fill(0));
+    };
+    const readNativePolicyMaterial = (
+      operation,
+      actor,
+      id,
+      url,
+      address,
+      keyDigest,
+      credential,
+      open,
+      revision,
+      activationId,
+      writeEpoch,
+    ) => {
+      if (
+        typeof actor !== "string" ||
+        typeof id !== "string" ||
+        typeof url !== "string" ||
+        typeof address !== "string" ||
+        !(keyDigest instanceof Uint8Array) ||
+        keyDigest.byteLength !== 32 ||
+        !isProductionNativePolicyAuthority(credential) ||
+        typeof open !== "function" ||
+        (revision === undefined
+          ? activationId !== undefined || writeEpoch !== undefined
+          : typeof revision !== "string" ||
+            typeof activationId !== "string" ||
+            typeof writeEpoch !== "string")
+      )
+        return Promise.resolve(null);
+      const key = new Uint8Array(keyDigest);
+      return scope
+        .run(async () => {
+          const material = await import("./arr-active-connection.js");
+          const read =
+            operation === "series-policy"
+              ? material.readActiveSeriesMonitoringPolicyMaterialUnderLease
+              : material.readActiveSeasonMonitoringPolicyMaterialUnderLease;
           return read(
             lease.database,
             actor,
@@ -496,6 +551,10 @@ export async function acquireStartupDatabase(databasePath) {
             scope.run(() => state.monitoringConsentRevision(...args)),
           nativeMonitoringAuthority: (...args) =>
             scope.run(() => state.nativeMonitoringAuthority(...args)),
+          policyConsentRevision: (...args) =>
+            scope.run(() => state.policyConsentRevision(...args)),
+          nativePolicyAuthority: (...args) =>
+            scope.run(() => state.nativePolicyAuthority(...args)),
           additionConsentRevision: (...args) =>
             scope.run(() => state.additionConsentRevision(...args)),
           nativeAdditionAuthority: (...args) =>
@@ -1471,6 +1530,94 @@ export async function acquireStartupDatabase(databasePath) {
       ) =>
         readNativeMonitoringMaterial(
           "movie-monitoring",
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          open,
+          revision,
+          activationId,
+          writeEpoch,
+        ),
+      readProductionSeasonMonitoringPolicyBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+      ) =>
+        readNativePolicyMaterial(
+          "season-policy",
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          open,
+        ),
+      readProductionSeasonMonitoringPolicyKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) =>
+        readNativePolicyMaterial(
+          "season-policy",
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          open,
+          revision,
+          activationId,
+          writeEpoch,
+        ),
+      readProductionSeriesMonitoringPolicyBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+      ) =>
+        readNativePolicyMaterial(
+          "series-policy",
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          open,
+        ),
+      readProductionSeriesMonitoringPolicyKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) =>
+        readNativePolicyMaterial(
+          "series-policy",
           actor,
           id,
           url,
@@ -3835,7 +3982,9 @@ export async function acquireStartupDatabase(databasePath) {
             runSeriesMonitoringPolicyLedgerUnderLease(lease.database, request),
           )
           .catch(() => ({ state: "unavailable" }))
-          .finally(() => request.token.fill(0));
+          .finally(() => {
+            if (request.token instanceof Uint8Array) request.token.fill(0);
+          });
       },
       runArrSeasonMonitoringPolicyLedger: (actor, action, value, token) => {
         const request = captureSeasonMonitoringPolicyRequest(
@@ -3850,7 +3999,9 @@ export async function acquireStartupDatabase(databasePath) {
             runSeasonMonitoringPolicyLedgerUnderLease(lease.database, request),
           )
           .catch(() => ({ state: "unavailable" }))
-          .finally(() => request.token.fill(0));
+          .finally(() => {
+            if (request.token instanceof Uint8Array) request.token.fill(0);
+          });
       },
       readArrReadScope: (userId) => {
         if (

@@ -1,4 +1,10 @@
 import {
+  copyNativePolicyCredential,
+  releaseNativePolicyCredential,
+  isPolicyCredentialForChannel,
+  type NativePolicyCredential,
+} from "./native-policy-credential.js";
+import {
   sonarrSeasonMonitoringPolicyIntent,
   expectedSonarrSeasonMonitoringPolicy,
   matchesSonarrSeasonMonitoringPolicyObservation,
@@ -55,7 +61,7 @@ type Journal = {
     actor: string,
     action: "reserve" | "claim" | "admit" | "settle" | "reconcile",
     value: unknown,
-    token: Uint8Array,
+    token: NativePolicyCredential,
   ): Promise<SeasonMonitoringPolicyJournalResult>;
 };
 type TransportResult =
@@ -87,17 +93,20 @@ export function createSeasonMonitoringPolicyCoordinator(
     currentObservationDigest: string;
   }>,
 ) {
-  return async (actor: string, sessionDigest: Uint8Array, raw: unknown) => {
+  return async (
+    actor: string,
+    credential: NativePolicyCredential,
+    raw: unknown,
+  ) => {
     const parsed = sonarrSeasonMonitoringPolicyIntent.safeParse(raw);
     if (
       !parsed.success ||
       !actor ||
-      !(sessionDigest instanceof Uint8Array) ||
-      sessionDigest.byteLength !== 32
+      !isPolicyCredentialForChannel(credential, parsed.data.channel)
     )
       return notSubmitted;
     const intent = parsed.data,
-      token = new Uint8Array(sessionDigest);
+      token = copyNativePolicyCredential(credential);
     const allowed = async () => {
       try {
         return await stillAuthorized(intent);
@@ -251,7 +260,7 @@ export function createSeasonMonitoringPolicyCoordinator(
     } catch {
       return uncertain;
     } finally {
-      token.fill(0);
+      releaseNativePolicyCredential(token);
     }
   };
 }

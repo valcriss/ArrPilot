@@ -58,6 +58,8 @@ test("same real browser actor selects only displayed current revision, one-time 
     admitted = true,
     time = 1000;
   const grabRevision = "b".repeat(64);
+  let seriesPolicyRevision = "4".repeat(64),
+    seasonPolicyRevision = "5".repeat(64);
   const browser = {
     origin,
     cookies: { read: () => (signedIn ? token : null) },
@@ -90,6 +92,19 @@ test("same real browser actor selects only displayed current revision, one-time 
               },
             }
           : {}),
+        ...(requested.includes("series:policy") ||
+        requested.includes("season:policy")
+          ? {
+              policyRevisions: {
+                ...(requested.includes("series:policy")
+                  ? { "series-policy": seriesPolicyRevision }
+                  : {}),
+                ...(requested.includes("season:policy")
+                  ? { "season-policy": seasonPolicyRevision }
+                  : {}),
+              },
+            }
+          : {}),
         ...(requested.includes("monitoring:write")
           ? { monitoringRevision }
           : {}),
@@ -108,6 +123,7 @@ test("same real browser actor selects only displayed current revision, one-time 
     enableAdditionWrite: true,
     enableTargetedSearchWrite: true,
     enableReleaseGrabWrite: true,
+    enablePolicyWrite: true,
   });
   const server = createServer(
     (req, res) =>
@@ -332,6 +348,40 @@ test("same real browser actor selects only displayed current revision, one-time 
           [source]: {
             "targeted-search": targetRevision,
             "release-grab": grabRevision,
+          },
+        },
+      }),
+    );
+    requested = "library:read series:policy season:policy";
+    const policyPage = await send();
+    expect(policyPage.status).toBe(200);
+    expect(policyPage.body).toContain("series:policy");
+    expect(policyPage.body).toContain("season:policy");
+    expect(policyPage.body).not.toContain("lecture seule");
+    csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(policyPage.body)![1]!;
+    const beforePolicy = activate.mock.calls.length;
+    seasonPolicyRevision = "6".repeat(64);
+    expect((await send(form(csrf))).status).toBe(204);
+    expect(activate.mock.calls.length).toBe(beforePolicy);
+    expect(finished).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { error: "access_denied" },
+      expect.anything(),
+    );
+    seriesPolicyRevision = "not-a-revision";
+    expect((await send()).status).toBe(403);
+    seriesPolicyRevision = "7".repeat(64);
+    const freshPolicy = await send();
+    csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(freshPolicy.body)![1]!;
+    expect((await send(form(csrf))).status).toBe(204);
+    expect(activate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scope: requested,
+        policyRevisions: {
+          [source]: {
+            "series-policy": seriesPolicyRevision,
+            "season-policy": seasonPolicyRevision,
           },
         },
       }),

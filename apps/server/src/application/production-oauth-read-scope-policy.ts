@@ -65,7 +65,9 @@ export type ProductionAdmittedScope =
   | "release:grab"
   | "monitoring:bulk"
   | "media:bulk"
-  | "series:bulk";
+  | "series:bulk"
+  | "series:policy"
+  | "season:policy";
 export function productionAdmittedScopes(
   enablePreferenceWrite = false,
   enableMonitoringWrite = false,
@@ -74,6 +76,7 @@ export function productionAdmittedScopes(
   enableReleaseGrabWrite = false,
   enableMonitoringBulk = false,
   enableAdditionBulk = false,
+  enablePolicyWrite = false,
 ): readonly ProductionAdmittedScope[] {
   return [
     ...productionAdmittedReadScopes,
@@ -88,6 +91,7 @@ export function productionAdmittedScopes(
     ...(enableAdditionWrite && enableAdditionBulk
       ? (["media:bulk", "series:bulk"] as const)
       : []),
+    ...(enablePolicyWrite ? (["series:policy", "season:policy"] as const) : []),
   ];
 }
 export function parseAdmittedProductionScopes(
@@ -99,6 +103,7 @@ export function parseAdmittedProductionScopes(
   enableReleaseGrabWrite = false,
   enableMonitoringBulk = false,
   enableAdditionBulk = false,
+  enablePolicyWrite = false,
 ): readonly ProductionAdmittedScope[] | null {
   const scopes = parseProductionOAuthGrantScopes(
     value,
@@ -109,6 +114,7 @@ export function parseAdmittedProductionScopes(
     enableReleaseGrabWrite,
     enableMonitoringBulk,
     enableAdditionBulk,
+    enablePolicyWrite,
   );
   return scopes?.every((s) =>
     productionAdmittedScopes(
@@ -119,6 +125,7 @@ export function parseAdmittedProductionScopes(
       enableReleaseGrabWrite,
       enableMonitoringBulk,
       enableAdditionBulk,
+      enablePolicyWrite,
     ).includes(s as ProductionAdmittedScope),
   )
     ? (scopes as readonly ProductionAdmittedScope[])
@@ -144,6 +151,10 @@ export const productionScopeLabels: Readonly<
     "Autoriser un groupe borné de films ou d’épisodes identifiés, avec aperçu complet, confirmation explicite et reçu par élément ; aucune recherche ni téléchargement.",
   "media:bulk":
     "Autoriser un groupe borné de films exacts dans les destinations approuvées, après examen complet et confirmation explicite ; aucun ajout implicite.",
+  "series:policy":
+    "Modifier la surveillance globale ou future d’une série Sonarr précise après aperçu et confirmation explicite ; aucun épisode ni saison modifié.",
+  "season:policy":
+    "Modifier la surveillance d’une saison Sonarr précise après aperçu et confirmation explicite ; aucun épisode ni recherche modifié.",
   "series:bulk":
     "Autoriser un groupe borné de séries exactes non surveillées, après examen complet et confirmation explicite ; aucune recherche ni surveillance implicite.",
 });

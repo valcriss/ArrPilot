@@ -463,3 +463,63 @@ test("bulk qualifiers require explicit separately enabled scope and its exact si
     null,
   );
 });
+
+test("native policy scopes are separately opt-in, independent of episode monitoring and preserve earlier canonical bytes", () => {
+  const series = "library:read series:policy",
+    season = "library:read season:policy";
+  const flags = [false, false, false, false, false, false, false, true];
+  assert.equal(parseProductionOAuthGrantScopes(series), null);
+  assert.deepEqual(parseProductionOAuthGrantScopes(series, ...flags), [
+    "library:read",
+    "series:policy",
+  ]);
+  assert.deepEqual(parseProductionOAuthGrantScopes(season, ...flags), [
+    "library:read",
+    "season:policy",
+  ]);
+  assert.equal(
+    parseProductionOAuthGrantScopes("series:policy", ...flags),
+    null,
+  );
+  assert.equal(
+    parseProductionOAuthGrantScopes(
+      "library:read monitoring:write series:policy",
+      ...flags,
+    ),
+    null,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(series, "library:read", ...flags),
+    false,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset("library:read", series, ...flags),
+    true,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(season, series, ...flags),
+    false,
+  );
+  const old = parseProductionOAuthGrantScopes(
+    "library:read media:search media:add media:bulk",
+    false,
+    false,
+    true,
+    false,
+    false,
+    false,
+    true,
+  );
+  const next = parseProductionOAuthGrantScopes(
+    "library:read media:search media:add media:bulk series:policy",
+    false,
+    false,
+    true,
+    false,
+    false,
+    false,
+    true,
+    true,
+  );
+  assert.deepEqual(next, [...old, "series:policy"]);
+});

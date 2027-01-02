@@ -7,7 +7,7 @@ import {
   seasonMonitoringPolicyReceiptQuery,
   seasonMonitoringPolicyUndoQuery,
   seasonMonitoringPolicyHistoryQuery,
-} from "./active-season-monitoring-policy-execution.js";
+} from "./sonarr-policy-queries.js";
 const source = seasonMonitoringPolicyInspectQuery.shape.source,
   id = z.int().positive().max(2147483647);
 const identity = { source, seriesId: id, tvdbId: id };

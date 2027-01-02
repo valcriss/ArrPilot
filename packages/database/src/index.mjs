@@ -94,6 +94,10 @@ export {
   productionNativeAdditionGroupBinding,
   productionNativeAdditionStamp,
   isProductionNativeCommandAuthority,
+  isProductionNativePolicyAuthority,
+  productionNativePolicyStamp,
+  checkProductionNativePolicyAuthority,
+  nativePolicyLedgerAttribution,
   productionNativeCommandStamp,
   productionNativeCommandBinding,
 } from "./production-oauth-read-grant.mjs";

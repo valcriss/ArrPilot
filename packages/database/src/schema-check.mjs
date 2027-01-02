@@ -2365,12 +2365,14 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     const scopeMigration = manifest.get(
-      "20270102062000_oauth_production_group_scope_capacity",
+      "20270102085000_oauth_native_policy_bindings",
     );
     requireSchema(scopeMigration, "DATABASE_SCHEMA_LAYOUT");
     const scopeObjects = scopeMigration.sql
       .split(/\n(?=CREATE |INSERT |DROP |ALTER |COMMIT;)/u)
-      .filter((part) => part.startsWith("CREATE "));
+      .filter((part) =>
+        /^CREATE (?:TABLE|TRIGGER) oauth_prod_scope_sets/u.test(part),
+      );
     const storedScopeObjects = db
       .prepare(
         "SELECT name,sql FROM sqlite_schema WHERE name GLOB 'oauth_prod_scope_sets*' AND sql IS NOT NULL",
@@ -2511,6 +2513,35 @@ export function assertDatabaseSchema(databasePath) {
       requireSchema(
         name &&
           storedNativeCommandObjects.some(
+            (row) =>
+              row.name === name &&
+              row.sql.trim() === statement.trim().replace(/;$/u, ""),
+          ),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    const nativePolicyObjects = scopeMigration.sql
+      .split(/\n(?=CREATE |INSERT |DROP |ALTER |COMMIT;)/u)
+      .filter((part) =>
+        /^CREATE (?:TABLE|TRIGGER) oauth_prod_native_policy_/u.test(part),
+      );
+    const storedNativePolicyObjects = db
+      .prepare(
+        "SELECT name,sql FROM sqlite_schema WHERE name GLOB 'oauth_prod_native_policy_*' AND sql IS NOT NULL",
+      )
+      .all();
+    requireSchema(
+      nativePolicyObjects.length === 10 &&
+        storedNativePolicyObjects.length === 10,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const statement of nativePolicyObjects) {
+      const name = /^CREATE (?:TABLE|TRIGGER) ([a-z0-9_]+)/u.exec(
+        statement,
+      )?.[1];
+      requireSchema(
+        name &&
+          storedNativePolicyObjects.some(
             (row) =>
               row.name === name &&
               row.sql.trim() === statement.trim().replace(/;$/u, ""),
