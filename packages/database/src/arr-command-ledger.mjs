@@ -1,5 +1,8 @@
 import {
   checkProductionNativeCommandAuthority,
+  checkProductionNativeReleaseGroupAuthority,
+  productionNativeReleaseGroupBinding,
+  isProductionNativeReleaseGroupAuthority,
   checkProductionNativeTargetedBatchAuthority,
   productionNativeTargetedBatchBinding,
   isProductionNativeTargetedBatchAuthority,
@@ -15,17 +18,33 @@ import {
   matchesNativeTargetedBatchLedgerCredential,
   nativeTargetedBatchActionAllowed,
 } from "./native-targeted-batch-ledger-credential.mjs";
+import {
+  attachNativeReleaseGroupLedgerCredential,
+  matchesNativeReleaseGroupLedgerCredential,
+  nativeReleaseGroupActionAllowed,
+} from "./native-release-group-ledger-credential.mjs";
 const isNativeLedgerCredential = (value) =>
   isProductionNativeCommandAuthority(value) ||
-  isProductionNativeTargetedBatchAuthority(value);
+  isProductionNativeTargetedBatchAuthority(value) ||
+  isProductionNativeReleaseGroupAuthority(value);
+const nativeGroupActionAllowed = (value, q) =>
+  isProductionNativeTargetedBatchAuthority(value)
+    ? nativeTargetedBatchActionAllowed(value, q)
+    : isProductionNativeReleaseGroupAuthority(value)
+      ? nativeReleaseGroupActionAllowed(value, q)
+      : true;
 const matchesNativeLedgerCredential = (db, value, row) =>
   isProductionNativeTargetedBatchAuthority(value)
     ? matchesNativeTargetedBatchLedgerCredential(db, value, row)
-    : matchesNativeCommandLedgerCredential(db, value, row);
+    : isProductionNativeReleaseGroupAuthority(value)
+      ? matchesNativeReleaseGroupLedgerCredential(db, value, row)
+      : matchesNativeCommandLedgerCredential(db, value, row);
 const attachNativeLedgerCredential = (db, value, row, now) =>
   isProductionNativeTargetedBatchAuthority(value)
     ? attachNativeTargetedBatchLedgerCredential(db, value, row, now)
-    : attachNativeCommandLedgerCredential(db, value, row, now);
+    : isProductionNativeReleaseGroupAuthority(value)
+      ? attachNativeReleaseGroupLedgerCredential(db, value, row, now)
+      : attachNativeCommandLedgerCredential(db, value, row, now);
 import { readCustomCommandAuthority } from "./custom-native-authority.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -436,22 +455,26 @@ function customPermission(db, q, proof, write) {
     : null;
 }
 function nativePermission(db, q, credential, row) {
-  const batch = isProductionNativeTargetedBatchAuthority(credential);
+  const batch = isProductionNativeTargetedBatchAuthority(credential),
+    releaseGroup = isProductionNativeReleaseGroupAuthority(credential),
+    grouped = batch || releaseGroup;
   const binding = batch
     ? productionNativeTargetedBatchBinding(credential)
-    : productionNativeCommandBinding(credential);
+    : releaseGroup
+      ? productionNativeReleaseGroupBinding(credential)
+      : productionNativeCommandBinding(credential);
   if (
     !binding ||
     binding.actor !== q.actor ||
     binding.source !== q.sourceId ||
-    (batch && !nativeTargetedBatchActionAllowed(credential, q)) ||
-    (!batch &&
+    !nativeGroupActionAllowed(credential, q) ||
+    (!grouped &&
       q.action === "reserve" &&
       (q.channel !== "mcp" ||
         q.batch !== undefined ||
         q.operation !== binding.operation ||
         (q.operation === "release-grab" && !q.releaseEvidence))) ||
-    (!batch &&
+    (!grouped &&
       q.action === "preflight" &&
       (binding.operation !== "targeted-search" || q.targets.length !== 1)) ||
     (row && row.operation !== binding.operation) ||
@@ -462,7 +485,19 @@ function nativePermission(db, q, credential, row) {
           binding,
           clock(),
         )
-      : checkProductionNativeCommandAuthority(credential, db, binding, clock()))
+      : releaseGroup
+        ? checkProductionNativeReleaseGroupAuthority(
+            credential,
+            db,
+            binding,
+            clock(),
+          )
+        : checkProductionNativeCommandAuthority(
+            credential,
+            db,
+            binding,
+            clock(),
+          ))
   )
     return null;
   const permission = allowed(
@@ -809,16 +844,6 @@ function reserve(db, q, permission, nativeCredential) {
     q.batch?.size ?? null,
     q.schedulerRunId ?? null,
   );
-  if (
-    nativeCredential !== undefined &&
-    !attachNativeLedgerCredential(
-      db,
-      nativeCredential,
-      get(db, q.operationId),
-      at,
-    )
-  )
-    throw Error("COMMAND_LEDGER_NATIVE_ATTRIBUTION");
   if (q.releaseEvidence) {
     const p = q.releaseEvidence.fingerprint;
     db.prepare(
@@ -832,6 +857,16 @@ function reserve(db, q, permission, nativeCredential) {
       p.torrent ?? null,
     );
   }
+  if (
+    nativeCredential !== undefined &&
+    !attachNativeLedgerCredential(
+      db,
+      nativeCredential,
+      get(db, q.operationId),
+      at,
+    )
+  )
+    throw Error("COMMAND_LEDGER_NATIVE_ATTRIBUTION");
   append(
     db,
     q.operationId,
@@ -1071,8 +1106,7 @@ function mutate(db, q, scheduler, customProof, nativeCredential) {
   if (
     nativeCredential !== undefined &&
     (!isNativeLedgerCredential(nativeCredential) ||
-      (isProductionNativeTargetedBatchAuthority(nativeCredential) &&
-        !nativeTargetedBatchActionAllowed(nativeCredential, q)) ||
+      !nativeGroupActionAllowed(nativeCredential, q) ||
       scheduler !== undefined ||
       customProof !== undefined)
   )
@@ -1348,8 +1382,7 @@ export function runCommandLedgerUnderLease(
   if (
     nativeCredential !== undefined &&
     (!isNativeLedgerCredential(nativeCredential) ||
-      (isProductionNativeTargetedBatchAuthority(nativeCredential) &&
-        !nativeTargetedBatchActionAllowed(nativeCredential, request)) ||
+      !nativeGroupActionAllowed(nativeCredential, request) ||
       customProof !== undefined ||
       request.action === "list")
   )

@@ -9,6 +9,14 @@ const namespace = "http://www.newznab.com/DTD/2010/feeds/attributes/";
 // Only the disposable blackhole fixture may receive these bytes.
 export const syntheticGrabNzb =
   '<?xml version="1.0" encoding="UTF-8"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="fixture@example.invalid" date="1700000000" subject="synthetic fixture only"><groups><group>alt.fixture.invalid</group></groups><segments><segment bytes="1" number="1">synthetic-fixture-only@example.invalid</segment></segments></file></nzb>';
+// A second fictional descriptor has a distinct metadata-only message id.
+export const syntheticGroupGrabNzbs = Object.freeze([
+  syntheticGrabNzb,
+  syntheticGrabNzb.replace(
+    "synthetic-fixture-only@example.invalid",
+    "synthetic-fixture-secondary@example.invalid",
+  ),
+]);
 // Public synthetic catalogue identities already seeded by the binary harness.
 const cases = {
   sonarr: {
@@ -38,8 +46,18 @@ function caps(kind, category) {
 </searching><categories><category id="${category}" name="Fixture" /></categories></caps>`;
 }
 
-function feed(item, origin, show, detailed, date) {
+function feed(item, origin, show, detailed, date, groupTarget = null) {
   const url = origin + "/no-download";
+  const link = (index) =>
+    url +
+    (groupTarget === null
+      ? "?candidate="
+      : "?target=" + groupTarget + "&amp;candidate=") +
+    index;
+  const guid = (index) =>
+    "arrpilot-disposable-release-" +
+    (groupTarget === null ? "" : groupTarget + "-") +
+    index;
 
   // The detailed mixed preparation scenario must genuinely satisfy the
   // pinned Sonarr default 1080p minimum of 4 MiB/min for a 42-minute episode.
@@ -58,10 +76,10 @@ function feed(item, origin, show, detailed, date) {
   const content = items
     .map(
       ({ title, size }, index) =>
-        `<item><title>${title}</title><guid isPermaLink="false">arrpilot-disposable-release-${index}</guid>
-<link>${url}?candidate=${index}</link><pubDate>${date}</pubDate><description>Fictional test metadata only</description>
+        `<item><title>${title}</title><guid isPermaLink="false">${guid(index)}</guid>
+<link>${link(index)}</link><pubDate>${date}</pubDate><description>Fictional test metadata only</description>
 <category>${item.category}</category>
-<enclosure url="${url}?candidate=${index}" length="${size}" type="application/x-nzb" />
+<enclosure url="${link(index)}" length="${size}" type="application/x-nzb" />
 <newznab:attr name="size" value="${size}" />
 <newznab:attr name="category" value="${item.category}" />
 <newznab:attr name="${item.identity}" value="${item.id}" /></item>`,
@@ -80,17 +98,23 @@ export async function startNativeReleaseFeedFixture(
     detailed = false,
     batch = false,
     syntheticGrab = false,
+    syntheticGroupGrab = false,
     cacheCollision = false,
   } = {},
 ) {
   assert.ok(kind === "sonarr" || kind === "radarr");
-  assert.ok(!syntheticGrab || (detailed && !batch));
+  assert.ok(!syntheticGrab || (detailed && !batch && !syntheticGroupGrab));
+  assert.ok(
+    !syntheticGroupGrab ||
+      (detailed && batch && !syntheticGrab && !cacheCollision),
+  );
   assert.ok(!cacheCollision || (batch && detailed && !syntheticGrab));
   const item = cases[kind];
   const date = new Date(Date.now() - 3_600_000).toUTCString();
   let origin;
   let mode = "observed";
   const stats = { caps: 0, searches: 0, refused: 0, outages: 0, downloads: 0 };
+  const retrievedGroupTargets = new Set();
   const server = createServer((request, response) => {
     const url = new URL(request.url, origin);
     if (url.pathname === "/no-download") {
@@ -112,6 +136,26 @@ export async function startNativeReleaseFeedFixture(
             Connection: "close",
           })
           .end(syntheticGrabNzb);
+      } else if (
+        syntheticGroupGrab &&
+        request.method === "GET" &&
+        url.origin === origin &&
+        (url.search === "?target=0&candidate=0" ||
+          url.search === "?target=1&candidate=0")
+      ) {
+        const target = Number(url.searchParams.get("target"));
+        if (retrievedGroupTargets.has(target)) response.writeHead(410).end();
+        else {
+          retrievedGroupTargets.add(target);
+          const descriptor = syntheticGroupGrabNzbs[target];
+          response
+            .writeHead(200, {
+              "Content-Type": "application/x-nzb",
+              "Content-Length": Buffer.byteLength(descriptor),
+              Connection: "close",
+            })
+            .end(descriptor);
+        }
       } else response.writeHead(410).end();
       return;
     }
@@ -136,14 +180,14 @@ export async function startNativeReleaseFeedFixture(
       query.getAll(item.identity).length === 1 &&
       (query.get(item.identity) === item.id ||
         (batch &&
-          (mode === "empty" || cacheCollision) &&
+          (mode === "empty" || cacheCollision || syntheticGroupGrab) &&
           kind === "radarr" &&
           query.get(item.identity) === "2000000005")) &&
       (kind !== "sonarr" ||
         (/^0?1$/u.test(query.get("season") ?? "") &&
           (/^0?1$/u.test(query.get("ep") ?? "") ||
             (batch &&
-              (mode === "empty" || cacheCollision) &&
+              (mode === "empty" || cacheCollision || syntheticGroupGrab) &&
               /^0?2$/u.test(query.get("ep") ?? "")))))
     ) {
       stats.searches++;
@@ -158,7 +202,7 @@ export async function startNativeReleaseFeedFixture(
       // receive the same opaque GUID from one fictional indexer. Keep all
       // descriptor retrievals refused in this read-only test.
       const secondary =
-        cacheCollision &&
+        (cacheCollision || syntheticGroupGrab) &&
         (kind === "radarr"
           ? query.get(item.identity) === "2000000005"
           : /^0?2$/u.test(query.get("ep") ?? ""));
@@ -172,7 +216,14 @@ export async function startNativeReleaseFeedFixture(
                 : item.title.replace("S01E01", "S01E02"),
           }
         : item;
-      xml = feed(selected, origin, mode !== "empty", detailed, date);
+      xml = feed(
+        selected,
+        origin,
+        mode !== "empty",
+        detailed,
+        date,
+        syntheticGroupGrab ? (secondary ? 1 : 0) : null,
+      );
     } else {
       stats.refused++;
       response.writeHead(404).end();
@@ -194,6 +245,7 @@ export async function startNativeReleaseFeedFixture(
     origin,
     category: item.category,
     syntheticGrab,
+    syntheticGroupGrab,
     stats: () => ({ ...stats }),
     change(next) {
       assert.ok(next === "empty" || next === "observed" || next === "outage");

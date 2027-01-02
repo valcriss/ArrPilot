@@ -68,6 +68,7 @@ export function createProductionOAuthProviderConfig({
   enablePolicyWrite = false,
   enableModeWrite = false,
   enableTargetedSearchBulk = false,
+  enableReleaseGrabBulk = false,
   now = Date.now,
 }: Readonly<{
   issuer: string;
@@ -86,6 +87,7 @@ export function createProductionOAuthProviderConfig({
   enablePolicyWrite?: boolean;
   enableModeWrite?: boolean;
   enableTargetedSearchBulk?: boolean;
+  enableReleaseGrabBulk?: boolean;
   now?: () => number;
 }>) {
   const origin = readProductionOrigin(issuer);
@@ -113,6 +115,7 @@ export function createProductionOAuthProviderConfig({
     enablePolicyWrite,
     enableModeWrite,
     enableTargetedSearchBulk,
+    enableReleaseGrabBulk,
   );
   async function callbackFor(value: unknown): Promise<string | null> {
     if (manualClient && value === manualClient.id)
@@ -170,6 +173,7 @@ export function createProductionOAuthProviderConfig({
           enablePolicyWrite,
           enableModeWrite,
           enableTargetedSearchBulk,
+          enableReleaseGrabBulk,
         ) !== null &&
         productionOAuthGrantScopeSubset(
           value.scope ?? localPrivateOAuthScope,
@@ -184,6 +188,7 @@ export function createProductionOAuthProviderConfig({
           enablePolicyWrite,
           enableModeWrite,
           enableTargetedSearchBulk,
+          enableReleaseGrabBulk,
         ) &&
         (await isKnownAccount(value.accountId))
       );
@@ -338,6 +343,7 @@ export function createProductionOAuthProviderConfig({
         enablePolicyWrite,
         enableModeWrite,
         enableTargetedSearchBulk,
+        enableReleaseGrabBulk,
       ),
     ],
     pkce: { required: () => true },
@@ -443,6 +449,7 @@ export function createProductionOAuthProviderConfig({
               enablePolicyWrite,
               enableModeWrite,
               enableTargetedSearchBulk,
+              enableReleaseGrabBulk,
             ).join(" "),
             audience: resource.href,
             accessTokenFormat: "opaque",

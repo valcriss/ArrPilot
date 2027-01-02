@@ -69,6 +69,14 @@ export function attachNativeCommandLedgerCredential(db, credential, row, now) {
  * not confer live permission, and can only preserve uncertainty on settlement. */
 export function matchesNativeCommandLedgerCredential(db, credential, row) {
   if (!row) return false;
+  if (
+    db
+      .prepare(
+        "SELECT 1 FROM oauth_prod_native_release_group_intents WHERE intent_id=?",
+      )
+      .get(row.id)
+  )
+    return false;
   const saved = db
     .prepare(
       "SELECT binding_revision AS revision,grant_stamp AS stamp,intent_mac AS mac FROM oauth_prod_native_command_intents WHERE intent_id=?",

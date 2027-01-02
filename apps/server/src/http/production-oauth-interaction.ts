@@ -224,6 +224,7 @@ export function createProductionOAuthInteraction({
   enablePolicyWrite = false,
   enableModeWrite = false,
   enableTargetedSearchBulk = false,
+  enableReleaseGrabBulk = false,
   now = Date.now,
 }: Readonly<{
   provider: Provider;
@@ -249,6 +250,7 @@ export function createProductionOAuthInteraction({
   enablePolicyWrite?: boolean;
   enableModeWrite?: boolean;
   enableTargetedSearchBulk?: boolean;
+  enableReleaseGrabBulk?: boolean;
   now?: () => number;
 }>) {
   if (
@@ -358,6 +360,7 @@ export function createProductionOAuthInteraction({
       enablePolicyWrite,
       enableModeWrite,
       enableTargetedSearchBulk,
+      enableReleaseGrabBulk,
     );
     const scope = requestedScopes?.join(" ");
     const commands: NativeCommandOperation[] = [
@@ -515,7 +518,8 @@ export function createProductionOAuthInteraction({
             value === "monitoring:bulk" ||
             value === "media:bulk" ||
             value === "series:bulk" ||
-            value === "downloads:bulk",
+            value === "downloads:bulk" ||
+            value === "release:bulk",
         )
           ? " Les groupes autorisés nécessitent une confirmation explicite du plan exact et chaque élément est contrôlé séparément. Un résultat ambigu arrête la suite ; aucun élément n’est relancé automatiquement."
           : "";

@@ -5,6 +5,7 @@ import {
   isProductionNativeAdditionAuthority,
   isProductionNativeCommandAuthority,
   isProductionNativeTargetedBatchAuthority,
+  isProductionNativeReleaseGroupAuthority,
 } from "./production-oauth-read-grant.mjs";
 import { captureCustomCommandWebProof } from "./custom-native-authority.mjs";
 import {
@@ -335,7 +336,7 @@ export async function acquireStartupDatabase(databasePath) {
       revision,
       activationId,
       writeEpoch,
-      batch = false,
+      family = "singleton",
     ) => {
       if (
         typeof actor !== "string" ||
@@ -344,9 +345,11 @@ export async function acquireStartupDatabase(databasePath) {
         typeof address !== "string" ||
         !(keyDigest instanceof Uint8Array) ||
         keyDigest.length !== 32 ||
-        !(batch
+        !(family === "targeted-batch"
           ? isProductionNativeTargetedBatchAuthority(credential)
-          : isProductionNativeCommandAuthority(credential)) ||
+          : family === "release-group"
+            ? isProductionNativeReleaseGroupAuthority(credential)
+            : isProductionNativeCommandAuthority(credential)) ||
         !["targeted-search", "release-grab"].includes(operation) ||
         typeof open !== "function" ||
         (revision === undefined
@@ -620,6 +623,8 @@ export async function acquireStartupDatabase(databasePath) {
             scope.run(() => state.commandConsentRevision(...args)),
           nativeTargetedBatchAuthority: (...args) =>
             scope.run(() => state.nativeTargetedBatchAuthority(...args)),
+          nativeReleaseGroupAuthority: (...args) =>
+            scope.run(() => state.nativeReleaseGroupAuthority(...args)),
           nativeCommandAuthority: (...args) =>
             scope.run(() => state.nativeCommandAuthority(...args)),
           preferenceWriteAuthority: (...args) =>
@@ -1797,7 +1802,7 @@ export async function acquireStartupDatabase(databasePath) {
           undefined,
           undefined,
           undefined,
-          true,
+          "targeted-batch",
         ),
       readProductionNativeTargetedBatchKey: (
         actor,
@@ -1823,7 +1828,56 @@ export async function acquireStartupDatabase(databasePath) {
           revision,
           activationId,
           writeEpoch,
-          true,
+          "targeted-batch",
+        ),
+      readProductionNativeReleaseGroupBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+      ) =>
+        readNativeCommandMaterial(
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          "release-grab",
+          open,
+          undefined,
+          undefined,
+          undefined,
+          "release-group",
+        ),
+      readProductionNativeReleaseGroupKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) =>
+        readNativeCommandMaterial(
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          "release-grab",
+          open,
+          revision,
+          activationId,
+          writeEpoch,
+          "release-group",
         ),
       readProductionSeriesAdditionBinding: (
         actor,
@@ -4004,6 +4058,26 @@ export async function acquireStartupDatabase(databasePath) {
       ) => {
         const captured = parseCommandLedgerRequest(action, actor, candidate);
         if (!captured || !isProductionNativeTargetedBatchAuthority(credential))
+          return Promise.resolve({ state: "invalid" });
+        return scope
+          .run(() =>
+            runCommandLedgerUnderLease(
+              lease.database,
+              captured,
+              undefined,
+              credential,
+            ),
+          )
+          .catch(() => ({ state: "unavailable" }));
+      },
+      runProductionNativeReleaseGroupLedger: (
+        actor,
+        action,
+        candidate,
+        credential,
+      ) => {
+        const captured = parseCommandLedgerRequest(action, actor, candidate);
+        if (!captured || !isProductionNativeReleaseGroupAuthority(credential))
           return Promise.resolve({ state: "invalid" });
         return scope
           .run(() =>

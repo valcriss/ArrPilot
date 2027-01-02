@@ -609,6 +609,7 @@ export async function assembleProductionWebRuntime(
         enablePolicyWrite: config.mcpPolicyWriteEnabled === true,
         enableModeWrite: config.mcpModeWriteEnabled === true,
         enableTargetedSearchBulk: config.mcpTargetedSearchBulkEnabled === true,
+        enableReleaseGrabBulk: config.mcpReleaseGrabBulkEnabled === true,
         ...(dependencies.connectPrivateTargetedSearch
           ? { nativeTargetedConnect: dependencies.connectPrivateTargetedSearch }
           : {}),

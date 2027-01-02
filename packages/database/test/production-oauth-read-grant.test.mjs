@@ -3176,3 +3176,327 @@ test("targeted batch credentials require independent consent and exact child ord
   );
   assert.equal(mint("batch", context), null);
 });
+
+test("release group authority binds original grant, exact opaque selection and immutable release evidence", async (t) => {
+  const f = await fixture(t);
+  t.mock.method(Date, "now", () => start);
+  const epoch = "33333333-3333-4333-8333-333333333333",
+    activation = "11111111-1111-4111-8111-111111111112";
+  f.sql((db) =>
+    db
+      .prepare("INSERT INTO arr_release_grab_grants VALUES(?,?,?,?,?)")
+      .run("owner", sourceB, activation, epoch, start),
+  );
+  const store = f.create({
+      enableReleaseGrabWrite: true,
+      enableReleaseGrabBulk: true,
+    }),
+    disabled = f.create({ enableReleaseGrabWrite: true });
+  const revision = await store.commandConsentRevision(
+    "owner",
+    sourceB,
+    "release-grab",
+    digestA,
+  );
+  assert.ok(revision);
+  const base =
+      "library:read quality:read downloads:read releases:search preferences:read release:grab",
+    bulk = base + " release:bulk",
+    revisions = { [sourceB]: { "release-grab": revision } };
+  const activate = (who, id, scope) =>
+    f.activate(
+      who,
+      id,
+      chatgpt,
+      [sourceB],
+      digestA,
+      "owner",
+      scope,
+      undefined,
+      undefined,
+      revisions,
+    );
+  assert.equal(await activate(disabled, "disabled", bulk), false);
+  assert.equal(await activate(store, "single", base), true);
+  assert.equal(await activate(store, "group", bulk), true);
+  assert.equal(await activate(store, "foreign", bulk), true);
+  const {
+    isProductionNativeReleaseGroupAuthority,
+    productionNativeReleaseGroupContext,
+    productionNativeReleaseGroupStamp,
+    productionNativeReleaseGroupBinding,
+    checkProductionNativeReleaseGroupAuthority,
+    nativeReleaseGroupLedgerAttribution,
+    isProductionNativeTargetedBatchAuthority,
+  } = await import("../src/production-oauth-read-grant.mjs");
+  const signal = new globalThis.AbortController().signal,
+    expires = Math.floor(start / 1000) + 60;
+  const mint = (id, context) =>
+    store.nativeReleaseGroupAuthority(
+      chatgpt,
+      id,
+      "owner",
+      sourceB,
+      expires,
+      signal,
+      context,
+    );
+  assert.equal(mint("single", { stage: "review" }), null);
+  const review = mint("group", { stage: "review" });
+  assert.ok(review);
+  assert.equal(isProductionNativeReleaseGroupAuthority(review), true);
+  assert.equal(isProductionNativeCommandAuthority(review), false);
+  assert.equal(isProductionNativeTargetedBatchAuthority(review), false);
+  const groupRef = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001",
+    planDigest = "a".repeat(64),
+    size = 2;
+  const context = (position, movieId) => {
+    const selection = {
+      target: { kind: "film", movieId, tmdbId: movieId + 100 },
+      sessionId: "bbbbbbbb-bbbb-4ccc-8ddd-00000000000" + position,
+      preparationRef: "cccccccc-bbbb-4ccc-8ddd-00000000000" + position,
+      rank: 1,
+    };
+    const bytes = createHash("sha256")
+      .update(
+        JSON.stringify([
+          "arrpilot-native-release-group-child-v1",
+          groupRef,
+          sourceB,
+          position,
+          JSON.stringify([
+            ["film", movieId, movieId + 100],
+            selection.sessionId,
+            selection.preparationRef,
+            selection.rank,
+          ]),
+        ]),
+      )
+      .digest()
+      .subarray(0, 16);
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const h = bytes.toString("hex"),
+      childId =
+        h.slice(0, 8) +
+        "-" +
+        h.slice(8, 12) +
+        "-" +
+        h.slice(12, 16) +
+        "-" +
+        h.slice(16, 20) +
+        "-" +
+        h.slice(20);
+    return {
+      stage: "child",
+      groupRef,
+      planDigest,
+      childId,
+      position,
+      size,
+      selection,
+    };
+  };
+  const first = context(1, 11),
+    second = context(2, 12),
+    child = mint("group", first),
+    receipt = mint("group", { ...first, stage: "receipt" }),
+    other = mint("foreign", { ...first, stage: "receipt" }),
+    tail = mint("group", second);
+  assert.ok(child && receipt && other && tail);
+  assert.deepEqual(
+    productionNativeReleaseGroupContext(child).selection,
+    first.selection,
+  );
+  assert.equal(mint("group", { ...first, position: 2 }), null);
+  assert.equal(
+    mint("group", { ...first, selection: { ...first.selection, rank: 2 } }),
+    null,
+  );
+  assert.equal(
+    productionNativeReleaseGroupStamp(child),
+    productionNativeReleaseGroupStamp(receipt),
+  );
+  assert.notEqual(
+    productionNativeReleaseGroupStamp(child),
+    productionNativeReleaseGroupStamp(other),
+  );
+  const binding = productionNativeReleaseGroupBinding(child);
+  assert.equal(binding.writeEpoch, epoch);
+  const fingerprint = {
+    version: 1,
+    generation: "1".repeat(64),
+    scope: "2".repeat(64),
+    reference: "3".repeat(64),
+  };
+  const entry = {
+    intentId: first.childId,
+    groupRef,
+    planDigest,
+    position: 1,
+    size,
+    target: first.selection.target,
+    fingerprint,
+  };
+  const attribution = nativeReleaseGroupLedgerAttribution(
+    child,
+    binding,
+    entry,
+  );
+  assert.ok(attribution);
+  assert.deepEqual(
+    nativeReleaseGroupLedgerAttribution(receipt, binding, entry),
+    attribution,
+  );
+  assert.equal(
+    nativeReleaseGroupLedgerAttribution(review, binding, entry),
+    null,
+  );
+  assert.equal(
+    nativeReleaseGroupLedgerAttribution(child, binding, {
+      ...entry,
+      position: 2,
+    }),
+    null,
+  );
+  assert.equal(
+    nativeReleaseGroupLedgerAttribution(child, binding, {
+      ...entry,
+      fingerprint: null,
+    }),
+    null,
+  );
+  assert.notEqual(
+    nativeReleaseGroupLedgerAttribution(child, binding, {
+      ...entry,
+      fingerprint: { ...fingerprint, reference: "4".repeat(64) },
+    }).mac,
+    attribution.mac,
+  );
+  f.sql((db) =>
+    assert.equal(
+      checkProductionNativeReleaseGroupAuthority(child, db, binding, start),
+      true,
+    ),
+  );
+  const { parseCommandLedgerRequest, runCommandLedgerUnderLease } =
+    await import("../src/arr-command-ledger.mjs");
+  const run = (action, value, authority) =>
+    runCommandLedgerUnderLease(
+      f.file,
+      parseCommandLedgerRequest(action, "owner", value),
+      undefined,
+      authority,
+    );
+  const grab = (c) => ({
+    sourceId: sourceB,
+    operationId: c.childId,
+    operation: "release-grab",
+    channel: "mcp",
+    target: c.selection.target,
+    releaseEvidence: { activationId: activation, fingerprint },
+  });
+  const id = { sourceId: sourceB, operationId: first.childId };
+  const singleton = store.nativeCommandAuthority(
+    chatgpt,
+    "group",
+    "owner",
+    sourceB,
+    "release-grab",
+    expires,
+    signal,
+  );
+  assert.ok(singleton);
+  for (const wrong of [review, receipt, other, tail])
+    assert.equal(run("reserve", grab(first), wrong).state, "not-visible");
+  assert.equal(run("reserve", grab(first), child).state, "recorded");
+  assert.throws(
+    () => run("reserve", grab(second), mint("foreign", second)),
+    /COMMAND_LEDGER_NATIVE_ATTRIBUTION/,
+  );
+  assert.throws(
+    () =>
+      run(
+        "reserve",
+        grab(second),
+        mint("group", { ...second, planDigest: "b".repeat(64) }),
+      ),
+    /COMMAND_LEDGER_NATIVE_ATTRIBUTION/,
+  );
+  assert.equal(run("reserve", grab(second), tail).state, "recorded");
+  assert.equal(run("reserve", grab(first), child).state, "replayed");
+  for (const wrong of [undefined, singleton, other, tail, review]) {
+    assert.equal(run("claim", id, wrong).state, "not-visible");
+    assert.equal(run("read-release-evidence", id, wrong).state, "not-visible");
+  }
+  assert.equal(run("claim", id, receipt).state, "not-visible");
+  assert.equal(run("read", id, receipt).receipt.state, "reserved");
+  const claim = run("claim", id, child);
+  assert.equal(claim.state, "claimed");
+  assert.equal(
+    run("admit-dispatch", { ...id, claimId: claim.claimId }, child).state,
+    "admitted",
+  );
+  const result = run(
+    "settle",
+    {
+      ...id,
+      claimId: claim.claimId,
+      outcome: "accepted",
+    },
+    child,
+  );
+  assert.equal(result.receipt.state, "accepted");
+  assert.deepEqual(
+    run("read-release-evidence", id, receipt).fingerprint,
+    fingerprint,
+  );
+  assert.equal(
+    run("read-release-evidence", id, singleton).state,
+    "not-visible",
+  );
+  f.sql((db) => {
+    const persisted = db
+      .prepare(
+        "SELECT grant_stamp,group_stamp,intent_mac FROM oauth_prod_native_release_group_intents ORDER BY group_position",
+      )
+      .all();
+    assert.equal(persisted.length, 2);
+    assert.equal(persisted[0].grant_stamp, persisted[1].grant_stamp);
+    assert.equal(persisted[0].group_stamp, persisted[1].group_stamp);
+    assert.notEqual(persisted[0].intent_mac, persisted[1].intent_mac);
+    assert.equal(
+      db
+        .prepare("SELECT count(*) AS n FROM oauth_prod_native_command_intents")
+        .get().n,
+      0,
+    );
+  });
+  const tailId = { sourceId: sourceB, operationId: second.childId };
+  const tailClaim = run("claim", tailId, tail);
+  assert.equal(tailClaim.state, "claimed");
+  assert.equal(
+    run("admit-dispatch", { ...tailId, claimId: tailClaim.claimId }, tail)
+      .state,
+    "admitted",
+  );
+  assert.equal(await store.revokeGrant(chatgpt, "group", "owner"), true);
+  assert.equal(run("read", id, receipt).state, "not-visible");
+  assert.equal(
+    run(
+      "settle",
+      { ...tailId, claimId: tailClaim.claimId, outcome: "accepted" },
+      tail,
+    ).state,
+    "not-visible",
+  );
+  assert.equal(run("read", tailId).receipt.state, "outcome-unknown");
+  assert.equal(run("read", id).receipt.state, "accepted");
+  f.sql((db) =>
+    assert.equal(
+      checkProductionNativeReleaseGroupAuthority(child, db, binding, start),
+      false,
+    ),
+  );
+  assert.equal(mint("group", first), null);
+});

@@ -16,6 +16,7 @@ export type ProductionOAuthReadGrantOptions = Readonly<{
   enablePolicyWrite?: boolean;
   enableModeWrite?: boolean;
   enableTargetedSearchBulk?: boolean;
+  enableReleaseGrabBulk?: boolean;
 }>;
 export type ProductionReadGrant = Readonly<{
   id: string;
@@ -37,6 +38,7 @@ export type ProductionReadGrant = Readonly<{
     | "season:policy"
     | "monitoring:mode"
     | "downloads:bulk"
+    | "release:bulk"
   )[];
   sources: readonly string[];
   expiresAtMs: number;
@@ -248,6 +250,69 @@ export function nativeTargetedBatchLedgerAttribution(
     target: NativeTargetedBatchTarget;
   }>,
 ): Readonly<{ stamp: string; groupStamp: string; mac: string }> | null;
+export type NativeReleaseGroupSelection = Readonly<{
+  target: NativeTargetedBatchTarget;
+  sessionId: string;
+  preparationRef: string;
+  rank: number;
+}>;
+export type NativeReleaseGroupContext = Readonly<
+  | { stage: "review" }
+  | {
+      stage: "child" | "receipt";
+      groupRef: string;
+      planDigest: string;
+      childId: string;
+      position: number;
+      size: number;
+      selection: NativeReleaseGroupSelection;
+    }
+>;
+declare const nativeReleaseGroupAuthorityMarker: unique symbol;
+export type ProductionNativeReleaseGroupAuthority = Readonly<{
+  kind: "production-native-release-group";
+  [nativeReleaseGroupAuthorityMarker]: true;
+}>;
+export function isProductionNativeReleaseGroupAuthority(
+  value: unknown,
+): value is ProductionNativeReleaseGroupAuthority;
+export function productionNativeReleaseGroupContext(
+  value: unknown,
+): NativeReleaseGroupContext | null;
+export function productionNativeReleaseGroupStamp(
+  value: unknown,
+): string | null;
+export function productionNativeReleaseGroupReviewStamp(
+  value: unknown,
+): string | null;
+export function productionNativeReleaseGroupBinding(
+  value: unknown,
+): NativeCommandExactBinding | null;
+export function checkProductionNativeReleaseGroupAuthority(
+  value: unknown,
+  db: DatabaseSync,
+  exact: NativeCommandExactBinding,
+  now: number,
+): boolean;
+export function nativeReleaseGroupLedgerAttribution(
+  value: unknown,
+  exact: NativeCommandExactBinding,
+  entry: Readonly<{
+    intentId: string;
+    groupRef: string;
+    planDigest: string;
+    position: number;
+    size: number;
+    target: NativeTargetedBatchTarget;
+    fingerprint: Readonly<{
+      version: 1;
+      generation: string;
+      scope: string;
+      reference?: string;
+      torrent?: string;
+    }>;
+  }>,
+): Readonly<{ stamp: string; groupStamp: string; mac: string }> | null;
 export type NativePolicyOperation = "series-policy" | "season-policy";
 export type NativePolicyExactBinding = Readonly<{
   actor: string;
@@ -389,6 +454,15 @@ export interface ProductionOAuthReadGrantStore {
     operation: NativeCommandOperation,
     sessionDigest: Uint8Array,
   ): Promise<string | null>;
+  nativeReleaseGroupAuthority(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+    source: string,
+    expiresAtSeconds: number,
+    signal: AbortSignal,
+    context: NativeReleaseGroupContext,
+  ): ProductionNativeReleaseGroupAuthority | null;
   nativeTargetedBatchAuthority(
     clientId: string,
     grantId: string,

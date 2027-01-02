@@ -99,6 +99,7 @@ test("group grants require their exact singleton scopes and never present write 
     "season:policy",
     "monitoring:mode",
     "downloads:bulk",
+    "release:bulk",
   ];
   const parsed = (scopes: string[]) =>
     parseProductionOAuthGrantView({
@@ -117,6 +118,7 @@ test("group grants require their exact singleton scopes and never present write 
     ["monitoring:bulk", "monitoring:write"],
     ["monitoring:mode", "monitoring:write"],
     ["downloads:bulk", "downloads:write"],
+    ["release:bulk", "release:grab"],
     ["media:bulk", "media:add"],
     ["series:bulk", "series:add"],
   ] as const) {

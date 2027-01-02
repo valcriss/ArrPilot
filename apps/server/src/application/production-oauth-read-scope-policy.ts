@@ -69,7 +69,8 @@ export type ProductionAdmittedScope =
   | "series:policy"
   | "season:policy"
   | "monitoring:mode"
-  | "downloads:bulk";
+  | "downloads:bulk"
+  | "release:bulk";
 export function productionAdmittedScopes(
   enablePreferenceWrite = false,
   enableMonitoringWrite = false,
@@ -81,6 +82,7 @@ export function productionAdmittedScopes(
   enablePolicyWrite = false,
   enableModeWrite = false,
   enableTargetedSearchBulk = false,
+  enableReleaseGrabBulk = false,
 ): readonly ProductionAdmittedScope[] {
   return [
     ...productionAdmittedReadScopes,
@@ -102,6 +104,9 @@ export function productionAdmittedScopes(
     ...(enableTargetedSearchWrite && enableTargetedSearchBulk
       ? ["downloads:bulk" as const]
       : []),
+    ...(enableReleaseGrabWrite && enableReleaseGrabBulk
+      ? ["release:bulk" as const]
+      : []),
   ];
 }
 export function parseAdmittedProductionScopes(
@@ -116,6 +121,7 @@ export function parseAdmittedProductionScopes(
   enablePolicyWrite = false,
   enableModeWrite = false,
   enableTargetedSearchBulk = false,
+  enableReleaseGrabBulk = false,
 ): readonly ProductionAdmittedScope[] | null {
   const scopes = parseProductionOAuthGrantScopes(
     value,
@@ -129,6 +135,7 @@ export function parseAdmittedProductionScopes(
     enablePolicyWrite,
     enableModeWrite,
     enableTargetedSearchBulk,
+    enableReleaseGrabBulk,
   );
   return scopes?.every((s) =>
     productionAdmittedScopes(
@@ -142,6 +149,7 @@ export function parseAdmittedProductionScopes(
       enablePolicyWrite,
       enableModeWrite,
       enableTargetedSearchBulk,
+      enableReleaseGrabBulk,
     ).includes(s as ProductionAdmittedScope),
   )
     ? (scopes as readonly ProductionAdmittedScope[])
@@ -157,6 +165,8 @@ export const productionScopeLabels: Readonly<
     "Ajout natif d’un film précis dans Radarr après vérification de la destination et confirmation explicite ; recherche uniquement si choisie.",
   "series:add":
     "Ajout natif d’une série précise dans Sonarr après vérification de la destination et confirmation explicite ; aucune surveillance ni recherche implicite.",
+  "release:bulk":
+    "Saisir 2 à 10 releases compatibles précises d’une seule source après confirmation du plan exact ; chaque élément est contrôlé séparément, arrêt sur incertitude et aucun rejeu.",
   "downloads:bulk":
     "Lancer un groupe de 2 à 25 recherches ciblées dans une seule source après confirmation du plan exact ; chaque cible est admise séparément, arrêt sur incertitude et aucun rejeu automatique.",
   "downloads:write":

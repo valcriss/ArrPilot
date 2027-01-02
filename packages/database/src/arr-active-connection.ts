@@ -16,6 +16,10 @@ import {
   checkProductionNativeTargetedBatchAuthority,
   isProductionNativeTargetedBatchAuthority,
   type ProductionNativeTargetedBatchAuthority,
+  productionNativeReleaseGroupBinding,
+  checkProductionNativeReleaseGroupAuthority,
+  isProductionNativeReleaseGroupAuthority,
+  type ProductionNativeReleaseGroupAuthority,
   type ProductionNativeCommandAuthority,
   type NativeCommandOperation,
   isProductionNativeAdditionAuthority,
@@ -2615,20 +2619,27 @@ export function readProductionNativeCommandMaterialUnderLease(
   address: string,
   keyDigest: Uint8Array,
   credential:
-    ProductionNativeCommandAuthority | ProductionNativeTargetedBatchAuthority,
+    | ProductionNativeCommandAuthority
+    | ProductionNativeTargetedBatchAuthority
+    | ProductionNativeReleaseGroupAuthority,
   operation: NativeCommandOperation,
   open: Open,
   revision?: string,
   activationId?: string,
   writeEpoch?: string,
 ): ProductionNativeCommandMaterial | Buffer | null {
-  const isBatch = isProductionNativeTargetedBatchAuthority(credential);
+  const isBatch = isProductionNativeTargetedBatchAuthority(credential),
+    isReleaseGroup = isProductionNativeReleaseGroupAuthority(credential);
   const identity = isBatch
     ? productionNativeTargetedBatchBinding(credential)
-    : productionNativeCommandBinding(credential);
+    : isReleaseGroup
+      ? productionNativeReleaseGroupBinding(credential)
+      : productionNativeCommandBinding(credential);
   const check = isBatch
     ? checkProductionNativeTargetedBatchAuthority
-    : checkProductionNativeCommandAuthority;
+    : isReleaseGroup
+      ? checkProductionNativeReleaseGroupAuthority
+      : checkProductionNativeCommandAuthority;
   if (
     !identity ||
     identity.actor !== actor ||

@@ -159,6 +159,22 @@ jobs:
               node --test apps/server/test/production-oauth-runtime.test.mjs
           ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")" "$lost"
           done
+      - name: Verify the strictly fictional release group feed and descriptor fences
+        run: node --test apps/server/test/native-release-group-feed.test.mjs
+      - name: Prove separately consented exact release group through production OAuth and isolated Arr TLS
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          for lost in 0 1; do
+            sudo -n unshare --net -- /bin/bash -euc '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            ip address add 192.168.249.17/32 dev lo
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+              env -i PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 ARRPILOT_PRODUCTION_RELEASE_GROUP_MCP_QUALIFICATION=1 "ARRPILOT_PRODUCTION_RELEASE_GROUP_LOST_RESPONSE=$4" \
+              node --test apps/server/test/production-oauth-runtime.test.mjs
+          ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")" "$lost"
+          done
       - name: Prove separately consented Sonarr series/future and season policies through production OAuth and isolated Arr TLS
         timeout-minutes: 5
         run: |

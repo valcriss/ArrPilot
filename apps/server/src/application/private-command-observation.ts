@@ -79,7 +79,9 @@ export function createPrivateCommandObservation(
         binding.actor !== actor ||
         binding.source !== query.source ||
         !access.hasLedger ||
-        (access.context !== null && access.context.stage !== "receipt"))
+        (access.context !== null && access.context.stage !== "receipt") ||
+        (access.releaseGroupContext !== null &&
+          access.releaseGroupContext.stage !== "receipt"))
     )
       return null;
     const call = (

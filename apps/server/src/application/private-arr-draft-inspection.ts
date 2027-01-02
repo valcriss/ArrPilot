@@ -1,6 +1,11 @@
-import { productionNativeCommandBinding } from "@arrpilot/database";
+import {
+  isProductionNativeReleaseGroupAuthority,
+  productionNativeReleaseGroupContext,
+  type NativeReleaseGroupSelection,
+} from "@arrpilot/database";
 import {
   nativeCommandAccess,
+  nativeCommandBinding,
   type NativeCommandAuthority,
   type NativeCommandStore,
 } from "./native-command-access.js";
@@ -352,11 +357,16 @@ export function createPrivateArrDraftInspection(
     queueComparisonClock?: () => number;
     /** Internal opt-in, not provided by a Web or MCP request. */
     releaseGrabStaging?: boolean;
+    releaseGroupOnly?: true;
   } = {},
 ) {
   const withDraft = createPrivateRead(options);
   const proofKey = randomBytes(32);
-  const releasePages = createPrivateReleasePages();
+  const releasePages = createPrivateReleasePages(
+    undefined,
+    undefined,
+    optionsForPagedCatalogue.releaseGroupOnly === true,
+  );
   const sonarrLookupPages = createPrivateLookupPages<
     Extract<
       PrivateSonarrLookupOutput,
@@ -1504,6 +1514,42 @@ export function createPrivateArrDraftInspection(
    * The caller must independently verify a new explicit grab confirmation,
    * the dedicated grant and channel consent. The normal consultative reader
    * never invokes this method. No raw release identity leaves this closure. */
+  async function readReleaseGroupSelection(
+    actor: string,
+    request: unknown,
+    permission: Permission,
+    selection: NativeReleaseGroupSelection,
+  ) {
+    const query = privateReleaseSearchInput.safeParse(request),
+      scope = permission.selectionScope,
+      credential = permission.productionCommandAuthority;
+    if (
+      contract !== "private-web" ||
+      optionsForPagedCatalogue.releaseGroupOnly !== true ||
+      !scope ||
+      !query.success ||
+      !isProductionNativeReleaseGroupAuthority(credential)
+    )
+      return null;
+    const result = await withDraft(
+      actor,
+      query.data.source,
+      permission,
+      async (_read, _approved, permit, revision) =>
+        (await permit.canContinue())
+          ? releasePages.readGroupSelection(
+              query.data,
+              actor,
+              scope,
+              revision,
+              credential,
+              selection,
+            )
+          : null,
+    );
+    return result.state === "available" ? result.value : null;
+  }
+
   async function stageReleaseGrab<T>(
     actor: string,
     request: unknown,
@@ -1525,8 +1571,18 @@ export function createPrivateArrDraftInspection(
       contract !== "private-web" ||
       optionsForPagedCatalogue.releaseGrabStaging !== true ||
       (permission.productionCommandAuthority !== undefined &&
-        productionNativeCommandBinding(permission.productionCommandAuthority)
+        nativeCommandBinding(permission.productionCommandAuthority)
           ?.operation !== "release-grab") ||
+      (optionsForPagedCatalogue.releaseGroupOnly === true) !==
+        isProductionNativeReleaseGroupAuthority(
+          permission.productionCommandAuthority,
+        ) ||
+      (isProductionNativeReleaseGroupAuthority(
+        permission.productionCommandAuthority,
+      ) &&
+        productionNativeReleaseGroupContext(
+          permission.productionCommandAuthority,
+        )?.stage !== "child") ||
       authority.confirmedByUser !== true ||
       !scope ||
       !query.success ||
@@ -1556,11 +1612,25 @@ export function createPrivateArrDraftInspection(
         )
           return denied;
         const { target, prepared } = selected;
-        if (prepared.grabOperationId)
+        if (prepared.grabOperationId) {
+          const grouped = productionNativeReleaseGroupContext(
+            permission.productionCommandAuthority,
+          );
+          if (
+            grouped &&
+            (grouped.stage !== "child" ||
+              grouped.childId !== prepared.grabOperationId ||
+              grouped.selection.sessionId !== input.sessionId ||
+              grouped.selection.preparationRef !==
+                input.confirmPreparationRef ||
+              grouped.selection.rank !== prepared.rank)
+          )
+            return denied;
           return {
             state: "already-staged" as const,
             operationId: prepared.grabOperationId,
           };
+        }
         if (!releasePages.permitsGrabSelection(input, actor, scope, revision))
           return denied;
         const lock = acquirePrivateReleaseGrab(actor, input.source);
@@ -1658,6 +1728,11 @@ export function createPrivateArrDraftInspection(
               freshObservedAt,
               lease: lock.lease,
               duplicate: duplicate.finish(queue, history),
+              ...(isProductionNativeReleaseGroupAuthority(
+                permission.productionCommandAuthority,
+              )
+                ? { groupAuthority: permission.productionCommandAuthority }
+                : {}),
             },
             (cap, stillCurrent) =>
               execute(
@@ -2419,6 +2494,7 @@ export function createPrivateArrDraftInspection(
     inspectQualityProfiles,
     inspectMediaEvidence,
     inspectReleases,
+    readReleaseGroupSelection,
     stageReleaseGrab,
     inspectQueuePair,
     checkApproval,

@@ -14,6 +14,7 @@ import {
 } from "../dist/application/private-arr-release-search.js";
 import { createNativeReleaseCollisionRegistry } from "../dist/application/private-release-cache-collision.js";
 import { assertNativeReleaseGrabWorkflow } from "./native-release-grab-workflow-proof.mjs";
+import { assertNativeReleaseGroupWorkflow } from "./native-release-group-workflow-proof.mjs";
 import { Buffer } from "node:buffer";
 import { readExactSonarrRegistration } from "../dist/application/private-sonarr-series-preparation.js";
 import { projectPrivateSonarrLookup } from "../dist/application/private-sonarr-title-lookup.js";
@@ -82,6 +83,7 @@ import {
 import {
   startNativeReleaseFeedFixture,
   syntheticGrabNzb,
+  syntheticGroupGrabNzbs,
 } from "./native-release-feed-fixture.mjs";
 import { projectReleaseGrabAcceptance } from "../dist/application/verified-release-grab-transport.js";
 import { checkArrReadParity } from "./sonarr-read-parity.mjs";
@@ -663,7 +665,14 @@ async function configureSyntheticGrabBlackhole(data, port, key) {
   return folders;
 }
 
-async function assertSyntheticGrabState(database, kind, folders) {
+async function assertSyntheticGrabState(
+  database,
+  kind,
+  folders,
+  expectedCount = 1,
+  group = false,
+) {
+  assert.ok(group ? [1, 2].includes(expectedCount) : expectedCount === 1);
   assert.equal(
     database.prepare("SELECT COUNT(*) AS count FROM DownloadClients").get()
       .count,
@@ -671,8 +680,8 @@ async function assertSyntheticGrabState(database, kind, folders) {
   );
   // Only a native grabbed event may have been recorded; no import or media file.
   const history = database.prepare("SELECT EventType FROM History").all();
-  assert.equal(history.length, 1);
-  assert.equal(history[0].EventType, 1);
+  assert.equal(history.length, expectedCount);
+  assert.ok(history.every((row) => row.EventType === 1));
   const fileTable = kind === "sonarr" ? "EpisodeFiles" : "MovieFiles";
   assert.equal(
     database.prepare(`SELECT COUNT(*) AS count FROM "${fileTable}"`).get()
@@ -680,13 +689,22 @@ async function assertSyntheticGrabState(database, kind, folders) {
     0,
   );
   const descriptors = await readdir(folders.nzbFolder);
-  assert.equal(descriptors.length, 1);
-  assert.match(descriptors[0], /\.nzb$/u);
-  const metadata = await lstat(join(folders.nzbFolder, descriptors[0]));
-  assert.ok(metadata.isFile() && metadata.nlink === 1 && metadata.size <= 1024);
-  assert.equal(
-    await readFile(join(folders.nzbFolder, descriptors[0]), "utf8"),
-    syntheticGrabNzb,
+  assert.equal(descriptors.length, expectedCount);
+  const bytes = [];
+  for (const name of descriptors) {
+    assert.match(name, /\.nzb$/u);
+    const metadata = await lstat(join(folders.nzbFolder, name));
+    assert.ok(
+      metadata.isFile() && metadata.nlink === 1 && metadata.size <= 1024,
+    );
+    bytes.push(await readFile(join(folders.nzbFolder, name), "utf8"));
+  }
+  assert.deepEqual(
+    bytes.sort(),
+    (group
+      ? syntheticGroupGrabNzbs.slice(0, expectedCount)
+      : [syntheticGrabNzb]
+    ).sort(),
   );
   assert.deepEqual(await readdir(folders.watchFolder), []);
 }
@@ -772,6 +790,7 @@ async function withVendor(kind, binary, version, run) {
     }
     let releaseFeed;
     let releaseGrabFolders;
+    let releaseGroupGrabCount;
     let releaseMonitoring;
     let historyRecords;
     await run({
@@ -796,10 +815,25 @@ async function withVendor(kind, binary, version, run) {
           batch = false,
           collection = false,
           grabFixture = false,
+          groupGrabCount,
         } = {},
       ) => {
         assert.equal(grabFixture, feed?.syntheticGrab === true);
+        assert.equal(
+          groupGrabCount !== undefined,
+          feed?.syntheticGroupGrab === true,
+        );
         assert.ok(!grabFixture || (destination && !batch && !collection));
+        if (groupGrabCount !== undefined) {
+          assert.ok(
+            [1, 2].includes(groupGrabCount) &&
+              destination &&
+              batch &&
+              !collection &&
+              !grabFixture,
+          );
+          releaseGroupGrabCount = groupGrabCount;
+        }
         await stopForSeeding();
         const expected = await (kind === "sonarr"
           ? seedSyntheticSeries(data, { batch })
@@ -842,7 +876,7 @@ async function withVendor(kind, binary, version, run) {
         }
         await startChild();
         await waitForStatus(child, probe, version);
-        if (grabFixture)
+        if (grabFixture || groupGrabCount !== undefined)
           releaseGrabFolders = await configureSyntheticGrabBlackhole(
             data,
             port,
@@ -967,14 +1001,23 @@ async function withVendor(kind, binary, version, run) {
         readOnly: true,
       });
       if (releaseGrabFolders)
-        await assertSyntheticGrabState(database, kind, releaseGrabFolders);
+        await assertSyntheticGrabState(
+          database,
+          kind,
+          releaseGrabFolders,
+          releaseGroupGrabCount ?? 1,
+          releaseGroupGrabCount !== undefined,
+        );
       else assertNoTransferState(database);
       assert.deepEqual(
         readReleaseMonitoring(database, kind),
         releaseMonitoring,
         "Release proof changed native monitoring, registration or profile selection",
       );
-      assert.equal(releaseFeed.stats().downloads, releaseGrabFolders ? 1 : 0);
+      assert.equal(
+        releaseFeed.stats().downloads,
+        releaseGrabFolders ? (releaseGroupGrabCount ?? 1) : 0,
+      );
     }
     if (historyRecords !== undefined) {
       await stopForSeeding();
@@ -2494,7 +2537,30 @@ async function checkNativeRadarrCollections(binary, version) {
 const [binary, version, kind = "sonarr", peerBinary, peerVersion, ...extra] =
   process.argv.slice(2);
 if (extra.length > 0) throw new Error("Unexpected compatibility arguments");
-if (kind === "mixed") {
+if (kind === "release-group") {
+  assert.ok(binary && peerBinary && binary !== peerBinary);
+  assert.equal(version, pinned.sonarr);
+  assert.equal(peerVersion, pinned.radarr);
+  assert.equal(process.env.ARRPILOT_CHECK_PACKAGED_NATIVE, "1");
+  await using radarrGroup = await startNativeReleaseFeedFixture("radarr", {
+    detailed: true,
+    batch: true,
+    syntheticGroupGrab: true,
+  });
+  await withVendor("radarr", peerBinary, peerVersion, (native) =>
+    assertNativeReleaseGroupWorkflow("radarr", native, radarrGroup),
+  );
+  await using sonarrGroup = await startNativeReleaseFeedFixture("sonarr", {
+    detailed: true,
+    batch: true,
+    syntheticGroupGrab: true,
+  });
+  await withVendor("sonarr", binary, version, (native) =>
+    assertNativeReleaseGroupWorkflow("sonarr", native, sonarrGroup, {
+      dropReply: true,
+    }),
+  );
+} else if (kind === "mixed") {
   assert.ok(binary && peerBinary && binary !== peerBinary);
   assert.equal(version, pinned.sonarr);
   assert.equal(peerVersion, pinned.radarr);
