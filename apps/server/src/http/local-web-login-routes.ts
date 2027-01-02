@@ -1420,6 +1420,7 @@ export function createLocalWebLoginRoutes(
     productionNativeAdditions?: boolean;
     productionNativeMonitoring?: boolean;
     productionNativeGroupMonitoring?: boolean;
+    productionNativePolicyMonitoring?: boolean;
     productionTargetedSearch?: boolean;
     productionNativeReleaseGrab?: boolean;
     readBusinessCapabilities?: (
@@ -1747,6 +1748,7 @@ export function createLocalWebLoginRoutes(
     productionNativeAdditions,
     productionNativeMonitoring,
     productionNativeGroupMonitoring,
+    productionNativePolicyMonitoring,
     productionTargetedSearch,
     productionNativeReleaseGrab,
     readBusinessCapabilities,
@@ -1789,6 +1791,7 @@ export function createLocalWebLoginRoutes(
       "productionNativeAdditions",
       "productionNativeMonitoring",
       "productionNativeGroupMonitoring",
+      "productionNativePolicyMonitoring",
       "productionTargetedSearch",
       "productionNativeReleaseGrab",
       "readBusinessCapabilities",
@@ -4426,6 +4429,7 @@ export function createLocalWebLoginRoutes(
             productionTargetedSearch === true,
             productionNativeReleaseGrab === true,
             productionNativeGroupMonitoring === true,
+            productionNativePolicyMonitoring === true,
           )
         )
           return reply(response, 404);

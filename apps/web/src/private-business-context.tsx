@@ -1,6 +1,7 @@
 import { BusinessMovieMonitorGroup } from "./private-business-movie-monitor-group";
 import { BusinessWanted } from "./private-business-wanted";
 import { BusinessMonitor } from "./private-business-monitor";
+import { BusinessSeriesPolicy } from "./private-business-series-policy";
 import { BusinessRelease } from "./private-business-release";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -39,6 +40,7 @@ type Capabilities = {
   nativeMovieMonitoring: boolean;
   nativeEpisodeMonitoring: boolean;
   nativeGroupMonitoring: boolean;
+  nativePolicyMonitoring?: true;
   wantedReview: boolean;
   wantedPreferences: boolean;
   wantedPreferencesWrite: boolean;
@@ -101,6 +103,9 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       "nativeMovieMonitoring",
       "nativeEpisodeMonitoring",
       "nativeGroupMonitoring",
+      ...(Object.hasOwn(raw.capabilities, "nativePolicyMonitoring")
+        ? ["nativePolicyMonitoring"]
+        : []),
       "wantedReview",
       "wantedPreferences",
       "wantedPreferencesWrite",
@@ -129,6 +134,12 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
     return null;
   const capabilities = raw.capabilities as Capabilities;
   if (
+    (Object.hasOwn(capabilities, "nativePolicyMonitoring") &&
+      (capabilities.nativePolicyMonitoring !== true ||
+        !capabilities.administrator ||
+        !capabilities.configured ||
+        !capabilities.catalogue ||
+        !capabilities.nativeEpisodeMonitoring)) ||
     ((capabilities.nativeMovieAddition || capabilities.nativeSeriesAddition) &&
       !capabilities.metadataSearch) ||
     (capabilities.goalsWrite && !capabilities.goals) ||
@@ -640,6 +651,22 @@ function CataloguePanel({
                         kind={kind}
                         nativeId={row.nativeId}
                         canonicalId={row.canonicalId}
+                        title={row.title}
+                        locale={locale}
+                        beginRead={beginRead}
+                        onDenied={onDenied}
+                      />
+                    )}
+                  {kind === "series" &&
+                    context.capabilities.nativePolicyMonitoring &&
+                    source &&
+                    row.canonicalId !== null && (
+                      <BusinessSeriesPolicy
+                        key={row.source + ":" + row.nativeId + ":policy"}
+                        context={context}
+                        source={source}
+                        seriesId={row.nativeId}
+                        tvdbId={row.canonicalId}
                         title={row.title}
                         locale={locale}
                         beginRead={beginRead}

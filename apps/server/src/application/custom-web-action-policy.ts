@@ -1,6 +1,7 @@
 import {
   classifyProductionNativeAddition,
   classifyProductionNativeMonitoring,
+  isProductionPolicyMonitoring,
   classifyProductionTargetedSearch,
   classifyProductionReleaseGrab,
   isProductionMetadataReview,
@@ -355,7 +356,9 @@ export function productionNativeMonitoringPermissions(
   input: unknown,
 ): readonly BusinessPermission[] | null {
   const operation = classifyProductionNativeMonitoring(input);
-  return !operation || operation.administration
+  return !operation ||
+    operation.administration ||
+    isProductionPolicyMonitoring(input)
     ? null
     : [
         "library:read",
@@ -424,6 +427,7 @@ export function projectProductionBusinessCapabilities(
   nativeTargetedSearchEnabled = false,
   nativeReleaseGrabEnabled = false,
   nativeGroupMonitoringEnabled = false,
+  nativePolicyMonitoringEnabled = false,
 ) {
   const allows = (action: string, review?: string, category?: string) => {
     if (!configured) return false;
@@ -480,6 +484,13 @@ export function projectProductionBusinessCapabilities(
         productionNativeMonitoringRoleAllows(identity, {
           action: "episode-monitoring-inspect",
         })),
+    ...(configured &&
+    nativeMonitoringEnabled &&
+    nativePolicyMonitoringEnabled &&
+    identity.kind === "builtin" &&
+    identity.roleKey === "administrator"
+      ? { nativePolicyMonitoring: true as const }
+      : {}),
     wantedReview: allows("review", "wanted"),
     wantedPreferences: allows("review", "wanted") && allows("preference-read"),
     wantedPreferencesWrite:

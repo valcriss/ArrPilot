@@ -2,6 +2,8 @@ import { test, expect } from "vitest";
 import {
   customWebReadPermissions,
   customWebRoleAllows,
+  productionNativeMonitoringRoleAllows,
+  projectProductionBusinessCapabilities,
 } from "./custom-web-action-policy.js";
 test("custom Web action policy allows only the explicitly wired operation and permission dependencies", () => {
   expect(customWebReadPermissions({ action: "list" })).toEqual([
@@ -992,4 +994,68 @@ test("release grab requires independent role permission, ordinary release read g
       false,
     ),
   ).toMatchObject({ releaseSearch: true, nativeReleaseGrab: false });
+});
+
+test("native series and season policy remains built-in administrator only until custom authority is qualified", () => {
+  const admin = { kind: "builtin", roleKey: "administrator" } as const;
+  const custom = {
+    kind: "custom",
+    roleKey: "custom:fixture",
+    roleRevision: 1,
+    assignmentRevision: 1,
+    permissions: ["library:read", "series:monitor"],
+  } as const;
+  for (const action of [
+    "series-policy-access-confirm",
+    "series-policy-prepare",
+    "season-policy-confirm",
+    "season-policy-undo-prepare",
+  ]) {
+    expect(productionNativeMonitoringRoleAllows(admin, { action })).toBe(true);
+    expect(productionNativeMonitoringRoleAllows(custom, { action })).toBe(
+      false,
+    );
+    expect(
+      productionNativeMonitoringRoleAllows(
+        { kind: "builtin", roleKey: "observer" },
+        { action },
+      ),
+    ).toBe(false);
+  }
+  expect(
+    projectProductionBusinessCapabilities(
+      admin,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toHaveProperty("nativePolicyMonitoring", true);
+  expect(
+    projectProductionBusinessCapabilities(
+      admin,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+    ),
+  ).not.toHaveProperty("nativePolicyMonitoring");
+  expect(
+    projectProductionBusinessCapabilities(
+      custom,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).not.toHaveProperty("nativePolicyMonitoring");
 });

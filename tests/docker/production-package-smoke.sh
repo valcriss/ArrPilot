@@ -19,6 +19,7 @@ render() {
     ARRPILOT_PRODUCTION_NATIVE_ADDITIONS="${ARRPILOT_PRODUCTION_NATIVE_ADDITIONS:-0}" \
     ARRPILOT_PRODUCTION_NATIVE_MONITORING="${ARRPILOT_PRODUCTION_NATIVE_MONITORING:-0}" \
     ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE="${ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE:-0}" \
+    ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY="${ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY:-0}" \
     ARRPILOT_PRODUCTION_GROUP_MONITORING="${ARRPILOT_PRODUCTION_GROUP_MONITORING:-0}" \
     ARRPILOT_PRODUCTION_TARGETED_SEARCH="${ARRPILOT_PRODUCTION_TARGETED_SEARCH:-0}" \
     ARRPILOT_PRODUCTION_RELEASE_GRAB="${ARRPILOT_PRODUCTION_RELEASE_GRAB:-0}" \
@@ -46,10 +47,11 @@ ARRPILOT_PRODUCTION_NATIVE_MONITORING=1 render "${source_overlay[@]}" > "$scratc
 ARRPILOT_PRODUCTION_TARGETED_SEARCH=1 render "${source_overlay[@]}" > "$scratch/source-targeted.json"
 ARRPILOT_PRODUCTION_RELEASE_GRAB=1 render "${source_overlay[@]}" > "$scratch/source-grab.json"
 ARRPILOT_PRODUCTION_NATIVE_MONITORING=1 ARRPILOT_PRODUCTION_GROUP_MONITORING=1 render "${source_overlay[@]}" > "$scratch/source-group-monitoring.json"
-python3 - "$scratch/traefik-arr.json" "$scratch/source-off.json" "$scratch/source-on.json" "$scratch/source-additions.json" "$scratch/source-monitoring.json" "$scratch/source-targeted.json" "$scratch/source-grab.json" "$scratch/source-group-monitoring.json" <<'PYTHON'
+ARRPILOT_PRODUCTION_NATIVE_MONITORING=1 ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY=1 render "${source_overlay[@]}" > "$scratch/source-policy.json"
+python3 - "$scratch/traefik-arr.json" "$scratch/source-off.json" "$scratch/source-on.json" "$scratch/source-additions.json" "$scratch/source-monitoring.json" "$scratch/source-targeted.json" "$scratch/source-grab.json" "$scratch/source-group-monitoring.json" "$scratch/source-policy.json" <<'PYTHON'
 import json, sys
-base, off, on, additions, monitoring, targeted, grabbing, group_monitoring = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:]]
-for model, value, native, monitor, search, grab in [(off, "0", "0", "0", "0", "0"), (on, "1", "0", "0", "0", "0"), (additions, "0", "1", "0", "0", "0"), (monitoring, "0", "0", "1", "0", "0"), (targeted, "0", "0", "0", "1", "0"), (grabbing, "0", "0", "0", "0", "1"), (group_monitoring, "0", "0", "1", "0", "0")]:
+base, off, on, additions, monitoring, targeted, grabbing, group_monitoring, policy_monitoring = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:]]
+for model, value, native, monitor, search, grab in [(off, "0", "0", "0", "0", "0"), (on, "1", "0", "0", "0", "0"), (additions, "0", "1", "0", "0", "0"), (monitoring, "0", "0", "1", "0", "0"), (targeted, "0", "0", "0", "1", "0"), (grabbing, "0", "0", "0", "0", "1"), (group_monitoring, "0", "0", "1", "0", "0"), (policy_monitoring, "0", "0", "1", "0", "0")]:
     runtime = model["services"]["arrpilot"]
     expected = base["services"]["arrpilot"]
     assert runtime["environment"]["ARRPILOT_PRODUCTION_OBSERVATIONS"] == value
@@ -57,11 +59,12 @@ for model, value, native, monitor, search, grab in [(off, "0", "0", "0", "0", "0
     assert runtime["environment"]["ARRPILOT_PRODUCTION_NATIVE_MONITORING"] == monitor
     assert runtime["environment"]["ARRPILOT_PRODUCTION_TARGETED_SEARCH"] == search
     assert runtime["environment"]["ARRPILOT_PRODUCTION_RELEASE_GRAB"] == grab
+    assert runtime["environment"]["ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY"] == ("1" if model is policy_monitoring else "0")
     assert runtime["environment"]["ARRPILOT_PRODUCTION_GROUP_MONITORING"] == ("1" if model is group_monitoring else "0")
     assert runtime["environment"]["ARRPILOT_SOURCE_APPROVAL_FILE"] == "/run/arrpilot-approvals/sources.json"
     assert runtime["ports"] == expected["ports"] if "ports" in expected else "ports" not in runtime
     assert runtime["networks"] == expected["networks"]
-    assert {k:v for k,v in runtime["environment"].items() if k not in {"ARRPILOT_PRODUCTION_OBSERVATIONS","ARRPILOT_PRODUCTION_NATIVE_ADDITIONS","ARRPILOT_PRODUCTION_NATIVE_MONITORING","ARRPILOT_PRODUCTION_GROUP_MONITORING","ARRPILOT_PRODUCTION_TARGETED_SEARCH","ARRPILOT_PRODUCTION_RELEASE_GRAB","ARRPILOT_SOURCE_APPROVAL_FILE"}} == expected["environment"]
+    assert {k:v for k,v in runtime["environment"].items() if k not in {"ARRPILOT_PRODUCTION_OBSERVATIONS","ARRPILOT_PRODUCTION_NATIVE_ADDITIONS","ARRPILOT_PRODUCTION_NATIVE_MONITORING","ARRPILOT_PRODUCTION_GROUP_MONITORING","ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY","ARRPILOT_PRODUCTION_TARGETED_SEARCH","ARRPILOT_PRODUCTION_RELEASE_GRAB","ARRPILOT_SOURCE_APPROVAL_FILE"}} == expected["environment"]
     approval = [mount for mount in runtime["volumes"] if mount["target"] == "/run/arrpilot-approvals/sources.json"]
     assert len(approval) == 1 and approval[0]["read_only"] is True and approval[0].get("bind", {}).get("create_host_path", False) is False
 PYTHON

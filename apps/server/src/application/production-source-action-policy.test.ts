@@ -589,3 +589,68 @@ test("group monitoring requires explicit opt-in and one root-pinned source; no i
     }),
   ).toBe(false);
 });
+
+test("Sonarr global, future and exact season policies require the independent opt-in and exact source-bound contract", () => {
+  const source = "arr-11111111-1111-4111-8111-111111111111",
+    foreign = "arr-22222222-2222-4222-8222-222222222222",
+    identity = { source, seriesId: 8, tvdbId: 401 };
+  const inputs = [
+    { action: "series-policy-access-status", draftId: source },
+    { action: "series-policy-inspect", draftId: source, query: identity },
+    {
+      action: "series-policy-prepare",
+      draftId: source,
+      query: {
+        ...identity,
+        change: { kind: "future-seasons", monitorNewItems: "none" },
+      },
+    },
+    {
+      action: "season-policy-prepare",
+      draftId: source,
+      query: {
+        ...identity,
+        change: { seasonNumber: 0, monitored: false, includeSpecials: true },
+      },
+    },
+  ];
+  const admits = (input: unknown, base = true, policy = true) =>
+    admitsProductionSourceAction(
+      input,
+      false,
+      false,
+      base,
+      false,
+      false,
+      false,
+      policy,
+    );
+  for (const input of inputs) {
+    expect(admits(input)).toBe(true);
+    expect(admits(input, true, false)).toBe(false);
+    expect(admits(input, false, true)).toBe(false);
+    expect(
+      productionSourceSelectorsAdmitted(input, (id) => id === source),
+    ).toBe(true);
+  }
+  for (const invalid of [
+    { ...inputs[1], query: { ...identity, source: foreign } },
+    { ...inputs[1], query: { ...identity, other: true } },
+    {
+      ...inputs[2],
+      query: {
+        ...identity,
+        change: { kind: "future-seasons", monitorNewItems: "pilot" },
+      },
+    },
+    {
+      ...inputs[3],
+      query: {
+        ...identity,
+        change: { seasonNumber: 0, monitored: false, includeSpecials: false },
+      },
+    },
+    { action: "series-policy-mutate-anything", draftId: source },
+  ])
+    expect(admits(invalid)).toBe(false);
+});
