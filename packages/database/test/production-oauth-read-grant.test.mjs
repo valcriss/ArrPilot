@@ -3500,3 +3500,221 @@ test("release group authority binds original grant, exact opaque selection and i
   );
   assert.equal(mint("group", first), null);
 });
+
+test("global production supervision grants require the exact separately approved administrator MFA authority and live source", async (t) => {
+  const f = await fixture(t);
+  const scope = "library:read supervision:read supervision:global";
+  const store = f.create({ enableGlobalSupervision: true });
+  assert.equal(
+    await f.activate(
+      f.create(),
+      "disabled",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      scope,
+    ),
+    false,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "nonadmin",
+      chatgpt,
+      [sourceA],
+      digestOther,
+      "other",
+      scope,
+    ),
+    false,
+  );
+  assert.equal(
+    await f.activate(store, "no-anchor", chatgpt, [], digestA, "owner", scope),
+    false,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "mixed",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      scope + " calendar:read",
+    ),
+    false,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "ordinary",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      "library:read supervision:read",
+    ),
+    true,
+  );
+  assert.deepEqual((await store.read(chatgpt, "ordinary")).additionalScopes, [
+    "supervision:read",
+  ]);
+  assert.equal(
+    await f.activate(
+      store,
+      "global",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      scope,
+    ),
+    true,
+  );
+  const current = await store.read(chatgpt, "global");
+  assert.deepEqual(current.additionalScopes, [
+    "supervision:read",
+    "supervision:global",
+  ]);
+  assert.deepEqual(current.sources, [sourceA]);
+  assert.equal(await store.read(manual, "global"), null);
+  assert.equal(
+    await store.renewVerifiedRefresh(chatgpt, "global", "other"),
+    false,
+  );
+  assert.equal(
+    await store.renewVerifiedRefresh(chatgpt, "global", "owner"),
+    true,
+  );
+  // A changed pinned connection invalidates its selected-source row.
+  f.sql((db) =>
+    db
+      .prepare(
+        "UPDATE arr_instance_connections SET version=? WHERE instance_id=?",
+      )
+      .run("7.0.4.0", sourceA),
+  );
+  assert.equal(await store.read(chatgpt, "global"), null);
+  assert.equal(
+    await store.renewVerifiedRefresh(chatgpt, "global", "owner"),
+    false,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "global-2",
+      chatgpt,
+      [sourceB],
+      digestA,
+      "owner",
+      scope,
+    ),
+    true,
+  );
+  f.sql((db) =>
+    db
+      .prepare("UPDATE user_accounts SET role_key='user' WHERE id='owner'")
+      .run(),
+  );
+  assert.equal(await store.read(chatgpt, "global-2"), null);
+  assert.equal(
+    await store.renewVerifiedRefresh(chatgpt, "global-2", "owner"),
+    false,
+  );
+});
+
+test("production statistics grant is distinct from global supervision and requires built-in administrator MFA with a live source", async (t) => {
+  const f = await fixture(t);
+  const scope = "library:read supervision:read supervision:statistics";
+  const global = "library:read supervision:read supervision:global";
+  const store = f.create({
+    enableGlobalSupervision: true,
+    enableMcpStatistics: true,
+  });
+  assert.equal(
+    await f.activate(
+      f.create({ enableGlobalSupervision: true }),
+      "off",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      scope,
+    ),
+    false,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "nonadmin",
+      chatgpt,
+      [sourceA],
+      digestOther,
+      "other",
+      scope,
+    ),
+    false,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "mix",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      scope + " supervision:global",
+    ),
+    false,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "stats",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      scope,
+    ),
+    true,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "health",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      global,
+    ),
+    true,
+  );
+  assert.deepEqual((await store.read(chatgpt, "stats")).additionalScopes, [
+    "supervision:read",
+    "supervision:statistics",
+  ]);
+  assert.deepEqual((await store.read(chatgpt, "health")).additionalScopes, [
+    "supervision:read",
+    "supervision:global",
+  ]);
+  assert.equal(
+    await store.renewVerifiedRefresh(chatgpt, "stats", "owner"),
+    true,
+  );
+  assert.equal(await store.read(manual, "stats"), null);
+  f.sql((db) =>
+    db
+      .prepare(
+        "UPDATE arr_instance_connections SET version=? WHERE instance_id=?",
+      )
+      .run("7.0.4.0", sourceA),
+  );
+  assert.equal(await store.read(chatgpt, "stats"), null);
+  assert.equal(
+    await store.renewVerifiedRefresh(chatgpt, "stats", "owner"),
+    false,
+  );
+});

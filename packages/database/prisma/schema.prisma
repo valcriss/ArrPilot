@@ -746,6 +746,20 @@ model ArrMcpDailyStatistic {
   @@map("arr_mcp_daily_statistics")
 }
 
+model ArrProductionMcpDailyStatistic {
+  dayStartMs BigInt @map("day_start_ms")
+  tool String
+  actor String
+  client String
+  calls Int
+  errors Int
+  latencyTotalMs BigInt @map("latency_total_ms")
+  latencyMinMs Int @map("latency_min_ms")
+  latencyMaxMs Int @map("latency_max_ms")
+  @@id([dayStartMs,tool,actor,client])
+  @@map("arr_production_mcp_daily_statistics")
+}
+
 model ArrServiceVersionObservation {
   instanceId String @map("instance_id")
   activationId String @map("activation_id")

@@ -170,6 +170,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20270102092000_oauth_native_episode_mode",
           "20270102105000_oauth_native_targeted_batch",
           "20270102115000_oauth_native_release_group",
+          "20270102142000_production_mcp_statistics",
         ],
       );
       assert.deepEqual(readSettings(rerun), {
@@ -1459,6 +1460,108 @@ test("release group migration preserves all prior scope bytes and excludes mixed
       /OAUTH_NATIVE_RELEASE_GROUP_INTENT_IMMUTABLE/,
     );
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("production MCP statistics migration isolates legacy callback identities and accepts only pseudonymous bounded aggregates", async () => {
+  const sandbox = await mkdtemp(
+    join(tmpdir(), "arrpilot-prod-mcp-stat-migration-"),
+  );
+  const file = join(sandbox, "fixture.db"),
+    root = new URL("../prisma/migrations/", import.meta.url),
+    name = "20270102142000_production_mcp_statistics";
+  const db = new DatabaseSync(file, { allowExtension: false });
+  try {
+    db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL");
+    const migrations = readdirSync(root, { withFileTypes: true })
+      .filter((x) => x.isDirectory())
+      .map((x) => x.name)
+      .sort();
+    assert.ok(migrations.includes(name));
+    for (const migration of migrations.filter((x) => x < name))
+      db.exec(
+        readFileSync(new URL(migration + "/migration.sql", root), "utf8"),
+      );
+    db.prepare(
+      "INSERT INTO arr_mcp_daily_statistics VALUES(?,?,?,?,?,?,?,?,?)",
+    ).run(
+      86400000,
+      "list_instances",
+      "raw-actor",
+      "raw-client",
+      1,
+      0,
+      10,
+      10,
+      10,
+    );
+    db.exec(readFileSync(new URL(name + "/migration.sql", root), "utf8"));
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_production_mcp_daily_statistics",
+        )
+        .get().n,
+      0,
+    );
+    assert.equal(
+      db.prepare("SELECT actor FROM arr_mcp_daily_statistics").get().actor,
+      "raw-actor",
+    );
+    const insert = db.prepare(
+      "INSERT INTO arr_production_mcp_daily_statistics VALUES(?,?,?,?,?,?,?,?,?)",
+    );
+    const actor = "actor-" + "a".repeat(64),
+      client = "client-" + "b".repeat(64);
+    assert.equal(
+      insert.run(86400000, "list_instances", actor, client, 1, 0, 10, 10, 10)
+        .changes,
+      1,
+    );
+    assert.equal(
+      insert.run(
+        86400000,
+        "get_system_health",
+        "unknown",
+        "unknown",
+        1,
+        1,
+        10,
+        10,
+        10,
+      ).changes,
+      1,
+    );
+    for (const [tool, a, c] of [
+      ["raw tool", actor, client],
+      ["1tool", actor, client],
+      ["get_system_health", "raw-actor", client],
+      ["get_system_health", actor, "raw-client"],
+      ["get_system_health", "actor-" + "G".repeat(64), client],
+      ["get_system_health", actor, "client-" + "b".repeat(63)],
+    ])
+      assert.throws(
+        () => insert.run(86400000, tool, a, c, 1, 0, 10, 10, 10),
+        /CHECK constraint failed/,
+      );
+    assert.throws(
+      () =>
+        insert.run(
+          86400000,
+          "get_mcp_statistics",
+          actor,
+          client,
+          1,
+          0,
+          30,
+          10,
+          10,
+        ),
+      /CHECK constraint failed/,
+    );
   } finally {
     db.close();
     await rm(sandbox, { recursive: true, force: true });

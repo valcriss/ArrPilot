@@ -155,12 +155,16 @@ async function exerciseProductionOAuth(
   enableCommands = false,
   enableGroups = false,
   enablePolicy = false,
+  enableGlobal = false,
+  enableStatistics = false,
 ) {
   vi.clearAllMocks();
   const key = createSecretKey(Buffer.alloc(32, 8));
   const state = { close: vi.fn() },
     consent = {
       list: vi.fn(async () => ({ items: [], truncated: false })),
+      readGlobalSystemHealth: vi.fn(),
+      readProductionMcpStatistics: vi.fn(),
       read: vi.fn(),
       close: vi.fn(),
       revokeReference: vi.fn(async () => true),
@@ -180,6 +184,7 @@ async function exerciseProductionOAuth(
     endpoint = { close: vi.fn() },
     readToken = vi.fn();
   const lease = {
+    recordProductionMcpToolObservation: vi.fn(async () => true),
     openDurableOAuthProviderState: vi.fn(async () => state),
     openProductionOAuthReadGrants: vi.fn(async () => consent),
     listActiveArrSources: vi.fn(),
@@ -365,7 +370,11 @@ async function exerciseProductionOAuth(
   ])
     constructor.mockReturnValue(batch);
   mock.nativeMonitoringStamp.mockImplementation((a) => a?.stamp ?? null);
+  const projectGlobalSystemHealth = vi.fn((raw: unknown) => ({
+    projected: raw,
+  }));
   const options = {
+    ...(enableGlobal ? { projectGlobalSystemHealth } : {}),
     enableTargetedSearchWrite: enableCommands,
     enableReleaseGrabWrite: enableCommands,
     enablePreferenceWrite,
@@ -377,6 +386,7 @@ async function exerciseProductionOAuth(
     admission: {
       origin,
       proxyAddresses: ["127.0.0.1"],
+      ...(enableStatistics ? { mcpStatisticsKey: () => key } : {}),
       browserCookieKey: () => key,
       oauthReadConsentKey: () => key,
       consentCsrfKey: () => key,
@@ -431,6 +441,170 @@ async function exerciseProductionOAuth(
       scopes: ["library:read"],
       extra: { accountId: "owner", consentId: "grant" },
     };
+    if (enableStatistics) {
+      expect(lease.openProductionOAuthReadGrants).toHaveBeenCalledWith(
+        expect.objectContaining({ enableMcpStatistics: true }),
+      );
+      const read = surface.readMcpStatistics,
+        stats = {
+          ...actor,
+          clientId: "arrpilot-manual-12345678",
+          expiresAt: Math.floor(Date.now() / 1000) + 60,
+          scopes: [
+            "library:read",
+            "supervision:read",
+            "supervision:statistics",
+          ],
+        };
+      const permit = AbortSignal.timeout(10000),
+        query = { days: 1 };
+      const counts = {
+        calls: 1,
+        errors: 0,
+        latencyTotalMs: 4,
+        latencyMinMs: 4,
+        latencyMaxMs: 4,
+        latencyMeanMs: 4,
+      };
+      const raw = {
+        basis: "executed-tool-callbacks-only",
+        fromMs: Math.floor(1800000000000 / 86400000) * 86400000,
+        toMs: 1800000000000,
+        days: 1,
+        summary: counts,
+        tools: [{ key: "list_instances", ...counts }],
+        actors: [{ key: "actor-" + "a".repeat(64), ...counts }],
+        clients: [{ key: "client-" + "b".repeat(64), ...counts }],
+        truncated: { tools: false, actors: false, clients: false },
+      };
+      const old = { ...stats, scopes: ["library:read", "supervision:read"] },
+        global = {
+          ...stats,
+          scopes: ["library:read", "supervision:read", "supervision:global"],
+        };
+      readToken.mockResolvedValue(stats);
+      consent.readProductionMcpStatistics.mockResolvedValue(raw);
+      expect(await read(old, query, permit)).toBeNull();
+      expect(await read(global, query, permit)).toBeNull();
+      expect(await read(stats, { days: 2 }, permit)).toBeNull();
+      expect(consent.readProductionMcpStatistics).not.toHaveBeenCalled();
+      expect(await read(stats, query, permit)).toEqual(raw);
+      expect(consent.readProductionMcpStatistics).toHaveBeenCalledWith(
+        stats.clientId,
+        "grant",
+        "owner",
+        stats.scopes.join(" "),
+        stats.expiresAt,
+        permit,
+        1,
+      );
+      const pseudonyms =
+        surface.productionStatisticsRecording.projectIdentity(stats);
+      expect(pseudonyms.actor).toMatch(/^actor-[a-f0-9]{64}$/);
+      expect(pseudonyms.client).toMatch(/^client-[a-f0-9]{64}$/);
+      await surface.productionStatisticsRecording.record({
+        tool: "list_instances",
+        ...pseudonyms,
+        outcome: "success",
+        latencyMs: 4,
+      });
+      expect(lease.recordProductionMcpToolObservation).toHaveBeenCalledWith(
+        expect.objectContaining(pseudonyms),
+      );
+      for (const changed of [
+        old,
+        global,
+        { ...stats, clientId: "other" },
+        { ...stats, expiresAt: stats.expiresAt - 1 },
+        { ...stats, extra: { accountId: "other", consentId: "grant" } },
+        { ...stats, extra: { accountId: "owner", consentId: "other" } },
+        { ...stats, resource: new URL("https://other.example.com/mcp") },
+        { ...stats, extra: { ...stats.extra, customRole: {} } },
+        null,
+      ]) {
+        readToken.mockResolvedValueOnce(changed);
+        expect(await read(stats, query, permit)).toBeNull();
+      }
+      readToken.mockResolvedValueOnce(stats).mockResolvedValueOnce(null);
+      expect(await read(stats, query, permit)).toBeNull();
+      readToken.mockResolvedValue(stats);
+      consent.readProductionMcpStatistics.mockResolvedValueOnce({
+        ...raw,
+        actors: [{ key: "raw-owner", ...counts }],
+      });
+      expect(await read(stats, query, permit)).toBeNull();
+      consent.readProductionMcpStatistics.mockResolvedValueOnce({
+        ...raw,
+        clients: [{ key: "raw-client", ...counts }],
+      });
+      expect(await read(stats, query, permit)).toBeNull();
+      consent.readProductionMcpStatistics.mockResolvedValueOnce(null);
+      expect(await read(stats, query, permit)).toBeNull();
+      const aborted = new AbortController();
+      aborted.abort();
+      expect(await read(stats, query, aborted.signal)).toBeNull();
+      return;
+    }
+    expect(surface).not.toHaveProperty("readMcpStatistics");
+    expect(surface).not.toHaveProperty("productionStatisticsRecording");
+    if (enableGlobal) {
+      expect(lease.openProductionOAuthReadGrants).toHaveBeenCalledWith(
+        expect.objectContaining({ enableGlobalSupervision: true }),
+      );
+      const read = surface.readSystemHealth;
+      const global = {
+        ...actor,
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+        scopes: ["library:read", "supervision:read", "supervision:global"],
+      };
+      const permit = AbortSignal.timeout(10000);
+      const old = { ...global, scopes: ["library:read", "supervision:read"] };
+      const raw = { database: "fixture" };
+      consent.readGlobalSystemHealth.mockResolvedValue(raw);
+      readToken.mockResolvedValue(global);
+      expect(await read(old, permit)).toBeNull();
+      expect(
+        await read(
+          { ...global, scopes: [...global.scopes, "calendar:read"] },
+          permit,
+        ),
+      ).toBeNull();
+      expect(consent.readGlobalSystemHealth).not.toHaveBeenCalled();
+      expect(await read(global, permit)).toEqual({ projected: raw });
+      expect(consent.readGlobalSystemHealth).toHaveBeenCalledWith(
+        global.clientId,
+        "grant",
+        "owner",
+        global.scopes.join(" "),
+        global.expiresAt,
+        permit,
+      );
+      expect(projectGlobalSystemHealth).toHaveBeenCalledTimes(1);
+      for (const changed of [
+        old,
+        { ...global, clientId: "foreign" },
+        { ...global, extra: { accountId: "owner", consentId: "other" } },
+        { ...global, extra: { accountId: "other", consentId: "grant" } },
+        { ...global, resource: new URL("https://other.example.com/mcp") },
+        { ...global, expiresAt: global.expiresAt - 1 },
+        { ...global, extra: { ...global.extra, customRole: {} } },
+        null,
+      ]) {
+        readToken.mockResolvedValueOnce(changed);
+        expect(await read(global, permit)).toBeNull();
+      }
+      readToken.mockResolvedValueOnce(global).mockResolvedValueOnce(null);
+      expect(await read(global, permit)).toBeNull();
+      readToken.mockResolvedValue(global);
+      consent.readGlobalSystemHealth.mockResolvedValueOnce(null);
+      expect(await read(global, permit)).toBeNull();
+      const aborted = new AbortController();
+      aborted.abort();
+      expect(await read(global, aborted.signal)).toBeNull();
+      expect(projectGlobalSystemHealth).toHaveBeenCalledTimes(1);
+      return;
+    }
+    expect(surface).not.toHaveProperty("readSystemHealth");
     if (enableGroups) {
       const group = surface.productionNativeGroup;
       expect(group).toMatchObject({
@@ -1792,3 +1966,9 @@ test("production native groups revalidate exact OAuth family, token, grant, sour
 
 test("production series and season policy scopes retain independent live source, token and receipt authority", () =>
   exerciseProductionOAuth(false, false, false, false, true));
+
+test("global installation supervision is separately admitted with exact fresh token and grant revalidation", () =>
+  exerciseProductionOAuth(false, false, false, false, false, true));
+
+test("production MCP statistics revalidates exact administrative token and rejects raw identities", () =>
+  exerciseProductionOAuth(false, false, false, false, false, false, true));

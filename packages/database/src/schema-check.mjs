@@ -754,6 +754,30 @@ export function assertDatabaseSchema(databasePath) {
         .get()?.n === 4,
       "DATABASE_SCHEMA_LAYOUT",
     );
+    const productionMcpStatisticsMigration = manifest.get(
+      "20270102142000_production_mcp_statistics",
+    );
+    const productionMcpStatisticsStatement =
+      productionMcpStatisticsMigration?.sql
+        .split(/\n(?=CREATE |COMMIT;)/u)
+        .find((part) =>
+          part.startsWith("CREATE TABLE arr_production_mcp_daily_statistics "),
+        );
+    requireSchema(
+      productionMcpStatisticsStatement &&
+        table.get("arr_production_mcp_daily_statistics") &&
+        db
+          .prepare(
+            "SELECT sql FROM sqlite_schema WHERE name='arr_production_mcp_daily_statistics' AND type='table'",
+          )
+          .get()
+          ?.sql?.trim() ===
+          productionMcpStatisticsStatement.trim().replace(/;$/u, ""),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT day_start_ms,tool,actor,client,calls,errors,latency_total_ms,latency_min_ms,latency_max_ms FROM arr_production_mcp_daily_statistics LIMIT 0",
+    );
     for (const [name, columns, index] of [
       [
         "arr_service_version_observations",

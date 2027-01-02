@@ -1,4 +1,8 @@
 import {
+  parseProductionOAuthGlobalSupervisionScopes,
+  parseProductionOAuthMcpStatisticsScopes,
+} from "@arrpilot/security";
+import {
   registerProductionReleaseGroupTools,
   type ProductionReleaseGroup,
 } from "./production-release-group-tools.js";
@@ -769,6 +773,10 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
     signal: AbortSignal,
   ) => Promise<z.infer<typeof privateMcpStatisticsOutput> | null>;
   recordToolObservation?: McpToolRecorder;
+  productionStatisticsRecording?: {
+    record: McpToolRecorder;
+    projectIdentity: (auth: AuthInfo) => { actor: string; client: string };
+  };
   readDownloadObservations?: PrivateCatalogue["readDownloadObservations"];
   readLibraryGrowth?: PrivateCatalogue["readLibraryGrowth"];
   readSourceDiagnostics?: PrivateCatalogue["readSourceDiagnostics"];
@@ -952,6 +960,26 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         { name: "arrpilot-private-catalogue", version: productVersion },
         { instructions: privateMcpInstructions },
       );
+      if (
+        options.productionScopeGating &&
+        authInfo &&
+        options.productionStatisticsRecording
+      )
+        instrumentMcpToolCallbacks(
+          server,
+          authInfo,
+          options.productionStatisticsRecording.record,
+          options.productionStatisticsRecording.projectIdentity,
+        );
+      const globalSupervisionAuthorized =
+        authInfo &&
+        (options.productionScopeGating
+          ? parseProductionOAuthGlobalSupervisionScopes(
+              authInfo.scopes.join(" "),
+            ) !== null
+          : authInfo.scopes.length === 2 &&
+            authInfo.scopes.includes("supervision:read") &&
+            authInfo.scopes.includes("library:read"));
       const mayScope = (scope: string) =>
         !options.productionScopeGating ||
         authInfo?.scopes.includes(scope) === true;
@@ -974,6 +1002,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 : {}),
               ...(mayScope("calendar:read") && options.readMixedAgenda
                 ? { readMixedAgenda: options.readMixedAgenda }
+                : {}),
+              ...(globalSupervisionAuthorized && options.readSystemHealth
+                ? {
+                    readSystemHealth: options.readSystemHealth,
+                    productionGlobalSupervision: true,
+                  }
                 : {}),
             }
           : options;
@@ -1017,7 +1051,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             },
           );
       }
-      if (options.recordToolObservation && authInfo)
+      if (
+        !options.productionScopeGating &&
+        options.recordToolObservation &&
+        authInfo
+      )
         instrumentMcpToolCallbacks(
           server,
           authInfo,
@@ -3763,15 +3801,21 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       const mcpStats = options.readMcpStatistics;
       if (
         mcpStats &&
-        authInfo?.scopes.length === 2 &&
-        authInfo.scopes.includes("supervision:read") &&
-        authInfo.scopes.includes("library:read")
+        authInfo &&
+        (options.productionScopeGating
+          ? parseProductionOAuthMcpStatisticsScopes(
+              authInfo.scopes.join(" "),
+            ) !== null
+          : authInfo.scopes.length === 2 &&
+            authInfo.scopes.includes("supervision:read") &&
+            authInfo.scopes.includes("library:read"))
       )
         server.registerTool(
           "get_mcp_statistics",
           {
-            description:
-              "Read aggregate executed MCP tool callbacks by registered tool, verified actor and verified OAuth client (otherwise unknown) over 1/7/30/365 UTC calendar days. Includes calls, callback errors and exact recorded latency min/max/mean; transport denials before a callback are not observed. No conversational content or inputs/outputs are retained. Requires explicit global supervision:read consent.",
+            description: options.productionScopeGating
+              ? "Read best-effort recorded executed production MCP tool callbacks by tool and installation-local pseudonymous actor/client (otherwise unknown) over 1/7/30/365 UTC calendar days. Exact recorded latency min/max/mean and callback errors; transport denials before callbacks and dropped observations are excluded. Explicit separate administrator supervision:statistics consent required. No conversation or inputs/outputs."
+              : "Read aggregate executed MCP tool callbacks by registered tool, verified actor and verified OAuth client (otherwise unknown) over 1/7/30/365 UTC calendar days. Includes calls, callback errors and exact recorded latency min/max/mean; transport denials before a callback are not observed. No conversational content or inputs/outputs are retained. Requires explicit global supervision:read consent.",
             inputSchema: privateMcpStatisticsInput,
             outputSchema: privateMcpStatisticsOutput,
             annotations: {
@@ -3811,16 +3855,11 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       const systemHealth = options.readSystemHealth;
-      if (
-        systemHealth &&
-        authInfo?.scopes.length === 2 &&
-        authInfo.scopes.includes("supervision:read") &&
-        authInfo.scopes.includes("library:read")
-      ) {
+      if (systemHealth && authInfo && globalSupervisionAuthorized) {
         for (const [name, description] of [
           [
             "get_system_health",
-            "Read the global ArrPilot administrative runtime and SQLite aggregate, with exact separately consented supervision:read.",
+            "Read the global ArrPilot administrative runtime and SQLite aggregate, with exact separately consented administrator supervision.",
           ],
           [
             "get_arrpilot_health",
@@ -3872,12 +3911,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             },
           );
       }
-      if (
-        systemHealth &&
-        authInfo?.scopes.length === 2 &&
-        authInfo.scopes.includes("supervision:read") &&
-        authInfo.scopes.includes("library:read")
-      ) {
+      if (systemHealth && authInfo && globalSupervisionAuthorized) {
         const outputSchema = privateBackupStatusOutput
           .extend({ enabled: z.boolean() })
           .partial({
@@ -4225,12 +4259,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
       }
-      if (
-        systemHealth &&
-        authInfo?.scopes.length === 2 &&
-        authInfo.scopes.includes("supervision:read") &&
-        authInfo.scopes.includes("library:read")
-      ) {
+      if (systemHealth && authInfo && globalSupervisionAuthorized) {
         server.registerTool(
           "get_supervision_notifications",
           {
@@ -7982,7 +8011,15 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       enableReleaseGrab:
         options.executeReleaseGrab !== undefined &&
         options.readReleases !== undefined,
-      enableSupervision: options.readSystemHealth !== undefined,
+      enableSupervision:
+        !options.productionScopeGating &&
+        options.readSystemHealth !== undefined,
+      enableGlobalSupervision:
+        options.productionScopeGating === true &&
+        options.readSystemHealth !== undefined,
+      enableMcpStatistics:
+        options.productionScopeGating === true &&
+        options.readMcpStatistics !== undefined,
       enableMediaSearch:
         options.readRadarrLookup !== undefined ||
         options.readSonarrLookup !== undefined,

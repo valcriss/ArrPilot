@@ -131,7 +131,13 @@ const mediaSearchScope =
   nativeAdditionQualification ||
   extraScope ||
   process.env.ARRPILOT_PRODUCTION_MEDIA_SEARCH_QUALIFICATION === "1";
+const globalSupervisionScope =
+  process.env.ARRPILOT_PRODUCTION_GLOBAL_SUPERVISION_QUALIFICATION === "1";
+const mcpStatisticsScope =
+  process.env.ARRPILOT_PRODUCTION_MCP_STATISTICS_QUALIFICATION === "1";
 const supervisionScope =
+  mcpStatisticsScope ||
+  globalSupervisionScope ||
   extraScope ||
   process.env.ARRPILOT_PRODUCTION_SUPERVISION_QUALIFICATION === "1";
 const releaseOnly =
@@ -177,6 +183,8 @@ const requestedScope = [
         ...(qualityScope ? ["quality:read"] : []),
         ...(releaseSearchScope ? ["releases:search"] : []),
       ]),
+  ...(globalSupervisionScope ? ["supervision:global"] : []),
+  ...(mcpStatisticsScope ? ["supervision:statistics"] : []),
   ...(preferenceWriteQualification ? ["preferences:write"] : []),
   ...(nativeMonitoringQualification ? ["monitoring:write"] : []),
   ...(nativeMonitoringGroupQualification ? ["monitoring:bulk"] : []),
@@ -190,6 +198,8 @@ const advertisedScopes = [
   ...(releaseGrabQualification ? ["release:grab"] : []),
   "library:read",
   ...extraScopes,
+  "supervision:global",
+  "supervision:statistics",
   ...(preferenceWriteQualification ? ["preferences:write"] : []),
   ...(nativeMonitoringQualification ? ["monitoring:write"] : []),
   ...(nativeMonitoringGroupQualification ? ["monitoring:bulk"] : []),
@@ -1458,6 +1468,17 @@ test(
           scope,
         );
       assert.ok(page.body.includes("library:read"));
+      assert.equal(
+        page.body.includes("supervision:global"),
+        globalSupervisionScope,
+      );
+      if (globalSupervisionScope)
+        assert.match(page.body, /toute l’installation/);
+      assert.equal(
+        page.body.includes("supervision:statistics"),
+        mcpStatisticsScope,
+      );
+      if (mcpStatisticsScope) assert.match(page.body, /pseudonymisés/);
       if (preferenceWriteQualification) {
         assert.ok(page.body.includes("preferences:write"));
         assert.ok(page.body.includes("lecture et écriture locale limitée"));
@@ -1665,6 +1686,195 @@ test(
               ),
             );
           };
+          const globalNames = [
+            "get_system_health",
+            "get_arrpilot_health",
+            "get_supervision_report",
+            "get_backup_status",
+            "get_supervision_notifications",
+          ];
+          for (const name of globalNames)
+            assert.equal(
+              tools.body.includes(`"name":"${name}"`),
+              globalSupervisionScope,
+              name,
+            );
+          assert.equal(
+            tools.body.includes('"name":"get_mcp_statistics"'),
+            mcpStatisticsScope,
+          );
+          if (mcpStatisticsScope) {
+            const before = nativeHits.length;
+            const rpc = async (name, args, token = access.access_token) => {
+              const res = await send("/mcp", {
+                authorization: token,
+                body: {
+                  jsonrpc: "2.0",
+                  id: 103,
+                  method: "tools/call",
+                  params: { name, arguments: args },
+                },
+                headers: {
+                  Accept: "application/json, text/event-stream",
+                  "MCP-Protocol-Version": "2025-11-25",
+                },
+              });
+              assert.equal(res.status, 200, res.body);
+              const line = res.body
+                .split("\n")
+                .find((x) => x.startsWith("data: "));
+              return JSON.parse(line ? line.slice(6) : res.body);
+            };
+            const list = await rpc("list_instances", {});
+            assert.ok(list.result?.structuredContent, JSON.stringify(list));
+            const denied = await rpc("get_monitoring_summary", {
+              source: foreign,
+              kind: "radarr",
+            });
+            assert.equal(denied.result?.isError, true, JSON.stringify(denied));
+            const check = async (token) => {
+              const response = await rpc(
+                "get_mcp_statistics",
+                { days: 1 },
+                token,
+              );
+              assert.ok(
+                response.result?.structuredContent,
+                JSON.stringify(response),
+              );
+              const data = response.result.structuredContent;
+              assert.equal(data.basis, "executed-tool-callbacks-only");
+              assert.ok(
+                data.summary.calls >= 2 && data.summary.errors >= 1,
+                JSON.stringify(data),
+              );
+              assert.ok(
+                data.tools.some(
+                  (x) => x.key === "list_instances" && x.calls >= 1,
+                ),
+              );
+              assert.ok(
+                data.tools.some(
+                  (x) => x.key === "get_monitoring_summary" && x.errors >= 1,
+                ),
+              );
+              assert.equal(data.actors.length, 1);
+              assert.match(data.actors[0].key, /^actor-[a-f0-9]{64}$/);
+              assert.equal(data.clients.length, 1);
+              assert.match(data.clients[0].key, /^client-[a-f0-9]{64}$/);
+              for (const forbidden of [
+                seed.adminId,
+                client,
+                source,
+                foreign,
+                access.access_token,
+                "fixture-only-key",
+              ])
+                assert.ok(!JSON.stringify(data).includes(forbidden), forbidden);
+              return data;
+            };
+            const first = await check(access.access_token);
+            const drafts = await send("/api/v1/demo/instance-drafts");
+            assert.equal(drafts.status, 200, drafts.body);
+            const csrf = JSON.parse(drafts.body).csrf;
+            assert.ok(csrf);
+            const webStats = await send(
+              "/api/v1/local/active-arr-connections",
+              {
+                body: { action: "system-mcp-statistics", days: 1 },
+                headers: { "X-ArrPilot-Csrf": csrf },
+              },
+            );
+            assert.equal(webStats.status, 200, webStats.body);
+            const web = JSON.parse(webStats.body);
+            assert.equal(web.state, "system-mcp-statistics");
+            assert.ok(web.result.summary.calls >= first.summary.calls);
+            assert.equal(web.result.actors[0].key, first.actors[0].key);
+            assert.equal(web.result.clients[0].key, first.clients[0].key);
+            await finishGrant(async (token) => {
+              const next = await check(token);
+              assert.equal(next.actors[0].key, first.actors[0].key);
+              assert.equal(next.clients[0].key, first.clients[0].key);
+            });
+            assert.equal(
+              nativeHits.length,
+              before,
+              "statistics and observed source denials never contact Arr",
+            );
+            return;
+          }
+          if (globalSupervisionScope) {
+            const before = nativeHits.length;
+            const rpc = async (method, params, token = access.access_token) => {
+              const response = await send("/mcp", {
+                authorization: token,
+                body: { jsonrpc: "2.0", id: 101, method, params },
+                headers: {
+                  Accept: "application/json, text/event-stream",
+                  "MCP-Protocol-Version": "2025-11-25",
+                },
+              });
+              assert.equal(response.status, 200, response.body);
+              const line = response.body
+                .split("\n")
+                .find((x) => x.startsWith("data: "));
+              return JSON.parse(line ? line.slice(6) : response.body);
+            };
+            const check = async (token) => {
+              const response = await rpc(
+                "tools/call",
+                { name: "get_system_health", arguments: {} },
+                token,
+              );
+              assert.ok(
+                response.result?.structuredContent,
+                JSON.stringify(response),
+              );
+              const data = response.result.structuredContent;
+              assert.equal(data.database.journalMode, "wal");
+              assert.ok(data.sources.enabled >= 2); // explicitly global, not one selected source.
+              assert.equal(data.runtime.mcpAvailable, true);
+              assert.ok(
+                !JSON.stringify(data).includes(source) &&
+                  !JSON.stringify(data).includes(foreign),
+              );
+              assert.doesNotMatch(
+                JSON.stringify(data),
+                /fixture-only-key|Foreign fixture|Approved fixture|synthetic.invalid/,
+              );
+              const backup = await rpc(
+                "tools/call",
+                { name: "get_backup_status", arguments: {} },
+                token,
+              );
+              assert.deepEqual(backup.result?.structuredContent, {
+                enabled: false,
+                state: "unknown",
+              });
+              const notifications = await rpc(
+                "tools/call",
+                { name: "get_supervision_notifications", arguments: {} },
+                token,
+              );
+              assert.ok(notifications.result?.structuredContent);
+              const resource = await rpc(
+                "resources/read",
+                { uri: "arrpilot://system/health" },
+                token,
+              );
+              const read = JSON.parse(resource.result.contents[0].text);
+              assert.equal(read.database.journalMode, "wal");
+              assert.equal(read.sources.enabled, data.sources.enabled);
+            };
+            await check(access.access_token);
+            await finishGrant(check);
+            assert.equal(
+              nativeHits.length,
+              before,
+              "global supervision must never contact Arr",
+            );
+            return;
+          }
           if (nativeCommandQualification) {
             const call = async (name, args, token = access.access_token) => {
               const response = await send("/mcp", {

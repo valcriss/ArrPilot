@@ -369,6 +369,9 @@ async function inspectProductionInstallation(env: Env) {
   const csrfKey = derive("arrpilot/browser-consent-csrf/v1\0");
   const oauthIndexKey = derive("arrpilot/oauth-provider-index/v1\0");
   const oauthReadConsentKey = derive("arrpilot/oauth-read-consent-index/v1\0");
+  const mcpStatisticsKey = derive(
+    "arrpilot/production-mcp-statistics-identity/v1\0",
+  );
   const oauthEncryptionKey = derive(
     "arrpilot/oauth-provider-payload/v1\0",
     encryptionMaterial,
@@ -386,6 +389,7 @@ async function inspectProductionInstallation(env: Env) {
     browserCookieKey: () => cookieKey,
     consentCsrfKey: () => csrfKey,
     oauthReadConsentKey: () => oauthReadConsentKey,
+    mcpStatisticsKey: () => mcpStatisticsKey,
     oauthProviderKeys: () =>
       Object.freeze({
         indexKey: oauthIndexKey,

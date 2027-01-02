@@ -40,6 +40,8 @@ export function createProductionOAuthRegistrationPolicy(
   enableModeWrite = false,
   enableTargetedSearchBulk = false,
   enableReleaseGrabBulk = false,
+  enableGlobalSupervision = false,
+  enableMcpStatistics = false,
 ) {
   const attempts: number[] = [];
   let last = 0;
@@ -72,6 +74,8 @@ export function createProductionOAuthRegistrationPolicy(
           enableModeWrite,
           enableTargetedSearchBulk,
           enableReleaseGrabBulk,
+          enableGlobalSupervision,
+          enableMcpStatistics,
         ) === null)
     )
       return false;

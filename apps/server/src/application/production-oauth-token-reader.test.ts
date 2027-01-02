@@ -271,3 +271,129 @@ test("addition scopes are independently enabled and cannot be inferred from read
   readConsent.mockResolvedValue(null);
   expect(await read(token)).toBeNull();
 });
+
+test("global production token cannot upgrade an ordinary supervision grant or combine unrelated scopes", async () => {
+  const resource = new URL("https://arrpilot.example.com/mcp");
+  const global = "library:read supervision:read supervision:global";
+  const record = {
+    isValid: true,
+    clientId: "client",
+    accountId: "owner",
+    aud: resource.href,
+    exp: 100,
+    scope: global,
+    grantId: "grant",
+  };
+  const existing = {
+    id: "grant",
+    clientId: "client",
+    accountId: "owner",
+    scope: "library:read",
+    additionalScopes: ["supervision:read"],
+    sources: ["source"],
+    expiresAtMs: 200000,
+  } satisfies ProductionReadGrant;
+  const findToken = vi.fn(async () => record);
+  const readConsent = vi.fn<() => Promise<ProductionReadGrant | null>>(
+    async () => existing,
+  );
+  const options = {
+    resource,
+    findToken,
+    readConsent,
+    admitsClient: async () => true,
+    now: () => 1000,
+  };
+  const token = "g".repeat(32);
+  const read = createProductionOAuthTokenReader({
+    ...options,
+    enableGlobalSupervision: true,
+  });
+  expect(await read(token)).toBeNull();
+  readConsent.mockResolvedValue({
+    ...existing,
+    additionalScopes: ["supervision:read", "supervision:global"],
+  });
+  expect(await createProductionOAuthTokenReader(options)(token)).toBeNull();
+  expect((await read(token))?.scopes).toEqual(global.split(" "));
+  findToken.mockResolvedValueOnce({
+    ...record,
+    scope: global + " calendar:read",
+  });
+  expect(await read(token)).toBeNull();
+  findToken.mockResolvedValueOnce({
+    ...record,
+    scope: "library:read supervision:read",
+  });
+  expect((await read(token))?.scopes).toEqual([
+    "library:read",
+    "supervision:read",
+  ]);
+  readConsent.mockResolvedValueOnce(null);
+  expect(await read(token)).toBeNull();
+});
+
+test("production MCP statistics token cannot gain authority from global health or source supervision", async () => {
+  const resource = new URL("https://arrpilot.example.com/mcp");
+  const statistics = "library:read supervision:read supervision:statistics";
+  const record = {
+    isValid: true,
+    clientId: "client",
+    accountId: "owner",
+    aud: resource.href,
+    exp: 100,
+    scope: statistics,
+    grantId: "grant",
+  };
+  const existing = {
+    id: "grant",
+    clientId: "client",
+    accountId: "owner",
+    scope: "library:read",
+    additionalScopes: ["supervision:read", "supervision:global"],
+    sources: ["source"],
+    expiresAtMs: 200000,
+  } satisfies ProductionReadGrant;
+  const readConsent = vi.fn<() => Promise<ProductionReadGrant | null>>(
+    async () => existing,
+  );
+  const findToken = vi.fn(async () => record);
+  const opts = {
+    resource,
+    findToken,
+    readConsent,
+    admitsClient: async () => true,
+    now: () => 1000,
+    enableGlobalSupervision: true,
+  };
+  const token = "s".repeat(32);
+  const read = createProductionOAuthTokenReader({
+    ...opts,
+    enableMcpStatistics: true,
+  });
+  expect(await read(token)).toBeNull();
+  readConsent.mockResolvedValue({
+    ...existing,
+    additionalScopes: ["supervision:read", "supervision:statistics"],
+  });
+  expect(await createProductionOAuthTokenReader(opts)(token)).toBeNull();
+  expect((await read(token))?.scopes).toEqual(statistics.split(" "));
+  findToken.mockResolvedValueOnce({
+    ...record,
+    scope: "library:read supervision:read supervision:global",
+  });
+  expect(await read(token)).toBeNull();
+  findToken.mockResolvedValueOnce({
+    ...record,
+    scope: statistics + " calendar:read",
+  });
+  expect(await read(token)).toBeNull();
+  findToken.mockResolvedValueOnce({
+    ...record,
+    scope: "library:read supervision:read",
+  });
+  expect((await read(token))?.scopes).toEqual([
+    "library:read",
+    "supervision:read",
+  ]);
+});

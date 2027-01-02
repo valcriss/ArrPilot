@@ -3,6 +3,8 @@ import { readCustomRoleDefinition } from "./custom-role-store.mjs";
 import { readCurrentCustomObservationAuthority } from "./custom-role-authority.mjs";
 import {
   parseProductionOAuthGrantScopes,
+  parseProductionOAuthGlobalSupervisionScopes,
+  parseProductionOAuthMcpStatisticsScopes,
   requiredBusinessPermissions,
 } from "@arrpilot/security";
 import {
@@ -635,6 +637,13 @@ function liveRoleScope(db, actor, scopes) {
     .get(actor);
   if (!row) return null;
   if (
+    scopes.includes("supervision:global") ||
+    scopes.includes("supervision:statistics")
+  )
+    return row.builtin === 1 && row.roleKey === "administrator"
+      ? { kind: "builtin" }
+      : null;
+  if (
     row.builtin === 1 &&
     ["administrator", "user", "observer"].includes(row.roleKey)
   )
@@ -701,6 +710,8 @@ export function createProductionOAuthReadGrantStore(
     enableModeWrite = false,
     enableTargetedSearchBulk = false,
     enableReleaseGrabBulk = false,
+    enableGlobalSupervision = false,
+    enableMcpStatistics = false,
   },
 ) {
   let url;
@@ -815,15 +826,9 @@ export function createProductionOAuthReadGrantStore(
       row.approval_session_id,
       scope,
     );
-  function readScopeSet(db, row) {
-    const stored = db
-      .prepare(
-        "SELECT scope_set AS scope,scope_mac AS mac FROM oauth_prod_scope_sets WHERE grant_digest=?",
-      )
-      .get(row.grant_digest);
-    if (!stored) return Object.freeze([]);
-    const scopes = parseProductionOAuthGrantScopes(
-      stored.scope,
+  function parseGrantScope(value) {
+    return parseProductionOAuthGrantScopes(
+      value,
       enablePreferenceWrite,
       enableMonitoringWrite,
       enableAdditionWrite,
@@ -835,7 +840,18 @@ export function createProductionOAuthReadGrantStore(
       enableModeWrite,
       enableTargetedSearchBulk,
       enableReleaseGrabBulk,
+      enableGlobalSupervision,
+      enableMcpStatistics,
     );
+  }
+  function readScopeSet(db, row) {
+    const stored = db
+      .prepare(
+        "SELECT scope_set AS scope,scope_mac AS mac FROM oauth_prod_scope_sets WHERE grant_digest=?",
+      )
+      .get(row.grant_digest);
+    if (!stored) return Object.freeze([]);
+    const scopes = parseGrantScope(stored.scope);
     if (
       !scopes ||
       scopes.length < 2 ||
@@ -1289,9 +1305,18 @@ export function createProductionOAuthReadGrantStore(
         `SELECT 1 FROM user_accounts account JOIN roles role ON role.key=account.role_key WHERE account.id=? AND ${activeAccount}`,
       )
       .get(row.user_id);
+    const assurance = readLiveGrantAssurance(
+      db,
+      row.grant_digest,
+      row.user_id,
+      now,
+    );
     if (
       !present ||
-      !readLiveGrantAssurance(db, row.grant_digest, row.user_id, now) ||
+      !assurance ||
+      ((additionalScopes.includes("supervision:global") ||
+        additionalScopes.includes("supervision:statistics")) &&
+        assurance !== "mfa") ||
       !liveRoleScope(db, row.user_id, ["library:read", ...additionalScopes])
     ) {
       revoke(db, row.grant_digest);
@@ -1512,20 +1537,7 @@ export function createProductionOAuthReadGrantStore(
       scope = "library:read",
     } = {}) {
       const kind = clientKind(clientId),
-        scopes = parseProductionOAuthGrantScopes(
-          scope,
-          enablePreferenceWrite,
-          enableMonitoringWrite,
-          enableAdditionWrite,
-          enableTargetedSearchWrite,
-          enableReleaseGrabWrite,
-          enableMonitoringBulk,
-          enableAdditionBulk,
-          enablePolicyWrite,
-          enableModeWrite,
-          enableTargetedSearchBulk,
-          enableReleaseGrabBulk,
-        );
+        scopes = parseGrantScope(scope);
       if (
         !kind ||
         !scopes ||
@@ -1632,6 +1644,8 @@ export function createProductionOAuthReadGrantStore(
           const policyBindings = [];
           if (
             (scopes.includes("monitoring:write") ||
+              scopes.includes("supervision:global") ||
+              scopes.includes("supervision:statistics") ||
               includesAddition(scopes) ||
               includesCommand(scopes) ||
               includesPolicy(scopes)) &&
@@ -3443,6 +3457,93 @@ export function createProductionOAuthReadGrantStore(
         }),
       });
       return authority;
+    },
+    /** Installation-wide read is bound to the exact separately approved grant
+     * and the current MFA assurance. The caller must pass the scope and expiry
+     * of the verified production access token, never a fabricated Web session. */
+    async readGlobalSystemHealth(
+      clientId,
+      grantId,
+      accountId,
+      tokenScope,
+      expiresAtSeconds,
+      signal,
+    ) {
+      if (
+        enableGlobalSupervision !== true ||
+        !clientKind(clientId) ||
+        !identifier(grantId) ||
+        !identifier(accountId) ||
+        !parseProductionOAuthGlobalSupervisionScopes(tokenScope) ||
+        !Number.isSafeInteger(expiresAtSeconds) ||
+        expiresAtSeconds <= 0 ||
+        expiresAtSeconds > Math.floor(maxClock / 1000) ||
+        !(signal instanceof globalThis.AbortSignal) ||
+        signal.aborted
+      )
+        return null;
+      const { readAuthorizedLocalSystemHealth } =
+        await import("./local-system-health.js");
+      return operate((db, now) => {
+        if (signal.aborted || now >= expiresAtSeconds * 1000) return null;
+        const row = exact(db, clientId, grantId);
+        if (!row || row.user_id !== accountId) return null;
+        const selection = selected(db, row, now);
+        if (
+          !selection ||
+          selection.role.kind !== "builtin" ||
+          !parseProductionOAuthGlobalSupervisionScopes(
+            ["library:read", ...selection.additionalScopes].join(" "),
+          ) ||
+          readLiveGrantAssurance(db, row.grant_digest, accountId, now) !== "mfa"
+        )
+          return null;
+        const result = readAuthorizedLocalSystemHealth(db, accountId, now);
+        return signal.aborted ? null : result;
+      });
+    },
+    async readProductionMcpStatistics(
+      clientId,
+      grantId,
+      accountId,
+      tokenScope,
+      expiresAtSeconds,
+      signal,
+      days,
+    ) {
+      if (
+        enableMcpStatistics !== true ||
+        !clientKind(clientId) ||
+        !identifier(grantId) ||
+        !identifier(accountId) ||
+        !parseProductionOAuthMcpStatisticsScopes(tokenScope) ||
+        ![1, 7, 30, 365].includes(days) ||
+        !Number.isSafeInteger(expiresAtSeconds) ||
+        expiresAtSeconds <= 0 ||
+        expiresAtSeconds > Math.floor(maxClock / 1000) ||
+        !(signal instanceof globalThis.AbortSignal) ||
+        signal.aborted
+      )
+        return null;
+      const { readAuthorizedProductionMcpStatistics } =
+        await import("./local-mcp-statistics.js");
+      return operate((db, now) => {
+        if (signal.aborted || now >= expiresAtSeconds * 1000) return null;
+        const row = exact(db, clientId, grantId);
+        if (!row || row.user_id !== accountId) return null;
+        const selection = selected(db, row, now);
+        if (
+          !selection ||
+          selection.role.kind !== "builtin" ||
+          !parseProductionOAuthMcpStatisticsScopes(
+            ["library:read", ...selection.additionalScopes].join(" "),
+          ) ||
+          readLiveGrantAssurance(db, row.grant_digest, accountId, now) !== "mfa"
+        )
+          return null;
+        const result = readAuthorizedProductionMcpStatistics(db, now, days);
+        return signal.aborted ? null : result;
+      });
     },
     async read(clientId, grantId) {
       if (!clientKind(clientId) || !identifier(grantId)) return null;

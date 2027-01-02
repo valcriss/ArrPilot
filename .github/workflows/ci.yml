@@ -64,6 +64,12 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - run: pnpm --filter @arrpilot/server test:startup:pre-oauth
+      - name: Prove separately consented administrator global supervision through production OAuth
+        timeout-minutes: 2
+        run: ARRPILOT_PRODUCTION_GLOBAL_SUPERVISION_QUALIFICATION=1 node --test apps/server/test/production-oauth-runtime.test.mjs
+      - name: Prove separately consented production MCP callback statistics through OAuth
+        timeout-minutes: 2
+        run: ARRPILOT_PRODUCTION_MCP_STATISTICS_QUALIFICATION=1 node --test apps/server/test/production-oauth-runtime.test.mjs
       - name: Prove a private HTTP Arr read through production OAuth on an isolated network
         timeout-minutes: 3
         run: |

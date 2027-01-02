@@ -70,7 +70,9 @@ export type ProductionAdmittedScope =
   | "season:policy"
   | "monitoring:mode"
   | "downloads:bulk"
-  | "release:bulk";
+  | "release:bulk"
+  | "supervision:global"
+  | "supervision:statistics";
 export function productionAdmittedScopes(
   enablePreferenceWrite = false,
   enableMonitoringWrite = false,
@@ -83,6 +85,8 @@ export function productionAdmittedScopes(
   enableModeWrite = false,
   enableTargetedSearchBulk = false,
   enableReleaseGrabBulk = false,
+  enableGlobalSupervision = false,
+  enableMcpStatistics = false,
 ): readonly ProductionAdmittedScope[] {
   return [
     ...productionAdmittedReadScopes,
@@ -107,6 +111,8 @@ export function productionAdmittedScopes(
     ...(enableReleaseGrabWrite && enableReleaseGrabBulk
       ? ["release:bulk" as const]
       : []),
+    ...(enableGlobalSupervision ? ["supervision:global" as const] : []),
+    ...(enableMcpStatistics ? ["supervision:statistics" as const] : []),
   ];
 }
 export function parseAdmittedProductionScopes(
@@ -122,6 +128,8 @@ export function parseAdmittedProductionScopes(
   enableModeWrite = false,
   enableTargetedSearchBulk = false,
   enableReleaseGrabBulk = false,
+  enableGlobalSupervision = false,
+  enableMcpStatistics = false,
 ): readonly ProductionAdmittedScope[] | null {
   const scopes = parseProductionOAuthGrantScopes(
     value,
@@ -136,6 +144,8 @@ export function parseAdmittedProductionScopes(
     enableModeWrite,
     enableTargetedSearchBulk,
     enableReleaseGrabBulk,
+    enableGlobalSupervision,
+    enableMcpStatistics,
   );
   return scopes?.every((s) =>
     productionAdmittedScopes(
@@ -150,6 +160,8 @@ export function parseAdmittedProductionScopes(
       enableModeWrite,
       enableTargetedSearchBulk,
       enableReleaseGrabBulk,
+      enableGlobalSupervision,
+      enableMcpStatistics,
     ).includes(s as ProductionAdmittedScope),
   )
     ? (scopes as readonly ProductionAdmittedScope[])
@@ -159,6 +171,10 @@ export const productionScopeLabels: Readonly<
   Record<ProductionAdmittedScope, string>
 > = Object.freeze({
   ...productionReadScopeLabels,
+  "supervision:statistics":
+    "Statistiques MCP administratives globales par outil, acteur et client pseudonymisés, uniquement des callbacks observés ; aucun contenu, paramètres, secret ni action d’écriture. Consentement distinct réservé à l’administrateur MFA.",
+  "supervision:global":
+    "Supervision administrative globale de l’installation (santé, sauvegardes et notifications internes), lecture seule, y compris les agrégats hors des sources sélectionnées. Consentement distinct réservé à l’administrateur MFA.",
   "preferences:write":
     "Modifier uniquement vos priorités et exclusions locales d’un titre ou épisode précis ; aucune écriture Arr",
   "media:add":

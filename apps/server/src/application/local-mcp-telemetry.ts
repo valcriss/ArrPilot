@@ -16,10 +16,13 @@ export function instrumentMcpToolCallbacks(
   server: McpServer,
   auth: AuthInfo,
   record: McpToolRecorder,
+  projectIdentity?: (auth: AuthInfo) => { actor: string; client: string },
 ) {
   const original = server.registerTool;
-  const actor = verifiedIdentity(auth.extra?.["accountId"]),
-    client = verifiedIdentity(auth.clientId);
+  const { actor, client } = projectIdentity?.(auth) ?? {
+    actor: verifiedIdentity(auth.extra?.["accountId"]),
+    client: verifiedIdentity(auth.clientId),
+  };
   server.registerTool = ((
     name: string,
     config: unknown,

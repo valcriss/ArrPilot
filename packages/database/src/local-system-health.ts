@@ -36,15 +36,24 @@ export function readLocalSystemHealthUnderLease(
   return read(file, (db) => {
     const now = Date.now();
     if (!signedInAdministrator(db, actor, digest, now)) return null;
-    const aggregate = readAggregate(db, now);
-    return aggregate
-      ? {
-          ...aggregate,
-          notifications: readGlobalNotificationSummary(db, actor, now),
-          notificationDelivery: readDeliveryStatistics(db),
-        }
-      : null;
+    return readAuthorizedLocalSystemHealth(db, actor, now);
   });
+}
+/** Internal projection only. Callers must establish the exact administrator MFA
+ * authority inside the same SQLite transaction before invoking this helper. */
+export function readAuthorizedLocalSystemHealth(
+  db: DatabaseSync,
+  actor: string,
+  now: number,
+): LocalDatabaseHealth | null {
+  const aggregate = readAggregate(db, now);
+  return aggregate
+    ? {
+        ...aggregate,
+        notifications: readGlobalNotificationSummary(db, actor, now),
+        notificationDelivery: readDeliveryStatistics(db),
+      }
+    : null;
 }
 function readAggregate(
   db: DatabaseSync,
@@ -141,7 +150,14 @@ function readAggregate(
 /** Internal operator metrics only. The caller must enforce the separate,
  * opt-in admitted transport and bearer authorization. No per-user/source identity leaves
  * this snapshot. This does not create or simulate a browser session. */
-export function readLocalMetricsAggregateUnderLease(file: string) {
+export function readLocalMetricsAggregateUnderLease(
+  file: string,
+  mode?: "production",
+) {
+  const statisticsTable =
+    mode === "production"
+      ? "arr_production_mcp_daily_statistics"
+      : "arr_mcp_daily_statistics";
   return read(file, (db) => {
     const now = Date.now(),
       system = readAggregate(db, now);
@@ -149,7 +165,7 @@ export function readLocalMetricsAggregateUnderLease(file: string) {
     const day = Math.floor(now / 86400000) * 86400000;
     const stats = db
       .prepare(
-        "SELECT coalesce(sum(calls),0) AS calls,coalesce(sum(errors),0) AS errors,coalesce(sum(latency_total_ms),0) AS latency FROM arr_mcp_daily_statistics WHERE day_start_ms=?",
+        `SELECT coalesce(sum(calls),0) AS calls,coalesce(sum(errors),0) AS errors,coalesce(sum(latency_total_ms),0) AS latency FROM ${statisticsTable} WHERE day_start_ms=?`,
       )
       .get(day);
     const calls = Number(stats?.calls),

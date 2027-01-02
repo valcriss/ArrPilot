@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   productionOAuthReadScopes,
+  productionOAuthGlobalSupervisionScopes,
+  productionOAuthMcpStatisticsScopes,
+  parseProductionOAuthMcpStatisticsScopes,
+  parseProductionOAuthGlobalSupervisionScopes,
   parseProductionOAuthGrantScopes,
   productionOAuthGrantScopeSubset,
   parseProductionOAuthReadScopes,
@@ -694,4 +698,117 @@ test("release group qualifier requires distinct grab opt-in and cannot inherit t
     ),
     all.slice(0, -1),
   );
+});
+
+test("global administrative supervision requires an independent exact narrow scope", () => {
+  const scopes = productionOAuthGlobalSupervisionScopes;
+  const canonical = scopes.join(" ");
+  assert.equal(Object.isFrozen(scopes), true);
+  assert.equal(parseProductionOAuthGlobalSupervisionScopes(canonical), scopes);
+  assert.equal(
+    parseProductionOAuthGlobalSupervisionScopes(
+      [...scopes].reverse().join(" "),
+    ),
+    scopes,
+  );
+  for (const invalid of [
+    undefined,
+    null,
+    [],
+    {},
+    0,
+    "",
+    "library:read supervision:read",
+    "library:read supervision:global",
+    "supervision:read supervision:global",
+    "supervision:global supervision:global library:read",
+    canonical + " media:add",
+    canonical + " calendar:read",
+    canonical + " supervision:global",
+    canonical.replace(" ", "  "),
+    canonical + "\n",
+    " " + canonical,
+    canonical.replace("global", "GLOBAL"),
+  ])
+    assert.equal(parseProductionOAuthGlobalSupervisionScopes(invalid), null);
+  // No existing explicit read, write or subset consent gains global access.
+  assert.equal(parseProductionOAuthReadScopes(canonical), null);
+  assert.equal(
+    parseProductionOAuthGrantScopes(canonical, ...Array(11).fill(true)),
+    null,
+  );
+  assert.equal(
+    productionOAuthReadScopeSubset(canonical, "library:read supervision:read"),
+    false,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(
+      canonical,
+      "library:read supervision:read",
+      ...Array(11).fill(true),
+    ),
+    false,
+  );
+});
+
+test("global supervision can only enter the capability parser when independently enabled", () => {
+  const full = productionOAuthGlobalSupervisionScopes.join(" ");
+  const old = "library:read supervision:read";
+  const flags = [...Array(11).fill(false), true];
+  assert.deepEqual(
+    parseProductionOAuthGrantScopes(full, ...flags),
+    productionOAuthGlobalSupervisionScopes,
+  );
+  assert.equal(
+    parseProductionOAuthGrantScopes(full + " history:read", ...flags),
+    null,
+  );
+  assert.equal(productionOAuthGrantScopeSubset(full, old, ...flags), false);
+  assert.equal(productionOAuthGrantScopeSubset(old, full, ...flags), true);
+  assert.equal(productionOAuthGrantScopeSubset(full, full, ...flags), true);
+  assert.equal(
+    productionOAuthGrantScopeSubset(
+      "library:read history:read",
+      full,
+      ...flags,
+    ),
+    false,
+  );
+});
+
+test("production statistics consent is separate from historical and global health consent", () => {
+  const full = productionOAuthMcpStatisticsScopes.join(" ");
+  const global = productionOAuthGlobalSupervisionScopes.join(" ");
+  const base = "library:read supervision:read";
+  const flags = [...Array(11).fill(false), true, true];
+  assert.equal(
+    parseProductionOAuthMcpStatisticsScopes(
+      [...productionOAuthMcpStatisticsScopes].reverse().join(" "),
+    ),
+    productionOAuthMcpStatisticsScopes,
+  );
+  for (const invalid of [
+    base,
+    global,
+    full + " supervision:global",
+    full + " calendar:read",
+    "supervision:read supervision:statistics",
+    "library:read supervision:statistics supervision:statistics",
+    full + " ",
+    null,
+  ])
+    assert.equal(parseProductionOAuthMcpStatisticsScopes(invalid), null);
+  assert.equal(parseProductionOAuthReadScopes(full), null);
+  assert.equal(
+    parseProductionOAuthGrantScopes(full, ...flags.slice(0, -1)),
+    null,
+  );
+  assert.deepEqual(
+    parseProductionOAuthGrantScopes(full, ...flags),
+    productionOAuthMcpStatisticsScopes,
+  );
+  assert.equal(productionOAuthGrantScopeSubset(full, base, ...flags), false);
+  assert.equal(productionOAuthGrantScopeSubset(full, global, ...flags), false);
+  assert.equal(productionOAuthGrantScopeSubset(global, full, ...flags), false);
+  assert.equal(productionOAuthGrantScopeSubset(base, full, ...flags), true);
 });
