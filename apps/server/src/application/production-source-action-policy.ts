@@ -1,3 +1,9 @@
+import { episodeMonitoringPrepareQuery } from "./monitoring-prepare-contract.js";
+import {
+  movieMonitoringBatchInput,
+  movieMonitoringBatchConfirmInput,
+  movieMonitoringBatchReceiptInput,
+} from "./radarr-movie-monitoring-batch-contract.js";
 import { exactProductionReleaseGrabTarget } from "./production-release-grab-review-authority.js";
 import { privateWantedInput } from "./private-arr-wanted.js";
 import {
@@ -117,6 +123,10 @@ const nativeMonitoringActions = new Map([
   ["movie-monitoring-confirm", { kind: "movie", administration: false }],
   ["movie-monitoring-receipt", { kind: "movie", administration: false }],
   ["movie-monitoring-reconcile", { kind: "movie", administration: false }],
+  ["movie-monitoring-batch-prepare", { kind: "movie", administration: false }],
+  ["movie-monitoring-batch-confirm", { kind: "movie", administration: false }],
+  ["movie-monitoring-batch-cancel", { kind: "movie", administration: false }],
+  ["movie-monitoring-batch-receipts", { kind: "movie", administration: false }],
   [
     "episode-monitoring-access-status",
     { kind: "episode", administration: true },
@@ -147,6 +157,7 @@ export function classifyProductionNativeMonitoring(input: unknown) {
 export function isSingletonProductionMonitoring(input: unknown) {
   if (!classifyProductionNativeMonitoring(input)) return false;
   const row = input as Record<string, unknown>;
+  if (isProductionMovieMonitoringBatch(input)) return false;
   if (row.action !== "episode-monitoring-prepare") return true;
   const q = row.query;
   return (
@@ -156,6 +167,67 @@ export function isSingletonProductionMonitoring(input: unknown) {
     ((q as Record<string, unknown>).positions as unknown[]).length === 1
   );
 }
+export function isProductionMovieMonitoringBatch(input: unknown) {
+  return (
+    !!input &&
+    typeof input === "object" &&
+    !Array.isArray(input) &&
+    [
+      "movie-monitoring-batch-prepare",
+      "movie-monitoring-batch-confirm",
+      "movie-monitoring-batch-cancel",
+      "movie-monitoring-batch-receipts",
+    ].includes(String((input as Record<string, unknown>).action))
+  );
+}
+/** Initial grouped native qualification: one pinned source, exact selected
+ * 2–10 films or positions of one series; never accepts a source-free proof. */
+export function admitsProductionGroupMonitoring(input: unknown) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  const row = input as Record<string, unknown>;
+  if (
+    typeof row.draftId !== "string" ||
+    !/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(row.draftId)
+  )
+    return false;
+  if (isProductionMovieMonitoringBatch(input)) {
+    if (
+      row.action === "movie-monitoring-batch-confirm" ||
+      row.action === "movie-monitoring-batch-cancel"
+    )
+      return movieMonitoringBatchConfirmInput.safeParse(row.query).success;
+    const plan =
+      row.action === "movie-monitoring-batch-receipts"
+        ? movieMonitoringBatchReceiptInput.safeParse(row.query)
+        : movieMonitoringBatchInput.safeParse(row.query);
+    if (!plan.success) return false;
+    const items = "plan" in plan.data ? plan.data.plan.items : plan.data.items;
+    return items.length <= 10 && items.every((i) => i.source === row.draftId);
+  }
+  if (
+    row.action !== "episode-monitoring-prepare" ||
+    !row.query ||
+    typeof row.query !== "object"
+  )
+    return false;
+  const q = episodeMonitoringPrepareQuery.safeParse(row.query);
+  return (
+    q.success &&
+    q.data.source === row.draftId &&
+    q.data.positions.length >= 2 &&
+    q.data.positions.length <= 10
+  );
+}
+export function admitsConfiguredProductionMonitoring(
+  input: unknown,
+  grouped: boolean,
+) {
+  return (
+    isSingletonProductionMonitoring(input) ||
+    (grouped && admitsProductionGroupMonitoring(input))
+  );
+}
+
 /** Separate native automatic search. A consultative wanted list cannot carry a
  * preparation/confirmation ref unless the operator has opted in exactly. */
 export function classifyProductionTargetedSearch(input: unknown) {
@@ -256,6 +328,7 @@ export function admitsProductionSourceAction(
   nativeMonitoringEnabled = false,
   nativeTargetedSearchEnabled = false,
   nativeReleaseGrabEnabled = false,
+  nativeGroupMonitoringEnabled = false,
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const value = input as Record<string, unknown>;
@@ -281,7 +354,7 @@ export function admitsProductionSourceAction(
     return (
       !review &&
       nativeMonitoringEnabled &&
-      isSingletonProductionMonitoring(input)
+      admitsConfiguredProductionMonitoring(input, nativeGroupMonitoringEnabled)
     );
   if (!review && value.action === "lists-save") {
     const operation = value.operation;
@@ -331,6 +404,8 @@ export function productionSourceSelectorsAdmitted(
     );
   }
   if (!selectors(root)) return false;
+  if (isProductionMovieMonitoringBatch(input))
+    return admitsProductionGroupMonitoring(input);
   if (!Object.hasOwn(root, "query"))
     return (
       root.action !== "grouped-calendar" &&

@@ -15,6 +15,7 @@ const capabilities = {
   releaseSearch: false,
   nativeMovieMonitoring: false,
   nativeEpisodeMonitoring: false,
+  nativeGroupMonitoring: false,
   wantedReview: false,
   wantedPreferences: false,
   wantedPreferencesWrite: false,
@@ -59,6 +60,10 @@ test("read-only context rejects metadata, duplicate, foreign-shaped source and i
     { ...context, capabilities: { ...capabilities, configured: false } },
     { ...context, capabilities: { ...capabilities, releaseGrab: true } },
     { ...context, capabilities: { ...capabilities, goalsWrite: true } },
+    {
+      ...context,
+      capabilities: { ...capabilities, nativeGroupMonitoring: true },
+    },
     { ...context, role: "custom:example" },
   ])
     expect(parseBusinessContext(raw)).toBeNull();

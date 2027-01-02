@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { movieMonitoringPrepareQuery } from "./active-movie-monitoring-execution.js";
+import { movieMonitoringPrepareQuery } from "./monitoring-prepare-contract.js";
 
 export const maxMovieMonitoringBatchSize = 100;
 const source = movieMonitoringPrepareQuery.shape.source;
@@ -25,6 +25,14 @@ export const movieMonitoringBatchInput = z
 export type MovieMonitoringBatchInput = z.infer<
   typeof movieMonitoringBatchInput
 >;
+export const movieMonitoringBatchConfirmInput = z.strictObject({
+  batchRef: uuid,
+  planDigest: digest,
+});
+export const movieMonitoringBatchReceiptInput = z.strictObject({
+  batchRef: uuid,
+  plan: movieMonitoringBatchInput,
+});
 type Item = MovieMonitoringBatchInput["items"][number];
 const exactIdentity = (e: Item) => [
   e.source,

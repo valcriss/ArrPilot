@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import {
   parseMonitorInspection,
+  parseGroupEpisodeReview,
   parseMonitorReview,
   parseMonitorReceipt,
   type MonitorIdentity,
@@ -157,6 +158,103 @@ test("episode review refuses broader changes, mismatched positions, series activ
       },
       series,
       parsed,
+    ),
+  ).toBeNull();
+});
+
+test("group episode review rejects unselected or changed evidence, and receipt binds every changed identity", () => {
+  const i = {
+    source: "arr-11111111-1111-4111-8111-111111111111",
+    kind: "series" as const,
+    nativeId: 7,
+    canonicalId: 70,
+  };
+  const episodes = [
+    {
+      position: { seasonNumber: 1, episodeNumber: 1 },
+      monitored: false,
+      hasFile: false,
+    },
+    {
+      position: { seasonNumber: 1, episodeNumber: 2 },
+      monitored: true,
+      hasFile: true,
+    },
+  ];
+  const proof = "11111111-1111-4111-8111-111111111111";
+  const raw = {
+    state: "episode-monitoring-review",
+    source: i.source,
+    seriesId: i.nativeId,
+    tvdbId: i.canonicalId,
+    operation: "add-only",
+    proof,
+    expiresInMs: 120000,
+    includeSpecials: false,
+    seriesActivationRequested: false,
+    searchRequested: false,
+    seasonFlagsChanged: false,
+    futurePolicyChanged: false,
+    authorization: "confirmation-required",
+    episodes: episodes.map((e) => ({
+      ...e.position,
+      before: e.monitored,
+      after: true,
+      hasFile: e.hasFile,
+    })),
+  };
+  const review = parseGroupEpisodeReview(raw, i, episodes, true);
+  expect(review?.episodes).toEqual(episodes);
+  expect(
+    parseGroupEpisodeReview(
+      {
+        ...raw,
+        episodes: [...raw.episodes, { ...raw.episodes[1], episodeNumber: 3 }],
+      },
+      i,
+      episodes,
+      true,
+    ),
+  ).toBeNull();
+  expect(
+    parseGroupEpisodeReview(
+      { ...raw, episodes: raw.episodes.map((e) => ({ ...e, before: false })) },
+      i,
+      episodes,
+      true,
+    ),
+  ).toBeNull();
+  const receipt = {
+    operationId: proof,
+    source: i.source,
+    seriesId: i.nativeId,
+    tvdbId: i.canonicalId,
+    operation: "add-only",
+    state: "change-observed",
+    seriesActivationRequested: false,
+    searchRequested: false,
+    targets: episodes.map((e, n) => ({
+      ...e.position,
+      id: n + 91,
+      tvdbId: null,
+    })),
+    changedIds: [91],
+  };
+  expect(
+    parseMonitorReceipt(
+      { state: "episode-monitoring-receipt", receipt },
+      i,
+      review!,
+    ),
+  ).toMatchObject({ state: "change-observed" });
+  expect(
+    parseMonitorReceipt(
+      {
+        state: "episode-monitoring-receipt",
+        receipt: { ...receipt, changedIds: [92] },
+      },
+      i,
+      review!,
     ),
   ).toBeNull();
 });

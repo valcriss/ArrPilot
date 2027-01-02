@@ -20,11 +20,10 @@ import {
   type MovieMonitoringEvidence,
 } from "./radarr-movie-monitoring-contract.js";
 import { createMovieMonitoringCoordinator } from "./movie-monitoring-coordinator.js";
+import { movieMonitoringPrepareQuery } from "./monitoring-prepare-contract.js";
+export { movieMonitoringPrepareQuery } from "./monitoring-prepare-contract.js";
 const source = movieMonitoringTarget.shape.source;
 export const movieMonitoringInspectQuery = movieMonitoringTarget;
-export const movieMonitoringPrepareQuery = movieMonitoringTarget.extend({
-  monitored: z.boolean(),
-});
 export const movieMonitoringConfirmQuery = z.strictObject({
   source,
   proof: z.uuidv4(),
@@ -578,6 +577,9 @@ export function createActiveMovieMonitoringExecution(
         pin.address,
         digest,
         openEnvelope,
+        ...(cap.permission.customRead
+          ? ([cap.permission.customRead] as const)
+          : []),
       );
       if (
         !binding ||

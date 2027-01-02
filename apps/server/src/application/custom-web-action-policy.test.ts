@@ -265,6 +265,7 @@ test("production business capability hints expose no administrator or native mut
     releaseSearch: false,
     nativeMovieMonitoring: false,
     nativeEpisodeMonitoring: false,
+    nativeGroupMonitoring: false,
     wantedReview: false,
     wantedPreferences: false,
     wantedPreferencesWrite: false,
@@ -302,6 +303,7 @@ test("production business capability hints expose no administrator or native mut
     releaseSearch: false,
     nativeMovieMonitoring: false,
     nativeEpisodeMonitoring: false,
+    nativeGroupMonitoring: false,
     wantedReview: true,
     wantedPreferences: false,
     wantedPreferencesWrite: false,
@@ -339,6 +341,7 @@ test("production business capability hints expose no administrator or native mut
     releaseSearch: false,
     nativeMovieMonitoring: false,
     nativeEpisodeMonitoring: false,
+    nativeGroupMonitoring: false,
     wantedReview: false,
     wantedPreferences: false,
     wantedPreferencesWrite: false,
@@ -773,15 +776,54 @@ test("native monitoring permission is independent from addition and releases", a
   ).toMatchObject({
     nativeMovieMonitoring: false,
     nativeEpisodeMonitoring: false,
+    nativeGroupMonitoring: false,
   });
   expect(
     projectProductionBusinessCapabilities(role, true, false, true),
   ).toMatchObject({
     nativeMovieMonitoring: true,
     nativeEpisodeMonitoring: false,
+    nativeGroupMonitoring: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
   });
+  expect(
+    projectProductionBusinessCapabilities(
+      role,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+    ),
+  ).toMatchObject({
+    nativeGroupMonitoring: true,
+    nativeMovieMonitoring: true,
+    nativeEpisodeMonitoring: false,
+  });
+  expect(
+    projectProductionBusinessCapabilities(
+      role,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toMatchObject({ nativeGroupMonitoring: false });
+  expect(
+    productionNativeMonitoringRoleAllows(role, {
+      action: "movie-monitoring-batch-confirm",
+    }),
+  ).toBe(true);
+  expect(
+    productionNativeMonitoringRoleAllows(
+      { ...role, permissions: ["library:read"] },
+      { action: "movie-monitoring-batch-confirm" },
+    ),
+  ).toBe(false);
 });
 
 test("production targeted singleton search requires all role permissions and independent opt-in, never administrative grants", async () => {

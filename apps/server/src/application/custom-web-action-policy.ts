@@ -423,6 +423,7 @@ export function projectProductionBusinessCapabilities(
   nativeMonitoringEnabled = false,
   nativeTargetedSearchEnabled = false,
   nativeReleaseGrabEnabled = false,
+  nativeGroupMonitoringEnabled = false,
 ) {
   const allows = (action: string, review?: string, category?: string) => {
     if (!configured) return false;
@@ -468,6 +469,17 @@ export function projectProductionBusinessCapabilities(
       productionNativeMonitoringRoleAllows(identity, {
         action: "episode-monitoring-inspect",
       }),
+    nativeGroupMonitoring:
+      configured &&
+      nativeMonitoringEnabled &&
+      nativeGroupMonitoringEnabled &&
+      allows("library-search") &&
+      (productionNativeMonitoringRoleAllows(identity, {
+        action: "movie-monitoring-inspect",
+      }) ||
+        productionNativeMonitoringRoleAllows(identity, {
+          action: "episode-monitoring-inspect",
+        })),
     wantedReview: allows("review", "wanted"),
     wantedPreferences: allows("review", "wanted") && allows("preference-read"),
     wantedPreferencesWrite:

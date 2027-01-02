@@ -490,3 +490,102 @@ test("native single-release grab is a distinct opt-in, only exact current sessio
     allowed({ action: "release-grab-batch-execute", draftId }, false),
   ).toBe(false);
 });
+
+test("group monitoring requires explicit opt-in and one root-pinned source; no implicit selection or cross-source batch", () => {
+  const source = "arr-11111111-1111-4111-8111-111111111111",
+    other = "arr-22222222-2222-4222-8222-222222222222";
+  const item = (n: number, s = source) => ({
+    source: s,
+    nativeMovieId: n,
+    tmdbId: n + 100,
+    monitored: true,
+  });
+  const film = {
+    action: "movie-monitoring-batch-prepare",
+    draftId: source,
+    query: { items: [item(1), item(2)] },
+  };
+  const episode = {
+    action: "episode-monitoring-prepare",
+    draftId: source,
+    query: {
+      source,
+      seriesId: 2,
+      tvdbId: 3,
+      operation: "add-only",
+      includeSpecials: false,
+      positions: [
+        { seasonNumber: 1, episodeNumber: 1 },
+        { seasonNumber: 1, episodeNumber: 2 },
+      ],
+    },
+  };
+  const approve = (id: string) => id === source || id === other;
+  const allowed = (input: unknown, flag = true, native = true) =>
+    admitsProductionSourceAction(
+      input,
+      false,
+      false,
+      native,
+      false,
+      false,
+      flag,
+    );
+  for (const input of [film, episode]) {
+    expect(allowed(input)).toBe(true);
+    expect(allowed(input, false)).toBe(false);
+    expect(allowed(input, true, false)).toBe(false);
+    expect(productionSourceSelectorsAdmitted(input, approve)).toBe(true);
+  }
+  for (const input of [
+    { ...film, draftId: undefined },
+    { ...film, query: { items: [item(1), item(2, other)] } },
+    {
+      ...film,
+      query: { items: Array.from({ length: 11 }, (_, n) => item(n + 1)) },
+    },
+    { ...film, query: { items: [item(1), item(1)] } },
+    { ...episode, query: { ...episode.query, source: other } },
+    { ...episode, query: { ...episode.query, includeSpecials: true } },
+    {
+      ...episode,
+      query: {
+        ...episode.query,
+        positions: [episode.query.positions[0], episode.query.positions[0]],
+      },
+    },
+    {
+      action: "episode-monitoring-batch-prepare",
+      draftId: source,
+      query: { items: [episode.query, episode.query] },
+    },
+  ])
+    expect(allowed(input)).toBe(false);
+  expect(
+    productionSourceSelectorsAdmitted(
+      { ...film, query: { items: [item(1), item(2, other)] } },
+      approve,
+    ),
+  ).toBe(false);
+  const ref = {
+    batchRef: "11111111-1111-4111-8111-111111111111",
+    planDigest: "a".repeat(64),
+  };
+  expect(
+    allowed({ action: "movie-monitoring-batch-confirm", query: ref }),
+  ).toBe(false);
+  expect(
+    allowed({
+      action: "movie-monitoring-batch-confirm",
+      draftId: source,
+      query: ref,
+    }),
+  ).toBe(true);
+  expect(
+    allowed({
+      action: "movie-monitoring-batch-receipts",
+      draftId: other,
+      query: { batchRef: ref.batchRef, plan: film.query },
+    }),
+  ).toBe(false);
+});

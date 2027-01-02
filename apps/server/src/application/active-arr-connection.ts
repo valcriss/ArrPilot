@@ -4,7 +4,7 @@ import { isolatedReleaseTarget } from "./isolated-arr-release-projection.js";
 import {
   classifyProductionNativeAddition,
   classifyProductionNativeMonitoring,
-  isSingletonProductionMonitoring,
+  admitsConfiguredProductionMonitoring,
   classifyProductionTargetedSearch,
   admitsSingletonProductionTargetedSearch,
   classifyProductionReleaseGrab,
@@ -872,18 +872,22 @@ export const activeArrInput = z.discriminatedUnion("action", [
   }),
   z.strictObject({
     action: z.literal("movie-monitoring-batch-prepare"),
+    draftId: draftId.optional(),
     query: movieMonitoringBatchInput,
   }),
   z.strictObject({
     action: z.literal("movie-monitoring-batch-confirm"),
+    draftId: draftId.optional(),
     query: movieMonitoringBatchConfirmInput,
   }),
   z.strictObject({
     action: z.literal("movie-monitoring-batch-cancel"),
+    draftId: draftId.optional(),
     query: movieMonitoringBatchConfirmInput,
   }),
   z.strictObject({
     action: z.literal("movie-monitoring-batch-receipts"),
+    draftId: draftId.optional(),
     query: movieMonitoringBatchReceiptInput,
   }),
   statusSeriesAdditionAccessInput,
@@ -1127,6 +1131,7 @@ export function createActiveArrConnections(
     productionReleaseReviews?: boolean;
     productionNativeAdditions?: boolean;
     productionNativeMonitoring?: boolean;
+    productionNativeGroupMonitoring?: boolean;
     productionTargetedSearch?: boolean;
     productionNativeReleaseGrab?: boolean;
     monitoringQualityCutoffAvailable?: () => boolean;
@@ -1863,10 +1868,18 @@ export function createActiveArrConnections(
     if (nativeAddition && options.productionNativeAdditions === false)
       return { state: "denied" } as const;
     if (
+      options.productionNativeMonitoring !== undefined &&
+      input.action.startsWith("episode-monitoring-batch-")
+    )
+      return { state: "denied" } as const;
+    if (
       classifyProductionNativeMonitoring(input) &&
       (options.productionNativeMonitoring === false ||
         (options.productionNativeMonitoring === true &&
-          !isSingletonProductionMonitoring(input)))
+          !admitsConfiguredProductionMonitoring(
+            input,
+            options.productionNativeGroupMonitoring === true,
+          )))
     )
       return { state: "denied" } as const;
     if (
@@ -3034,9 +3047,27 @@ export function createActiveArrConnections(
       const digest = readWebSessionDigest(sessionToken);
       const denied = { state: "not-submitted" as const };
       if (!digest) return denied;
-      const principal = { actor, scope, channel: "web" as const };
-      const access: MovieMonitoringBatchAccess = async (_source, work) =>
-        permission.signal.aborted || !(await permission.stillSignedIn())
+      const production = options.productionNativeMonitoring !== undefined;
+      const source = input.draftId;
+      if (production && (!options.productionNativeGroupMonitoring || !source)) {
+        digest.fill(0);
+        return denied;
+      }
+      const principal = {
+        actor,
+        scope: production
+          ? JSON.stringify([scope, source, "movie-monitoring-group"])
+          : scope,
+        channel: "web" as const,
+      };
+      const access: MovieMonitoringBatchAccess = async (itemSource, work) =>
+        (production &&
+          (itemSource !== source ||
+            !approval.find(itemSource) ||
+            approval.find(itemSource)?.allowPlainHttp === true ||
+            !approval.find(itemSource)?.baseUrl.startsWith("https://"))) ||
+        permission.signal.aborted ||
+        !(await permission.stillSignedIn())
           ? null
           : work({ ...principal, sessionDigest: digest, permission });
       try {

@@ -12,6 +12,8 @@ import {
 } from "./movie-monitoring-web-contract.js";
 import {
   maxMovieMonitoringBatchSize,
+  movieMonitoringBatchConfirmInput,
+  movieMonitoringBatchReceiptInput,
   movieMonitoringBatchInput,
   movieMonitoringBatchDigest,
   movieMonitoringBatchChildId,
@@ -76,10 +78,10 @@ export const movieMonitoringBatchReviewOutput = z.discriminatedUnion("state", [
         unique(v.entries),
     ),
 ]);
-export const movieMonitoringBatchConfirmInput = z.strictObject({
-  batchRef: ref,
-  planDigest: digest,
-});
+export {
+  movieMonitoringBatchConfirmInput,
+  movieMonitoringBatchReceiptInput,
+} from "./radarr-movie-monitoring-batch-contract.js";
 export const movieMonitoringBatchExecutionOutput = z.discriminatedUnion(
   "state",
   [
@@ -92,10 +94,7 @@ export const movieMonitoringBatchExecutionOutput = z.discriminatedUnion(
     movieMonitoringBatchResult,
   ],
 );
-export const movieMonitoringBatchReceiptInput = z.strictObject({
-  batchRef: ref,
-  plan: movieMonitoringBatchInput,
-});
+
 export const movieMonitoringBatchReceiptOutput = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("not-submitted") }),
   z.strictObject({
@@ -287,7 +286,10 @@ export function createActiveMovieMonitoringBatch(
           (await cap.permission.stillSignedIn());
         if (!(await stillSignedIn())) return null as T | null;
         invoked = true;
-        return work({ ...cap, permission: { signal, stillSignedIn } });
+        return work({
+          ...cap,
+          permission: { ...cap.permission, signal, stillSignedIn },
+        });
       });
       return { invoked, failed: false, value };
     } catch {
