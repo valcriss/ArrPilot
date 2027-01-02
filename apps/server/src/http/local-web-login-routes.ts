@@ -1356,6 +1356,19 @@ export function createLocalWebLoginRoutes(
       digest: Uint8Array,
       page: number,
     ) => Promise<unknown>;
+    privateSystemHealth?: (
+      actor: string,
+      token: string,
+      permit: { signal: AbortSignal; stillSignedIn: () => Promise<boolean> },
+    ) => Promise<
+      Awaited<
+        ReturnType<
+          ReturnType<
+            typeof import("../application/private-system-health.js").createPrivateSystemHealth
+          >
+        >
+      >
+    >;
     privateMetrics?: Readonly<{
       authorize: (rawHeaders: readonly string[]) => boolean;
       read: () => Promise<string | null>;
@@ -1673,6 +1686,7 @@ export function createLocalWebLoginRoutes(
 ) {
   const {
     privateMetrics,
+    privateSystemHealth,
     privateReadiness,
     readAccountSecurityNotifications,
     ownMfaLifecycle,
@@ -1774,6 +1788,8 @@ export function createLocalWebLoginRoutes(
       "resolveSession",
       "isSessionIssued",
       "privateReadiness",
+      "privateMetrics",
+      "privateSystemHealth",
       "readAccountSecurityNotifications",
       "ownMfaLifecycle",
       "webAccountAdministration",
@@ -4259,8 +4275,7 @@ export function createLocalWebLoginRoutes(
       if (
         request.method === "GET" &&
         request.url === "/health/details" &&
-        privateSourceSetup &&
-        activeConnections
+        (privateSystemHealth || (privateSourceSetup && activeConnections))
       ) {
         const token = cookies.read("session", request.rawHeaders);
         if (token === null) return reply(response, 401);
@@ -4281,6 +4296,21 @@ export function createLocalWebLoginRoutes(
           const stillSignedIn = async () =>
             !response.destroyed &&
             (await resolveSession(token))?.userId === session.userId;
+          // Global runtime health is installation-local, not a source
+          // operation. A production installation may have no Arr approval.
+          // It still requires a current built-in administrator MFA session.
+          if (privateSystemHealth) {
+            const result = await privateSystemHealth(session.userId, token, {
+              signal: stop.signal,
+              stillSignedIn,
+            });
+            if (response.destroyed) return;
+            if (!(await stillSignedIn())) return reply(response, 401);
+            return result === null
+              ? reply(response, 403)
+              : reply(response, 200, undefined, result);
+          }
+          if (!activeConnections) return reply(response, 404);
           const result = await activeConnections(
             session.userId,
             token,

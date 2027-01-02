@@ -130,7 +130,7 @@ test(
       ARRPILOT_ENCRYPTION_KEY_FILE: seed.env.ARRPILOT_ENCRYPTION_KEY_FILE,
       ARRPILOT_SESSION_SECRET: "cd".repeat(32),
     };
-    async function send(path, body, cookie, overrides = {}) {
+    async function send(path, body, cookie, overrides = {}, browser = true) {
       const payload = body === undefined ? undefined : JSON.stringify(body);
       return new Promise((resolve, reject) => {
         const req = httpsRequest(
@@ -143,8 +143,9 @@ test(
             method: payload === undefined ? "GET" : "POST",
             headers: {
               Host: new URL(origin).host,
-              Origin: origin,
-              "Sec-Fetch-Site": "same-origin",
+              ...(browser
+                ? { Origin: origin, "Sec-Fetch-Site": "same-origin" }
+                : {}),
               ...(cookie ? { Cookie: cookie } : {}),
               ...(payload
                 ? {
@@ -163,6 +164,7 @@ test(
                 status: res.statusCode,
                 body: Buffer.concat(chunks).toString(),
                 cookies: res.headers["set-cookie"] ?? [],
+                headers: res.headers,
               }),
             );
           },
@@ -304,6 +306,8 @@ test(
       env.ARRPILOT_SOURCE_APPROVAL_FILE = approvalFile;
       await start();
       assert.equal((await send("/health/ready")).status, 503);
+      assert.equal((await send("/metrics")).status, 404);
+      assert.equal((await send("/health/details")).status, 401);
       assert.equal((await send("/api/v1/demo/session")).status, 401);
       assert.equal(
         (
@@ -371,6 +375,20 @@ test(
       assert.ok(!directory.body.includes(observerHash));
       assert.ok(!directory.body.includes(observerEnvelope));
       assert.ok(!directory.body.includes(seed.adminId));
+      const details = await send("/health/details", undefined, cookie);
+      assert.equal(details.status, 200, details.body);
+      const health = JSON.parse(details.body);
+      assert.equal(health.database.journalMode, "wal");
+      assert.equal(health.runtime.backupStatus, "unknown");
+      assert.equal(health.runtime.mcpAvailable, false);
+      assert.equal(health.sources.enabled, 0);
+      assert.equal(health.sources.drafts, 1);
+      assert.doesNotMatch(
+        details.body,
+        /fixture-other-security-owner|Production fixture draft|mtr1_|@fixture|\/app\/data|apiKey/,
+      );
+      assert.match(details.headers["cache-control"], /no-store/);
+
       const observerBegin = await send("/api/v1/demo/login/password", {
         email: "other@fixture.invalid",
         password: observerPassword,
@@ -385,6 +403,11 @@ test(
       const observerCookie = observerConfirm.cookies
         .find((v) => v.startsWith("__Host-arrpilot-session="))
         .split(";")[0];
+      assert.equal(
+        (await send("/health/details", undefined, observerCookie)).status,
+        403,
+      );
+
       const deniedDirectory = await send(
         "/api/v1/admin/accounts?page=1",
         undefined,
@@ -490,7 +513,95 @@ test(
       }
       assert.equal((await send("/mcp", undefined, cookie)).status, 404);
       await stop();
+      const metricsToken =
+        "mtr1_" + Buffer.alloc(32, 0x39).toString("base64url");
+      const metricsFile = join(root, "metrics-token");
+      await writeFile(metricsFile, metricsToken + "\n", { mode: 0o600 });
+      env.ARRPILOT_METRICS_ENABLED = "true";
+      env.ARRPILOT_METRICS_TOKEN_FILE = metricsFile;
+      // Global health is a local installation capability, including without
+      // any approved native source; existing authenticated drafts stay private.
+      delete env.ARRPILOT_SOURCE_APPROVAL_FILE;
+
       await start();
+      assert.equal(admitted.config.metricsEnabled, true);
+      assert.equal((await send("/health/details")).status, 401);
+      assert.equal(
+        (
+          await send(
+            "/health/details",
+            undefined,
+            undefined,
+            {
+              Authorization: "Bearer " + metricsToken,
+            },
+            false,
+          )
+        ).status,
+        401,
+      );
+
+      assert.equal(
+        (await send("/health/details", undefined, cookie)).status,
+        200,
+      );
+      assert.equal(
+        (await send("/health/details", undefined, observerCookie)).status,
+        403,
+      );
+
+      assert.equal((await send("/metrics")).status, 401);
+      assert.equal((await send("/metrics", undefined, cookie)).status, 401);
+      assert.equal(
+        (
+          await send("/metrics", undefined, undefined, {
+            Authorization: "Bearer " + metricsToken + "x",
+          })
+        ).status,
+        401,
+      );
+      // Prometheus is an HTTPS client, not a browser: no Origin or Fetch Metadata.
+      const metrics = await send(
+        "/metrics",
+        undefined,
+        undefined,
+        { Authorization: "Bearer " + metricsToken },
+        false,
+      );
+      assert.equal(metrics.status, 200, metrics.body);
+      assert.match(
+        metrics.headers["content-type"],
+        /^text\/plain; version=0.0.4/,
+      );
+      assert.match(metrics.headers["cache-control"], /no-store/);
+      assert.match(
+        metrics.body,
+        /^# TYPE arrpilot_process_uptime_seconds gauge$/m,
+      );
+      assert.match(metrics.body, /^arrpilot_mcp_callbacks_today [0-9]+$/m);
+      assert.doesNotMatch(
+        metrics.body,
+        /Production fixture draft|fixture-other-security-owner|mtr1_|@fixture|\/app\/data|apiKey/,
+      );
+      assert.equal(
+        (
+          await send("/metrics", {}, undefined, {
+            Authorization: "Bearer " + metricsToken,
+          })
+        ).status,
+        404,
+      );
+      // A token never substitutes for the admitted HTTPS proxy.
+      assert.equal(
+        (
+          await globalThis.fetch(
+            "http://127.0.0.1:" + backend.address().port + "/metrics",
+            { headers: { Authorization: "Bearer " + metricsToken } },
+          )
+        ).status,
+        403,
+      );
+      assert.equal((await send("/health/ready")).status, 503);
       const security = await send(
         "/api/v1/private/account-security",
         undefined,
@@ -533,6 +644,10 @@ test(
       );
       assert.equal(
         (await send("/api/v1/demo/session", undefined, cookie)).status,
+        401,
+      );
+      assert.equal(
+        (await send("/health/details", undefined, cookie)).status,
         401,
       );
       assert.equal(

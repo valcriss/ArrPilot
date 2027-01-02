@@ -141,3 +141,13 @@ Le jeu de scopes d’un consentement est actuellement limité à 256 caractères
 **Recherches ciblées groupées MCP (opt-in distinct, désactivé par défaut).** `ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_BULK_WRITE=1` exige le runtime natif et `ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE=1`. Le consentement `downloads:bulk` s’ajoute à tous les scopes de recherche ciblée. Un administrateur MFA peut revoir de 2 à 25 films ou épisodes manquants d’une seule source HTTPS approuvée, confirmer la référence et l’empreinte du plan inchangé avec `confirmedByUser: true`, puis lire chaque reçu exact. Chaque commande native est admise séparément : arrêt sur ambiguïté, aucun rejeu, réconciliation GET uniquement. Une acceptation ne prouve ni téléchargement ni fichier. Aucun droit de surveillance, saisie de release, planification ou gestion de source supplémentaire.
 
 **Saisie groupée de releases MCP (opt-in distinct, désactivé par défaut).** `ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_BULK_WRITE=1` exige le runtime natif et `ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE=1`. Le consentement `release:bulk` s’ajoute à `release:grab` et `releases:search`. Revoir chaque release compatible exacte (de 2 à 10 dans une même source HTTPS), préparer le plan ordonné, puis confirmer explicitement le plan et son empreinte inchangés. Chaque saisie vérifie à nouveau les doublons, l’absence de fichier et l’autorisation ; arrêt sur toute réponse non acceptée ou ambiguë. Les identifiants enfants sont rendus avant envoi pour consulter les reçus de ce grant sans rejouer. Aucun pack, remplacement, recherche automatique ou téléchargement déclaré réussi. Les reçus ne prouvent ni transfert ni fichier.
+
+### Supervision Prometheus facultative
+
+Le point `/metrics` de production est désactivé par défaut. L'overlay
+`docker/production/compose.web-metrics.example.yml` autorise uniquement
+un bearer indépendant et une connexion via l'edge HTTPS validé. Préparer
+un fichier privé pour l'UID du service, distinct des clés de l'installation ;
+consulter le [guide de supervision](https://github.com/valcriss/ArrPilot/blob/main/docs/observability/README.md) pour le
+format, les permissions, le scrape privé et les limites des agrégats.
+L'overlay n'ajoute aucun port ni réseau.

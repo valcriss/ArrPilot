@@ -1,0 +1,14 @@
+# Explicit optional overlay. The private file must be owned and readable only
+# by ArrPilot's runtime UID and contain an independent mtr1_ token.
+services:
+  arrpilot:
+    environment:
+      ARRPILOT_METRICS_ENABLED: "true"
+      ARRPILOT_METRICS_TOKEN_FILE: /run/arrpilot-metrics/token
+    volumes:
+      - type: bind
+        source: ${ARRPILOT_METRICS_TOKEN_HOST_FILE:?Specify a separate private metrics token file}
+        target: /run/arrpilot-metrics/token
+        read_only: true
+        bind:
+          create_host_path: false

@@ -1,3 +1,4 @@
+import { readProductionMetricsTokenFile } from "../infrastructure/local-metrics-token.js";
 import { Buffer } from "node:buffer";
 import { createHmac, createSecretKey, type KeyObject } from "node:crypto";
 import { constants } from "node:fs";
@@ -168,6 +169,39 @@ async function inspectProductionInstallation(env: Env) {
         ? "same-material"
         : "distinct-material"
       : "not-checked";
+  const metricsFlag = env.ARRPILOT_METRICS_ENABLED,
+    metricsFile = env.ARRPILOT_METRICS_TOKEN_FILE;
+  const metricsDeclared =
+    (metricsFlag !== undefined && metricsFlag !== "false") ||
+    metricsFile !== undefined;
+  let metricsAuthorize:
+    Awaited<ReturnType<typeof readProductionMetricsTokenFile>> | undefined;
+  if (
+    metricsFlag === "true" &&
+    storageOk &&
+    separation === "distinct-material" &&
+    "key" in encryption &&
+    encryption.key &&
+    "key" in session &&
+    session.key &&
+    canonicalPath(metricsFile) &&
+    !directories.some((parent) => inside(parent, metricsFile)) &&
+    ![
+      env.ARRPILOT_ENCRYPTION_KEY_FILE,
+      env.ARRPILOT_SESSION_SECRET_FILE,
+      env.ARRPILOT_SOURCE_APPROVAL_FILE,
+    ].includes(metricsFile)
+  ) {
+    try {
+      metricsAuthorize = await readProductionMetricsTokenFile(metricsFile, [
+        encryption.key,
+        session.key,
+      ]);
+    } catch {
+      /* fail closed without path, token or material */
+    }
+  }
+  const metricsOk = !metricsDeclared || metricsAuthorize !== undefined;
   const checks = {
     identity,
     edge: edgePolicy(env),
@@ -182,6 +216,13 @@ async function inspectProductionInstallation(env: Env) {
     encryptionKey: encryption.check,
     sessionSecret: session.check,
     secretSeparation: separation,
+    ...(metricsDeclared
+      ? {
+          metricsToken: metricsAuthorize
+            ? "private-distinct-file-validated"
+            : "invalid-or-inaccessible",
+        }
+      : {}),
   };
   const valid =
     identity === "non-root-linux" &&
@@ -189,13 +230,14 @@ async function inspectProductionInstallation(env: Env) {
     checks.edge === "validated-explicit-edge" &&
     checks.hostBind === "loopback" &&
     checks.publishedPort === "valid" &&
-    separation === "distinct-material";
+    separation === "distinct-material" &&
+    metricsOk;
   const report = {
     status: valid ? "configuration-and-local-access-checked" : "blocked",
     checks,
     readiness: "not-assessed",
     verified: {
-      filesAndValues: separation === "distinct-material",
+      filesAndValues: separation === "distinct-material" && metricsOk,
       directoryAccess: storageOk,
       https: false,
       proxyTraffic: false,
@@ -240,6 +282,7 @@ async function inspectProductionInstallation(env: Env) {
       env.ARRPILOT_TRUST_PROXY!.split(",").map((entry) => entry.trim()),
     ),
     databaseFile: posix.join(data, "arrpilot.sqlite"),
+    ...(metricsAuthorize ? { metricsAuthorize } : {}),
     createVault: () =>
       externalSecretEnvelopeFromKey("installation-v1", encryptionMaterial),
     browserCookieKey: () => cookieKey,

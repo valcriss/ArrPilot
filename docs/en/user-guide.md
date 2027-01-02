@@ -98,3 +98,15 @@ For an approved native targeted search in MCP, call `review_targeted_search` wit
 **Grouped targeted MCP searches (separate opt-in, default off).** `ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_BULK_WRITE=1` requires the native runtime and `ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE=1`. The `downloads:bulk` consent is additional to every singleton targeted search scope. An administrator with MFA can review 2–25 exact missing movies or episodes from one approved HTTPS source, confirm the unchanged reference and plan digest with `confirmedByUser: true`, then read each exact receipt. Every native command is independently admitted: stop on ambiguity, never replay, GET-only reconciliation. Acceptance does not prove a download or file. No extra monitoring, release grab, scheduler or source management permissions.
 
 **Grouped MCP release grabs (separate opt-in, default off).** `ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_BULK_WRITE=1` requires the native runtime and `ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE=1`. The `release:bulk` consent is additional to `release:grab` and `releases:search`. Review each exact compatible release (2–10 within one approved HTTPS source), prepare the ordered plan, then explicitly confirm its unchanged digest. Every grab checks duplicate evidence, absence of an existing file and live authority again; any non-accepted or ambiguous result stops the remaining items. Child IDs are returned before submission so the original grant can read receipts without replay. No packs, replacement, automatic targeted search or claim of successful downloading. Receipts do not prove a transfer or file.
+
+**External monitoring.** The operator may enable aggregate Prometheus
+metrics on the private HTTPS edge. A dedicated bearer does not replace
+a Web session or MCP consent. See the [observability guide](https://github.com/valcriss/ArrPilot/blob/main/docs/observability/README.md).
+Scraping does not trigger Arr requests or media actions.
+
+**ArrPilot health.** In Instances, an administrator with current MFA
+can refresh the local health report even without a configured Arr source.
+It separates process and SQLite evidence, known and unknown source
+states, alerts, unresolved commands, collector and backup status.
+It performs no Arr requests or changes and is not acceptance evidence.
+An unverified backup remains unknown.
