@@ -271,6 +271,13 @@ jobs:
           node tests/performance/startup-benchmark.mjs > "$RUNNER_TEMP/arrpilot-performance/startup.json"
           node apps/server/test/private-catalogue-http-benchmark.mjs > "$RUNNER_TEMP/arrpilot-performance/private-mcp-http.json"
           cat "$RUNNER_TEMP"/arrpilot-performance/*.json
+      - name: Record reference-capped catalogue and installed startup evidence
+        timeout-minutes: 5
+        env:
+          ARRPILOT_REFERENCE_CGROUP_REQUIRED: "1"
+        run: |
+          node --test tests/performance/reference-catalogue-summary.test.mjs
+          bash tests/performance/run-reference-catalogue.sh "$RUNNER_TEMP/arrpilot-performance"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: isolated-performance-evidence
