@@ -1216,6 +1216,42 @@ select {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* Recurring rule review remains within the available content column. */
+.business-scheduler {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.65rem;
+  overflow-wrap: anywhere;
+}
+.business-scheduler fieldset {
+  display: grid;
+  min-inline-size: 0;
+  gap: 0.55rem;
+  border: 1px solid var(--border, #536078);
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+}
+.business-scheduler label {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+.business-scheduler input {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+.business-scheduler input[type="number"] {
+  inline-size: 6rem;
+}
+.business-scheduler li {
+  min-inline-size: 0;
+  margin-block: 0.35rem;
+}
+.business-scheduler button {
+  max-inline-size: 100%;
+  white-space: normal;
+}
 .business-wanted-rows {
   list-style: none;
   padding: 0;

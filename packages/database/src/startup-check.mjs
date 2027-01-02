@@ -63,7 +63,12 @@ import {
  * transfer ownership to the server until it closes. No database connection
  * survives verification, and no migration is performed.
  */
-export async function acquireStartupDatabase(databasePath) {
+export async function acquireStartupDatabase(
+  databasePath,
+  schedulerRealm = "local",
+) {
+  if (schedulerRealm !== "local" && schedulerRealm !== "production")
+    return { status: "blocked", code: "DATABASE_SCHEMA_UNVERIFIED" };
   let lease;
   try {
     lease = await acquireDatabaseMaintenance(databasePath);
@@ -2424,7 +2429,11 @@ export async function acquireStartupDatabase(databasePath) {
           .run(async () => {
             const { readSchedulerReceiptUnderLease } =
               await import("./scheduled-search-runtime.js");
-            return readSchedulerReceiptUnderLease(lease.database, operationId);
+            return readSchedulerReceiptUnderLease(
+              lease.database,
+              operationId,
+              schedulerRealm,
+            );
           })
           .catch(() => null),
       listSchedulerReceipts: (after) =>
@@ -2432,7 +2441,11 @@ export async function acquireStartupDatabase(databasePath) {
           .run(async () => {
             const { listSchedulerReceiptsUnderLease } =
               await import("./scheduled-search-runtime.js");
-            return listSchedulerReceiptsUnderLease(lease.database, after);
+            return listSchedulerReceiptsUnderLease(
+              lease.database,
+              after,
+              schedulerRealm,
+            );
           })
           .catch(() => []),
       reconcileSchedulerReceipt: (evidence) =>
@@ -2443,6 +2456,7 @@ export async function acquireStartupDatabase(databasePath) {
             return reconcileSchedulerReceiptUnderLease(
               lease.database,
               evidence,
+              schedulerRealm,
             );
           })
           .catch(() => ({ state: "not-visible" })),
@@ -2451,7 +2465,11 @@ export async function acquireStartupDatabase(databasePath) {
           .run(async () => {
             const { readSchedulerHealthBindingUnderLease } =
               await import("./scheduled-search-runtime.js");
-            return readSchedulerHealthBindingUnderLease(lease.database, ruleId);
+            return readSchedulerHealthBindingUnderLease(
+              lease.database,
+              ruleId,
+              schedulerRealm,
+            );
           })
           .catch(() => null),
       createSchedulerMaintenance: (actor, input, digest) =>
@@ -3575,6 +3593,7 @@ export async function acquireStartupDatabase(databasePath) {
               lease.database,
               actor,
               source,
+              schedulerRealm,
             );
           })
           .catch(() => null),
@@ -3615,6 +3634,7 @@ export async function acquireStartupDatabase(databasePath) {
               actor,
               draftId,
               digest,
+              schedulerRealm,
             );
           })
           .catch(() => null),
@@ -3629,6 +3649,7 @@ export async function acquireStartupDatabase(databasePath) {
               draftId,
               fingerprint,
               digest,
+              schedulerRealm,
             );
           })
           .catch(() => null),
@@ -3642,6 +3663,7 @@ export async function acquireStartupDatabase(databasePath) {
               actor,
               ruleId,
               digest,
+              schedulerRealm,
             );
           })
           .catch(() => false),
@@ -3655,6 +3677,7 @@ export async function acquireStartupDatabase(databasePath) {
               actor,
               sourceId,
               digest,
+              schedulerRealm,
             );
           })
           .catch(() => null),
@@ -3663,7 +3686,10 @@ export async function acquireStartupDatabase(databasePath) {
           .run(async () => {
             const { listDueSchedulerRulesUnderLease } =
               await import("./scheduled-search-runtime.js");
-            return listDueSchedulerRulesUnderLease(lease.database);
+            return listDueSchedulerRulesUnderLease(
+              lease.database,
+              schedulerRealm,
+            );
           })
           .catch(() => []),
       claimSchedulerRun: (id, observation) =>
@@ -3671,7 +3697,12 @@ export async function acquireStartupDatabase(databasePath) {
           .run(async () => {
             const { claimSchedulerRunUnderLease } =
               await import("./scheduled-search-runtime.js");
-            return claimSchedulerRunUnderLease(lease.database, id, observation);
+            return claimSchedulerRunUnderLease(
+              lease.database,
+              id,
+              observation,
+              schedulerRealm,
+            );
           })
           .catch(() => ({ state: "blocked" })),
       readSchedulerRun: (id, claim) =>
@@ -3679,7 +3710,12 @@ export async function acquireStartupDatabase(databasePath) {
           .run(async () => {
             const { readSchedulerRunUnderLease } =
               await import("./scheduled-search-runtime.js");
-            return readSchedulerRunUnderLease(lease.database, id, claim);
+            return readSchedulerRunUnderLease(
+              lease.database,
+              id,
+              claim,
+              schedulerRealm,
+            );
           })
           .catch(() => null),
       finishSchedulerRun: (id, claim, outcome) =>
@@ -3692,6 +3728,7 @@ export async function acquireStartupDatabase(databasePath) {
               id,
               claim,
               outcome,
+              schedulerRealm,
             );
           })
           .catch(() => false),
@@ -3707,6 +3744,7 @@ export async function acquireStartupDatabase(databasePath) {
               action,
               request,
               observation,
+              schedulerRealm,
             );
           })
           .catch(() => ({ state: "unavailable" })),

@@ -319,7 +319,10 @@ export async function assertTargetedSearchNativeContract(
       );
       const fingerprints = createReleaseEvidenceFingerprints(secret);
       secret.fill(0);
-      lease = await acquireStartupDatabase(fixture.file);
+      lease = await acquireStartupDatabase(
+        fixture.file,
+        scheduler ? "production" : "local",
+      );
       assert.equal(lease.status, "verified");
       const baseUrl = "https://" + identity + ":" + relay.address().port + "/";
       const draft = await lease.createArrDraft(
@@ -996,6 +999,19 @@ export async function assertTargetedSearchNativeContract(
             assert.equal(confirmed.state, "scheduled-rule-enabled");
             const rule = confirmed.rule;
             assert.equal(rule.status, "enabled");
+            // The pinned binary proof must exercise the same durable
+            // production-only approval domain as production Web, not a local
+            // fixture rule that would be invisible to the production worker.
+            fixture.withDb((db) => {
+              const binding = db
+                .prepare(
+                  "SELECT configuration_digest,assignment_revision,factor_id FROM arr_production_scheduler_consents WHERE rule_id=?",
+                )
+                .get(rule.ruleId);
+              assert.match(binding.configuration_digest, /^[0-9a-f]{64}$/u);
+              assert.ok(binding.assignment_revision > 0);
+              assert.equal(typeof binding.factor_id, "string");
+            });
             assert.equal(
               (await call(confirmation)).state,
               "scheduled-rule-stale",
@@ -1632,7 +1648,10 @@ export async function assertTargetedSearchNativeContract(
             // Stop/reopen the actual lease and prove the same current activation's
             // aggregate remains queryable without a native request.
             await lease.release();
-            lease = await acquireStartupDatabase(fixture.file);
+            lease = await acquireStartupDatabase(
+              fixture.file,
+              scheduler ? "production" : "local",
+            );
             assert.equal(lease.status, "verified");
             const reopenedDownloads = await lease.readDownloadObservations(
               fixture.adminId,
@@ -1654,7 +1673,7 @@ export async function assertTargetedSearchNativeContract(
             process.stdout.write(
               "Verified " +
                 kind +
-                " scheduler durable consent, true singleton native POSTs, scheduler provenance, Web opt-in, native health/maintenance, independent terminal reconciliation, read-only OAuth scheduler inventory and revocation, independent native observed health with Web/MCP parity and paginated long history, no replay; isolated fixture only\n",
+                " production scheduler durable consent, true singleton native POSTs, scheduler provenance, Web opt-in, native health/maintenance, independent terminal reconciliation, read-only OAuth scheduler inventory and revocation, independent native observed health with Web/MCP parity and paginated long history, no replay; isolated fixture only\n",
             );
             return;
           }

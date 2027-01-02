@@ -109,7 +109,48 @@ function gateOpen(db: DatabaseSync) {
     .get();
   return g?.write_hold === 0 && g.hold_reason === "fresh";
 }
-function currentDraft(db: DatabaseSync, r: Row): ScheduledSearchDraft | null {
+/** Realm comes only from the trusted process, never request JSON. */
+type SchedulerRealm = "local" | "production";
+function productionAuthority(db: DatabaseSync, actor: string) {
+  const row = db
+    .prepare(
+      `SELECT ar.revision,f.id AS factor_id,f.confirmed_at_ms
+     FROM user_accounts u JOIN roles r ON r.key=u.role_key AND r.is_builtin=1
+     JOIN account_role_assignment_revisions ar ON ar.user_id=u.id
+     JOIN totp_factors f ON f.user_id=u.id
+     WHERE u.id=? AND u.is_active=1 AND r.key='administrator' AND f.confirmed_at_ms IS NOT NULL`,
+    )
+    .get(actor);
+  return row &&
+    typeof row.revision === "number" &&
+    Number.isSafeInteger(row.revision) &&
+    row.revision > 0 &&
+    typeof row.factor_id === "string" &&
+    row.factor_id.length > 0 &&
+    row.factor_id.length <= 128 &&
+    validTime(row.confirmed_at_ms)
+    ? {
+        revision: row.revision,
+        factorId: row.factor_id,
+        confirmedAtMs: row.confirmed_at_ms,
+      }
+    : null;
+}
+function productionConsent(db: DatabaseSync, ruleId: string) {
+  return db
+    .prepare("SELECT * FROM arr_production_scheduler_consents WHERE rule_id=?")
+    .get(ruleId);
+}
+function realmMatches(db: DatabaseSync, r: Row, realm: SchedulerRealm) {
+  if (!validUuid(r.id)) return false;
+  const bound = productionConsent(db, r.id);
+  return realm === "production" ? !!bound : realm === "local" && !bound;
+}
+function currentDraft(
+  db: DatabaseSync,
+  r: Row,
+  realm: SchedulerRealm = "local",
+): ScheduledSearchDraft | null {
   if (
     typeof r.creator_id !== "string" ||
     typeof r.instance_id !== "string" ||
@@ -127,6 +168,20 @@ function currentDraft(db: DatabaseSync, r: Row): ScheduledSearchDraft | null {
       .get(r.creator_id)
   )
     return null;
+  if (!realmMatches(db, r, realm)) return null;
+  if (realm === "production") {
+    const authority = productionAuthority(db, r.creator_id);
+    const consent = productionConsent(db, String(r.id));
+    if (
+      !authority ||
+      !consent ||
+      consent.configuration_digest !== r.configuration_digest ||
+      consent.assignment_revision !== authority.revision ||
+      consent.factor_id !== authority.factorId ||
+      consent.factor_confirmed_at_ms !== authority.confirmedAtMs
+    )
+      return null;
+  }
   const d = readScheduledSearchDraftSnapshot(db, r.creator_id, r.draft_id);
   return d &&
     d.sourceId === r.instance_id &&
@@ -397,6 +452,7 @@ function maintenanceSnapshot(
 export function readSchedulerHealthBindingUnderLease(
   file: string,
   ruleId: string,
+  realm: SchedulerRealm = "local",
 ): SchedulerHealthBinding | null {
   if (!validUuid(ruleId)) return null;
   return read(file, (db) => {
@@ -411,7 +467,7 @@ export function readSchedulerHealthBindingUnderLease(
       )
     )
       return null;
-    const d = currentDraft(db, r);
+    const d = currentDraft(db, r, realm);
     if (!d) return null;
     const nativeVersion = db
       .prepare(
@@ -454,11 +510,28 @@ function usage(db: DatabaseSync, ruleId: string, t: number) {
 /** A durable scheduler consent is distinct from a saved draft and from a
  * targeted interactive write grant. This internal boundary is only invoked
  * after a separate one-use Web review; the worker never receives a session. */
+function consentPreviewDigest(
+  db: DatabaseSync,
+  d: ScheduledSearchDraft,
+  realm: SchedulerRealm,
+) {
+  if (realm === "local") return fingerprint(d);
+  const authority =
+    realm === "production" ? productionAuthority(db, d.creatorId) : null;
+  return authority
+    ? hash([
+        "arrpilot-production-scheduler-consent-v1",
+        fingerprint(d),
+        authority,
+      ])
+    : null;
+}
 export function readSchedulerApprovalUnderLease(
   file: string,
   actor: string,
   draftId: string,
   digest: Uint8Array,
+  realm: SchedulerRealm = "local",
 ): ScheduledRuleApprovalPreview | null {
   if (typeof actor !== "string" || !validUuid(draftId) || !session(digest))
     return null;
@@ -474,9 +547,11 @@ export function readSchedulerApprovalUnderLease(
         .get(draftId)
     )
       return null;
+    const configurationDigest = consentPreviewDigest(db, d, realm);
+    if (!configurationDigest) return null;
     return {
       draftId,
-      configurationDigest: fingerprint(d),
+      configurationDigest,
       sourceId: d.sourceId,
       nextRunMs: d.nextRunMs,
       perRun: d.perRun,
@@ -492,6 +567,7 @@ export function approveSchedulerRuleUnderLease(
   draftId: string,
   expectedDigest: string,
   digest: Uint8Array,
+  realm: SchedulerRealm = "local",
 ): ScheduledRuleSummary | null {
   if (
     typeof actor !== "string" ||
@@ -508,7 +584,7 @@ export function approveSchedulerRuleUnderLease(
     if (
       !d ||
       d.nextRunMs <= t ||
-      fingerprint(d) !== expectedDigest ||
+      consentPreviewDigest(db, d, realm) !== expectedDigest ||
       db
         .prepare("SELECT 1 FROM arr_scheduled_search_rules WHERE draft_id=?")
         .get(draftId)
@@ -520,6 +596,9 @@ export function approveSchedulerRuleUnderLease(
       )
       .get(actor, d.sourceId)?.n;
     if (typeof count !== "number" || count >= maxRules) return null;
+    const authority =
+      realm === "production" ? productionAuthority(db, actor) : null;
+    if (realm === "production" && !authority) return null;
     const id = randomUUID();
     db.prepare(
       `INSERT INTO arr_scheduled_search_rules(id,draft_id,creator_id,instance_id,activation_id,write_epoch,draft_version,configuration_digest,approved_at_ms,updated_at_ms,next_run_ms,status,reason)
@@ -532,11 +611,21 @@ export function approveSchedulerRuleUnderLease(
       d.activationId,
       d.writeEpoch,
       d.version,
-      expectedDigest,
+      fingerprint(d),
       t,
       t,
       d.nextRunMs,
     );
+    if (authority)
+      db.prepare(
+        "INSERT INTO arr_production_scheduler_consents(rule_id,configuration_digest,assignment_revision,factor_id,factor_confirmed_at_ms) VALUES(?,?,?,?,?)",
+      ).run(
+        id,
+        fingerprint(d),
+        authority.revision,
+        authority.factorId,
+        authority.confirmedAtMs,
+      );
     event(db, id, t, "enabled", "approved", "actor");
     return summary(getRule(db, id)!);
   });
@@ -549,6 +638,7 @@ export function listSchedulerRulesUnderLease(
   actor: string,
   sourceId: string,
   digest: Uint8Array,
+  realm: SchedulerRealm = "local",
 ): readonly ScheduledRuleSummary[] | null {
   if (
     typeof actor !== "string" ||
@@ -560,9 +650,9 @@ export function listSchedulerRulesUnderLease(
     if (!signedInAdministrator(db, actor, digest, nowMs())) return null;
     return db
       .prepare(
-        "SELECT * FROM arr_scheduled_search_rules WHERE creator_id=? AND instance_id=? ORDER BY approved_at_ms DESC,id LIMIT 100",
+        "SELECT * FROM arr_scheduled_search_rules WHERE creator_id=? AND instance_id=? AND (EXISTS(SELECT 1 FROM arr_production_scheduler_consents p WHERE p.rule_id=arr_scheduled_search_rules.id))=? ORDER BY approved_at_ms DESC,id LIMIT 100",
       )
-      .all(actor, sourceId)
+      .all(actor, sourceId, realm === "production" ? 1 : 0)
       .flatMap((r) => {
         const s = summary(r);
         return s ? [s] : [];
@@ -576,6 +666,7 @@ export function readSchedulerInventoryUnderLease(
   file: string,
   actor: string,
   sourceId: string,
+  realm: SchedulerRealm = "local",
 ): SchedulerInventory | null {
   if (
     typeof actor !== "string" ||
@@ -602,9 +693,9 @@ export function readSchedulerInventoryUnderLease(
     const rows = db
       .prepare(
         `SELECT * FROM arr_scheduled_search_rules
-      WHERE creator_id=? AND instance_id=? ORDER BY approved_at_ms DESC,id LIMIT 101`,
+      WHERE creator_id=? AND instance_id=? AND (EXISTS(SELECT 1 FROM arr_production_scheduler_consents p WHERE p.rule_id=arr_scheduled_search_rules.id))=? ORDER BY approved_at_ms DESC,id LIMIT 101`,
       )
-      .all(actor, sourceId);
+      .all(actor, sourceId, realm === "production" ? 1 : 0);
     const rules = rows.slice(0, 100).flatMap((r) => {
       const row = summary(r);
       if (!row) return [];
@@ -641,7 +732,7 @@ export function readSchedulerInventoryUnderLease(
       return [
         {
           ...row,
-          binding: currentDraft(db, r)
+          binding: currentDraft(db, r, realm)
             ? ("current" as const)
             : ("changed" as const),
           latestRun,
@@ -667,34 +758,47 @@ export function readSchedulerInventoryUnderLease(
  * token, key, URL, native selection or grant is emitted from this inventory. */
 export function listDueSchedulerRulesUnderLease(
   file: string,
+  realm: SchedulerRealm = "local",
 ): readonly Readonly<{
   ruleId: string;
   sourceId: string;
   activationId: string;
 }>[] {
-  return read(file, (db) =>
-    db
+  const query = (db: DatabaseSync) => {
+    const t = nowMs();
+    return db
       .prepare(
-        `SELECT id,instance_id,activation_id FROM arr_scheduled_search_rules
+        `SELECT * FROM arr_scheduled_search_rules
     WHERE next_run_ms<=? AND instance_id IS NOT NULL AND creator_id IS NOT NULL AND
     (status='enabled' OR (status='suspended' AND reason IN ('maintenance','source-unavailable')))
+    AND (EXISTS(SELECT 1 FROM arr_production_scheduler_consents p WHERE p.rule_id=arr_scheduled_search_rules.id))=?
     ORDER BY next_run_ms,id LIMIT 20`,
       )
-      .all(nowMs())
-      .flatMap((r) =>
-        validUuid(r.id) &&
-        typeof r.instance_id === "string" &&
-        validUuid(r.activation_id)
-          ? [
-              {
-                ruleId: r.id,
-                sourceId: r.instance_id,
-                activationId: r.activation_id,
-              },
-            ]
-          : [],
-      ),
-  );
+      .all(t, realm === "production" ? 1 : 0)
+      .flatMap((r) => {
+        if (
+          !validUuid(r.id) ||
+          typeof r.instance_id !== "string" ||
+          !validUuid(r.activation_id)
+        )
+          return [];
+        // Persist revocation before any production worker requests native
+        // evidence. Local preview retains its previous read-only due listing.
+        if (realm === "production" && !currentDraft(db, r, realm)) {
+          abortOwnedRuns(db, r.id, t, "authorization-changed");
+          suspend(db, r, t, "authorization-changed", "system");
+          return [];
+        }
+        return [
+          {
+            ruleId: r.id,
+            sourceId: r.instance_id,
+            activationId: r.activation_id,
+          },
+        ];
+      });
+  };
+  return realm === "production" ? write(file, query) : read(file, query);
 }
 /** Under the same exclusive transaction as command reservation, claim one
  * due run per instance. A health observation is server-produced, never Web
@@ -703,6 +807,7 @@ export function claimSchedulerRunUnderLease(
   file: string,
   ruleId: string,
   observation: SchedulerObservation,
+  realm: SchedulerRealm = "local",
 ): ScheduledRunClaim | { state: "not-due" | "blocked" | "deferred" } {
   if (
     !validUuid(ruleId) ||
@@ -718,6 +823,7 @@ export function claimSchedulerRunUnderLease(
       r = getRule(db, ruleId);
     if (
       !r ||
+      !realmMatches(db, r, realm) ||
       !validTime(r.next_run_ms) ||
       r.next_run_ms > t ||
       !(
@@ -727,7 +833,7 @@ export function claimSchedulerRunUnderLease(
       )
     )
       return { state: "not-due" };
-    const d = currentDraft(db, r);
+    const d = currentDraft(db, r, realm);
     if (!d) {
       abortOwnedRuns(db, ruleId, t, "authorization-changed");
       suspend(db, r, t, "authorization-changed");
@@ -822,6 +928,7 @@ export function schedulerRunSnapshot(
   db: DatabaseSync,
   runId: string,
   claimId: string,
+  realm: SchedulerRealm = "local",
 ): SchedulerRunBinding | null {
   if (!validUuid(runId) || !validUuid(claimId)) return null;
   const run = db
@@ -841,7 +948,7 @@ export function schedulerRunSnapshot(
   const r = getRule(db, run.rule_id);
   if (!r || r.status !== "enabled" || r.next_run_ms !== run.due_at_ms)
     return null;
-  const d = currentDraft(db, r);
+  const d = currentDraft(db, r, realm);
   if (!d || d.creatorId !== run.creator_id || d.sourceId !== run.instance_id)
     return null;
   return {
@@ -855,8 +962,9 @@ export function readSchedulerRunUnderLease(
   file: string,
   runId: string,
   claimId: string,
+  realm: SchedulerRealm = "local",
 ): SchedulerRunBinding | null {
-  return read(file, (db) => schedulerRunSnapshot(db, runId, claimId));
+  return read(file, (db) => schedulerRunSnapshot(db, runId, claimId, realm));
 }
 /** Shared ledger write admission invokes this while holding BEGIN IMMEDIATE.
  * Counts reservations conservatively, across all owners/rules and native
@@ -867,9 +975,10 @@ export function schedulerTargetAdmission(
   claimId: string,
   key: string,
   t: number,
+  realm: SchedulerRealm = "local",
 ): SchedulerRunBinding | null {
   if (!validDigest(key) || !validTime(t)) return null;
-  const binding = schedulerRunSnapshot(db, runId, claimId);
+  const binding = schedulerRunSnapshot(db, runId, claimId, realm);
   if (!binding || t < binding.startedAtMs) return null;
   const d = binding.draft,
     target = d.targets.find((x) => x.key === key)?.target;
@@ -963,6 +1072,7 @@ export function finishSchedulerRunUnderLease(
   runId: string,
   claimId: string,
   outcome: RunOutcome,
+  realm: SchedulerRealm = "local",
 ): boolean {
   if (
     !validUuid(runId) ||
@@ -989,8 +1099,9 @@ export function finishSchedulerRunUnderLease(
         .get(runId, claimHash(claimId));
     if (!run || !validUuid(run.rule_id)) return false;
     const r = getRule(db, run.rule_id);
-    if (!r || r.status !== "enabled") return false;
-    const d = currentDraft(db, r);
+    if (!r || !realmMatches(db, r, realm) || r.status !== "enabled")
+      return false;
+    const d = currentDraft(db, r, realm);
     const pending = db
       .prepare(
         "SELECT 1 FROM arr_command_intents WHERE scheduler_run_id=? AND state IN ('reserved','dispatching','outcome-unknown') LIMIT 1",
@@ -1061,6 +1172,7 @@ export function cancelSchedulerRuleUnderLease(
   actor: string,
   ruleId: string,
   digest: Uint8Array,
+  realm: SchedulerRealm = "local",
 ): boolean {
   if (typeof actor !== "string" || !validUuid(ruleId) || !session(digest))
     return false;
@@ -1069,6 +1181,7 @@ export function cancelSchedulerRuleUnderLease(
       r = getRule(db, ruleId);
     if (
       !r ||
+      !realmMatches(db, r, realm) ||
       r.creator_id !== actor ||
       !["enabled", "suspended"].includes(String(r.status)) ||
       !signedInAdministrator(db, actor, digest, t)
@@ -1157,6 +1270,7 @@ export function runSchedulerCommandUnderLease(
   action: WorkerAction,
   request: WorkerRequest,
   observation?: SchedulerObservation,
+  realm: SchedulerRealm = "local",
 ): CommandLedgerResult {
   const blocked = { state: "not-visible" } as const;
   if (
@@ -1179,10 +1293,20 @@ export function runSchedulerCommandUnderLease(
       typeof run.instance_id !== "string"
     )
       return blocked;
+    const rule =
+      typeof run.rule_id === "string" ? getRule(db, run.rule_id) : null;
+    if (!rule || !realmMatches(db, rule, realm)) return blocked;
     const binding =
       action === "reserve"
-        ? schedulerTargetAdmission(db, runId, runClaimId, request.targetKey, t)
-        : schedulerRunSnapshot(db, runId, runClaimId);
+        ? schedulerTargetAdmission(
+            db,
+            runId,
+            runClaimId,
+            request.targetKey,
+            t,
+            realm,
+          )
+        : schedulerRunSnapshot(db, runId, runClaimId, realm);
     const target = binding?.draft.targets.find(
       (x) => x.key === request.targetKey,
     )?.target;
@@ -1237,6 +1361,7 @@ export function runSchedulerCommandUnderLease(
 function receiptBinding(
   db: DatabaseSync,
   operationId: string,
+  realm: SchedulerRealm,
 ): SchedulerReceiptBinding | null {
   if (!validUuid(operationId) || !gateOpen(db)) return null;
   const row = db
@@ -1262,7 +1387,7 @@ function receiptBinding(
     ].includes(String(r.reason))
   )
     return null;
-  const d = currentDraft(db, r);
+  const d = currentDraft(db, r, realm);
   if (!d || d.creatorId !== row.creator_id || d.sourceId !== row.instance_id)
     return null;
   const receipt = readSchedulerReceiptInSnapshot(
@@ -1285,29 +1410,32 @@ function receiptBinding(
 export function readSchedulerReceiptUnderLease(
   file: string,
   operationId: string,
+  realm: SchedulerRealm = "local",
 ): SchedulerReceiptBinding | null {
-  return read(file, (db) => receiptBinding(db, operationId));
+  return read(file, (db) => receiptBinding(db, operationId, realm));
 }
 /** Opaque lexicographic pagination continues past unavailable receipts rather
  * than letting one old native command starve the others. */
 export function listSchedulerReceiptsUnderLease(
   file: string,
   after: string | null,
+  realm: SchedulerRealm = "local",
 ): readonly string[] {
   if (after !== null && !validUuid(after)) return [];
   return read(file, (db) =>
     db
       .prepare(
         `SELECT c.id FROM arr_command_intents c JOIN arr_scheduled_search_runs run ON run.id=c.scheduler_run_id
-    WHERE c.channel='scheduler' AND c.state='accepted' AND c.reconciled_at_ms IS NULL AND run.state<>'claimed' AND (? IS NULL OR c.id>?) ORDER BY c.id LIMIT 20`,
+    WHERE c.channel='scheduler' AND c.state='accepted' AND c.reconciled_at_ms IS NULL AND run.state<>'claimed' AND (EXISTS(SELECT 1 FROM arr_production_scheduler_consents p WHERE p.rule_id=run.rule_id))=? AND (? IS NULL OR c.id>?) ORDER BY c.id LIMIT 20`,
       )
-      .all(after, after)
+      .all(realm === "production" ? 1 : 0, after, after)
       .flatMap((r) => (validUuid(r.id) ? [r.id] : [])),
   );
 }
 export function reconcileSchedulerReceiptUnderLease(
   file: string,
   e: SchedulerTerminalEvidence,
+  realm: SchedulerRealm = "local",
 ): CommandLedgerResult {
   if (
     !e ||
@@ -1317,7 +1445,7 @@ export function reconcileSchedulerReceiptUnderLease(
   )
     return { state: "invalid" };
   return write(file, (db) => {
-    const b = receiptBinding(db, e.operationId);
+    const b = receiptBinding(db, e.operationId, realm);
     if (!b || b.ruleId !== e.ruleId || b.runId !== e.runId)
       return { state: "not-visible" };
     const q = parseCommandLedgerRequest("reconcile-targeted", b.creatorId, {

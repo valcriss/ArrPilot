@@ -171,6 +171,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20270102105000_oauth_native_targeted_batch",
           "20270102115000_oauth_native_release_group",
           "20270102142000_production_mcp_statistics",
+          "20270102145000_production_scheduler_consent",
         ],
       );
       assert.deepEqual(readSettings(rerun), {
@@ -1562,6 +1563,77 @@ test("production MCP statistics migration isolates legacy callback identities an
         ),
       /CHECK constraint failed/,
     );
+  } finally {
+    db.close();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("production scheduler migration leaves historical approvals local only and enforces exact rule provenance", async () => {
+  const sandbox = await mkdtemp(
+    join(tmpdir(), "arrpilot-production-scheduler-migration-"),
+  );
+  const file = join(sandbox, "fixture.db"),
+    root = new URL("../prisma/migrations/", import.meta.url),
+    name = "20270102145000_production_scheduler_consent";
+  const db = new DatabaseSync(file, { allowExtension: false });
+  try {
+    db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL");
+    const names = readdirSync(root, { withFileTypes: true })
+      .filter((x) => x.isDirectory())
+      .map((x) => x.name)
+      .sort();
+    for (const n of names.filter((n) => n < name))
+      db.exec(readFileSync(new URL(n + "/migration.sql", root), "utf8"));
+    const draft = "00000000-0000-4000-8000-000000000001",
+      rule = "00000000-0000-4000-8000-000000000002",
+      activation = "00000000-0000-4000-8000-000000000003",
+      epoch = "00000000-0000-4000-8000-000000000004",
+      digest = "a".repeat(64);
+    db.prepare(
+      "INSERT INTO arr_scheduled_search_drafts VALUES(?,NULL,NULL,?,?,'missing','draft',1,1,86400001,86400000,10,50,86400000)",
+    ).run(draft, activation, epoch);
+    db.prepare(
+      "INSERT INTO arr_scheduled_search_rules(id,draft_id,creator_id,instance_id,activation_id,write_epoch,draft_version,configuration_digest,approved_at_ms,updated_at_ms,next_run_ms,status,reason) VALUES(?,?,NULL,NULL,?,?,1,?,1,1,86400001,'enabled','approved')",
+    ).run(rule, draft, activation, epoch, digest);
+    db.exec(readFileSync(new URL(name + "/migration.sql", root), "utf8"));
+    assert.equal(
+      db
+        .prepare("SELECT count(*) AS n FROM arr_production_scheduler_consents")
+        .get().n,
+      0,
+    );
+    assert.equal(
+      db
+        .prepare("SELECT status FROM arr_scheduled_search_rules WHERE id=?")
+        .get(rule).status,
+      "enabled",
+    );
+    const insert = db.prepare(
+      "INSERT INTO arr_production_scheduler_consents VALUES(?,?,?,?,?)",
+    );
+    assert.throws(
+      () => insert.run(activation, digest, 1, "factor", 2),
+      /FOREIGN KEY constraint failed/,
+    );
+    assert.throws(
+      () => insert.run(rule, "bad", 1, "factor", 2),
+      /CHECK constraint failed/,
+    );
+    assert.throws(
+      () => insert.run(rule, digest, 0, "factor", 2),
+      /CHECK constraint failed/,
+    );
+    assert.throws(
+      () => insert.run(rule, digest, 1, "", 2),
+      /CHECK constraint failed/,
+    );
+    assert.equal(insert.run(rule, digest, 1, "factor", 2).changes, 1);
+    assert.throws(
+      () => insert.run(rule, digest, 2, "factor", 2),
+      /UNIQUE constraint failed/,
+    );
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   } finally {
     db.close();
     await rm(sandbox, { recursive: true, force: true });

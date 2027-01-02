@@ -592,9 +592,21 @@ model ArrScheduledSearchRule {
   instance ArrInstance? @relation(fields:[instanceId],references:[id],onDelete:SetNull,onUpdate:Restrict)
   events ArrScheduledSearchRuleEvent[]
   runs ArrScheduledSearchRun[]
+  productionConsent ArrProductionSchedulerConsent?
 
   @@index([status,nextRunMs,id],map:"arr_scheduled_search_rules_due_idx")
   @@map("arr_scheduled_search_rules")
+}
+
+model ArrProductionSchedulerConsent {
+  ruleId String @id @map("rule_id")
+  configurationDigest String @map("configuration_digest")
+  assignmentRevision Int @map("assignment_revision")
+  factorId String @map("factor_id")
+  factorConfirmedAtMs BigInt @map("factor_confirmed_at_ms")
+  rule ArrScheduledSearchRule @relation(fields:[ruleId],references:[id],onDelete:Restrict,onUpdate:Restrict)
+
+  @@map("arr_production_scheduler_consents")
 }
 
 model ArrScheduledSearchRuleEvent {

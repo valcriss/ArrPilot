@@ -56,6 +56,16 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
 
   for (const [label, sql, code] of [
     [
+      "missing production scheduler consent",
+      "DROP TABLE arr_production_scheduler_consents",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "relaxed production scheduler consent",
+      "DROP TABLE arr_production_scheduler_consents; CREATE TABLE arr_production_scheduler_consents(rule_id TEXT PRIMARY KEY,configuration_digest TEXT,assignment_revision INTEGER,factor_id TEXT,factor_confirmed_at_ms INTEGER)",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing production MCP statistics table",
       "DROP TABLE arr_production_mcp_daily_statistics",
       "DATABASE_SCHEMA_LAYOUT",

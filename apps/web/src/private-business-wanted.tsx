@@ -1,3 +1,4 @@
+import { BusinessScheduler } from "./private-business-scheduler";
 import { useEffect, useRef, useState } from "react";
 import { Button, Panel } from "@arrpilot/ui";
 import type { BusinessContext } from "./private-business-context";
@@ -637,6 +638,26 @@ export function BusinessWanted({
               )}
             </>
           )}
+        {context.capabilities.scheduler && source && !page?.plan && !busy && (
+          <BusinessScheduler
+            key={sourceId + ":" + mode + ":" + (page?.observedAt ?? "none")}
+            context={context}
+            locale={locale}
+            source={sourceId}
+            mode={mode === "missing" ? "missing" : "upgrade"}
+            candidates={(monitored ? displayRows : []).flatMap((row) =>
+              row.target &&
+              row.monitored &&
+              (row.eligibility === "eligible-metadata" ||
+                row.eligibility === "quality-upgrade") &&
+              (!row.preference || row.preference.effectiveExclusion === "none")
+                ? [{ target: row.target, title: row.title }]
+                : [],
+            )}
+            beginRead={beginRead}
+            onDenied={onDenied}
+          />
+        )}
         {busy && <p role="status">{l.busy}</p>}
         {error && <p role="alert">{l.error}</p>}
         {preferenceSaved && page && <p role="status">{l.personalSaved}</p>}

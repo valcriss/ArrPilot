@@ -6,6 +6,9 @@ import {
 import { createPrivateSystemHealth } from "./private-system-health.js";
 import { createProductionObservationCycle } from "./production-observation-cycle.js";
 import { startSchedulerLoop } from "./scheduled-search-loop.js";
+import { createScheduledSearchWorker } from "./scheduled-search-worker.js";
+import { createSchedulerHealthObserver } from "./scheduled-search-health.js";
+import { createSchedulerReconciliation } from "./scheduled-search-reconciliation.js";
 import { createBoundedSerialOperationQueue } from "./bounded-serial-operation-queue.js";
 import type { assembleProductionOAuthRuntime } from "./assemble-production-oauth-runtime.js";
 import {
@@ -27,6 +30,7 @@ import {
   classifyProductionNativeMonitoring,
   admitsConfiguredProductionMonitoring,
   classifyProductionTargetedSearch,
+  classifyProductionScheduler,
   admitsSingletonProductionTargetedSearch,
   classifyProductionReleaseGrab,
   admitsSingletonProductionReleaseGrab,
@@ -73,6 +77,7 @@ export async function assembleProductionWebRuntime(
   signal?: AbortSignal,
   dependencies: Readonly<{
     scheduleObservations?: typeof startSchedulerLoop;
+    scheduleSearches?: typeof startSchedulerLoop;
     scheduleBackup?: typeof startSchedulerLoop;
     /** Internal read-transport qualification seam. Never supplied from
      * request data or environment; normal runtime uses its verified channel. */
@@ -136,7 +141,10 @@ export async function assembleProductionWebRuntime(
       throw new Error("Production source approval blocked");
     }
   }
-  const acquired = await acquireStartupDatabase(admission.databaseFile);
+  const acquired = await acquireStartupDatabase(
+    admission.databaseFile,
+    "production",
+  );
   if (acquired.status !== "verified")
     throw new Error("Production Web database unavailable");
   const lease = acquired;
@@ -157,6 +165,7 @@ export async function assembleProductionWebRuntime(
   let oauth:
     Awaited<ReturnType<typeof assembleProductionOAuthRuntime>> | undefined;
   let observationLoop: ReturnType<typeof startSchedulerLoop> | undefined;
+  let schedulerLoop: ReturnType<typeof startSchedulerLoop> | undefined;
   let backupMonitor: ReturnType<typeof createLiveBackupMonitor> | undefined;
   const readBackup = () =>
     backupMonitor?.read() ??
@@ -182,6 +191,7 @@ export async function assembleProductionWebRuntime(
         // Drain the independent SQLite backup lease before any teardown.
         await backupMonitor?.close();
         oauth?.close();
+        await schedulerLoop?.close();
         await observationLoop?.close();
         firstFactor?.close();
         ownMfa?.close();
@@ -373,6 +383,7 @@ export async function assembleProductionWebRuntime(
               config.nativePolicyMonitoringEnabled === true,
             productionTargetedSearch:
               config.nativeTargetedSearchEnabled === true,
+            schedulerAvailable: () => schedulerLoop !== undefined && !closing,
             productionNativeReleaseGrab:
               config.nativeReleaseGrabEnabled === true,
             ...(config.nativeReleaseGrabEnabled === true
@@ -473,6 +484,54 @@ export async function assembleProductionWebRuntime(
                 classifyProductionNativeMonitoring(input);
               const nativeTargeted = classifyProductionTargetedSearch(input);
               const nativeGrab = classifyProductionReleaseGrab(input);
+              if (classifyProductionScheduler(input)) {
+                const source = "draftId" in input ? input.draftId : null;
+                const pin = source ? pins.find(source) : null;
+                if (
+                  !config.schedulerEnabled ||
+                  !schedulerLoop ||
+                  closing ||
+                  identity.kind !== "builtin" ||
+                  identity.roleKey !== "administrator" ||
+                  !pin ||
+                  pin.allowPlainHttp === true ||
+                  !pin.baseUrl.startsWith("https://")
+                )
+                  return { state: "denied" } as const;
+                // A recurring production command is a separate sensitive
+                // authorization, so it requires the same recent MFA Web
+                // session as native access grants, at both review and confirm.
+                if (
+                  input.action === "scheduled-rule-prepare" ||
+                  input.action === "scheduled-rule-confirm"
+                ) {
+                  const recent = async () => {
+                    if (
+                      permission.signal.aborted ||
+                      !(await permission.stillSignedIn())
+                    )
+                      return false;
+                    const session = await lease.readWebSession(digest);
+                    return (
+                      !!session &&
+                      session.userId === actor &&
+                      hasRecentNativeApprovalSession(
+                        session,
+                        BigInt(Date.now()),
+                      ) &&
+                      !permission.signal.aborted
+                    );
+                  };
+                  if (!(await recent())) return { state: "denied" } as const;
+                  // Keep the digest live until the asynchronous reviewed
+                  // operation has finished its repeated authorization checks.
+                  return await service(actor, token, scope, input, {
+                    ...permission,
+                    stillSignedIn: recent,
+                  });
+                }
+                return service(actor, token, scope, input, permission);
+              }
               if (
                 nativeAddition ||
                 nativeMonitoring ||
@@ -649,7 +708,7 @@ export async function assembleProductionWebRuntime(
           ),
       },
       {
-        scheduler: () => undefined,
+        scheduler: () => schedulerLoop?.snapshot(),
         collector: () => observationLoop?.snapshot(),
         mcpAvailable: () => oauth !== undefined && !closing && !signal?.aborted,
         backup: readBackup,
@@ -743,7 +802,7 @@ export async function assembleProductionWebRuntime(
               lease.readLocalMetricsAggregate("production"),
           },
           {
-            scheduler: () => undefined,
+            scheduler: () => schedulerLoop?.snapshot(),
             collector: () => observationLoop?.snapshot(),
             backup: readBackup,
           },
@@ -1087,6 +1146,7 @@ export async function assembleProductionWebRuntime(
       productionNativePolicyMonitoring:
         config.nativePolicyMonitoringEnabled === true,
       productionTargetedSearch: config.nativeTargetedSearchEnabled === true,
+      productionScheduler: config.schedulerEnabled === true,
       productionNativeReleaseGrab: config.nativeReleaseGrabEnabled === true,
       async readBusinessCapabilities(actor, digest) {
         const identity = await lease.readWebBusinessRoleProof(actor, digest);
@@ -1100,6 +1160,7 @@ export async function assembleProductionWebRuntime(
               config.nativeReleaseGrabEnabled === true,
               config.nativeGroupMonitoringEnabled === true,
               config.nativePolicyMonitoringEnabled === true,
+              config.schedulerEnabled === true,
             )
           : null;
       },
@@ -1136,6 +1197,56 @@ export async function assembleProductionWebRuntime(
         },
       },
     });
+    if (config.schedulerEnabled) {
+      if (
+        !approval ||
+        !config.nativeTargetedSearchEnabled ||
+        closing ||
+        signal?.aborted
+      )
+        throw new Error(
+          "Production scheduler requires explicit search and source approval",
+        );
+      const sourceApproval = approval;
+      const find = (id: string) => {
+        const pin = sourceApproval.find(id);
+        return pin &&
+          pin.allowPlainHttp !== true &&
+          pin.baseUrl.startsWith("https://")
+          ? pin
+          : null;
+      };
+      const schedulerApproval = Object.freeze({
+        find,
+        admit: (...args: Parameters<typeof sourceApproval.admit>) =>
+          find(args[0]) ? sourceApproval.admit(...args) : null,
+      });
+      const options = {
+        store: lease,
+        approval: schedulerApproval,
+        openEnvelope: vault.open,
+        ...(dependencies.connectPrivateArrRead
+          ? { connect: dependencies.connectPrivateArrRead }
+          : {}),
+      };
+      const worker = createScheduledSearchWorker({
+        ...options,
+        observeHealth: createSchedulerHealthObserver(options),
+        ...(dependencies.connectPrivateTargetedSearch
+          ? { commandConnect: dependencies.connectPrivateTargetedSearch }
+          : {}),
+      });
+      const reconcile = createSchedulerReconciliation(options);
+      schedulerLoop = (dependencies.scheduleSearches ?? startSchedulerLoop)(
+        async (cycleSignal) => {
+          if (cycleSignal.aborted || !(await administratorReady())) return;
+          await reconcile(cycleSignal);
+          if (!cycleSignal.aborted && (await administratorReady()))
+            await worker(cycleSignal);
+        },
+        60_000,
+      );
+    }
     if (config.observationsEnabled) {
       if (!approval)
         throw new Error(

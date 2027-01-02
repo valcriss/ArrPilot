@@ -514,6 +514,27 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare(
       "SELECT id,draft_id,creator_id,instance_id,activation_id,write_epoch,draft_version,configuration_digest,approved_at_ms,updated_at_ms,next_run_ms,status,reason,failure_count FROM arr_scheduled_search_rules LIMIT 0",
     );
+    const productionSchedulerConsentStatement = manifest
+      .get("20270102145000_production_scheduler_consent")
+      ?.sql.split(/\n(?=CREATE |COMMIT;)/u)
+      .find((part) =>
+        part.startsWith("CREATE TABLE arr_production_scheduler_consents "),
+      );
+    requireSchema(
+      productionSchedulerConsentStatement &&
+        table.get("arr_production_scheduler_consents") &&
+        db
+          .prepare(
+            "SELECT sql FROM sqlite_schema WHERE name='arr_production_scheduler_consents' AND type='table'",
+          )
+          .get()
+          ?.sql?.trim() ===
+          productionSchedulerConsentStatement.trim().replace(/;$/u, ""),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT rule_id,configuration_digest,assignment_revision,factor_id,factor_confirmed_at_ms FROM arr_production_scheduler_consents LIMIT 0",
+    );
     db.prepare(
       "SELECT id,rule_id,creator_id,instance_id,due_at_ms,started_at_ms,finished_at_ms,claim_digest,state,reason FROM arr_scheduled_search_runs LIMIT 0",
     );

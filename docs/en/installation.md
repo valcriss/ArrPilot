@@ -184,3 +184,5 @@ failure does not make other services unavailable. Use the offline
 recovery guide to verify and restore archives, not an HTTP/MCP action.
 Keep required historical keys and an off-server copy separately. The
 opt-in is not evidence of deployment acceptance.
+
+The production native scheduler is disabled by default. Explicitly set `ARRPILOT_PRODUCTION_SCHEDULER=1` with `ARRPILOT_PRODUCTION_TARGETED_SEARCH=1` and an approved pinned HTTPS source. Historical local rules are not promoted. Enabling a new rule requires a recent administrator MFA session (under five minutes), exact review and separate consent.

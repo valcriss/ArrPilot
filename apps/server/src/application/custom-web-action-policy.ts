@@ -428,6 +428,7 @@ export function projectProductionBusinessCapabilities(
   nativeReleaseGrabEnabled = false,
   nativeGroupMonitoringEnabled = false,
   nativePolicyMonitoringEnabled = false,
+  schedulerEnabled = false,
 ) {
   const allows = (action: string, review?: string, category?: string) => {
     if (!configured) return false;
@@ -490,6 +491,13 @@ export function projectProductionBusinessCapabilities(
     identity.kind === "builtin" &&
     identity.roleKey === "administrator"
       ? { nativePolicyMonitoring: true as const }
+      : {}),
+    ...(configured &&
+    schedulerEnabled &&
+    nativeTargetedSearchEnabled &&
+    identity.kind === "builtin" &&
+    identity.roleKey === "administrator"
+      ? { scheduler: true as const }
       : {}),
     wantedReview: allows("review", "wanted"),
     wantedPreferences: allows("review", "wanted") && allows("preference-read"),

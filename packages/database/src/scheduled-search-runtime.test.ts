@@ -997,3 +997,147 @@ test("read-only inventory requires a current active source grant, exposes only a
     f.close();
   }
 });
+
+test("production consent is separate from historical rules and bound to administrator identity and MFA", () => {
+  const f = fixture();
+  try {
+    const local = f.rule("owner", [1]).r;
+    const d = f.draft("owner", [2]);
+    const localPreview = preview(f.file, "owner", d.id, f.token)!;
+    const productionPreview = preview(
+      f.file,
+      "owner",
+      d.id,
+      f.token,
+      "production",
+    )!;
+    expect(productionPreview.configurationDigest).not.toBe(
+      localPreview.configurationDigest,
+    );
+    expect(
+      approve(
+        f.file,
+        "owner",
+        d.id,
+        localPreview.configurationDigest,
+        f.token,
+        "production",
+      ),
+    ).toBeNull();
+    expect(
+      approve(
+        f.file,
+        "owner",
+        d.id,
+        productionPreview.configurationDigest,
+        f.token,
+      ),
+    ).toBeNull();
+    const prod = approve(
+      f.file,
+      "owner",
+      d.id,
+      productionPreview.configurationDigest,
+      f.token,
+      "production",
+    )!;
+    expect(prod.status).toBe("enabled");
+    expect(listRules(f.file, "owner", f.source, f.token)).toEqual([local]);
+    expect(listRules(f.file, "owner", f.source, f.token, "production")).toEqual(
+      [prod],
+    );
+    f.advance(day);
+    expect(due(f.file)).toEqual([
+      expect.objectContaining({ ruleId: local.ruleId }),
+    ]);
+    expect(due(f.file, "production")).toEqual([
+      expect.objectContaining({ ruleId: prod.ruleId }),
+    ]);
+    expect(health(f.file, local.ruleId, "production")).toBeNull();
+    expect(health(f.file, prod.ruleId)).toBeNull();
+    expect(claim(f.file, local.ruleId, f.obs(), "production").state).toBe(
+      "not-due",
+    );
+    expect(claim(f.file, prod.ruleId, f.obs()).state).toBe("not-due");
+    const run = claim(f.file, prod.ruleId, f.obs(), "production");
+    if (run.state !== "claimed") throw Error("production fixture claim");
+    expect(readRun(f.file, run.runId, run.claimId)).toBeNull();
+    expect(readRun(f.file, run.runId, run.claimId, "production")?.ruleId).toBe(
+      prod.ruleId,
+    );
+    const targetKey = run.draft.targets[0]!.key;
+    expect(
+      command(f.file, run.runId, run.claimId, "reserve", { targetKey }, f.obs())
+        .state,
+    ).toBe("not-visible");
+    // Simulate the durable revision change caused by an authorization change.
+    f.db
+      .prepare(
+        "UPDATE account_role_assignment_revisions SET revision=revision+1 WHERE user_id=?",
+      )
+      .run("owner");
+    expect(readRun(f.file, run.runId, run.claimId, "production")).toBeNull();
+    expect(
+      command(
+        f.file,
+        run.runId,
+        run.claimId,
+        "reserve",
+        { targetKey },
+        f.obs(),
+        "production",
+      ).state,
+    ).toBe("not-visible");
+    expect(
+      finish(f.file, run.runId, run.claimId, "invalid-evidence", "production"),
+    ).toBe(true);
+    expect(
+      f.db
+        .prepare(
+          "SELECT status,reason FROM arr_scheduled_search_rules WHERE id=?",
+        )
+        .get(prod.ruleId),
+    ).toMatchObject({ status: "suspended", reason: "authorization-changed" });
+    expect(due(f.file, "production")).toEqual([]);
+  } finally {
+    f.close();
+  }
+});
+
+test("production due selection permanently suspends a revoked MFA binding before native observation", () => {
+  const f = fixture();
+  try {
+    const d = f.draft();
+    const p = preview(f.file, "owner", d.id, f.token, "production")!;
+    const rule = approve(
+      f.file,
+      "owner",
+      d.id,
+      p.configurationDigest,
+      f.token,
+      "production",
+    )!;
+    f.db
+      .prepare("UPDATE totp_factors SET confirmed_at_ms=3 WHERE user_id=?")
+      .run("owner");
+    f.advance(day);
+    expect(due(f.file, "production")).toEqual([]);
+    expect(health(f.file, rule.ruleId, "production")).toBeNull();
+    expect(
+      f.db
+        .prepare(
+          "SELECT status,reason,next_run_ms FROM arr_scheduled_search_rules WHERE id=?",
+        )
+        .get(rule.ruleId),
+    ).toMatchObject({
+      status: "suspended",
+      reason: "authorization-changed",
+      next_run_ms: null,
+    });
+    expect(claim(f.file, rule.ruleId, f.obs(), "production").state).toBe(
+      "not-due",
+    );
+  } finally {
+    f.close();
+  }
+});

@@ -135,3 +135,25 @@ test("catalogue projection never retains rows from another source or fields outs
     parseBusinessCatalogue({ state: "denied" }, source, "film"),
   ).toBeNull();
 });
+
+test("scheduler capability is only valid for a configured native search administrator", () => {
+  const ready = {
+    ...capabilities,
+    administrator: true,
+    wantedReview: true,
+    nativeTargetedSearch: true,
+    scheduler: true,
+  };
+  expect(
+    parseBusinessContext({ ...context, capabilities: ready })?.capabilities
+      .scheduler,
+  ).toBe(true);
+  for (const invalid of [
+    { ...ready, administrator: false },
+    { ...ready, nativeTargetedSearch: false },
+    { ...ready, scheduler: false },
+  ])
+    expect(
+      parseBusinessContext({ ...context, capabilities: invalid }),
+    ).toBeNull();
+});

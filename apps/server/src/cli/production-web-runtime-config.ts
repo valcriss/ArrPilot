@@ -47,6 +47,7 @@ const supported = new Set([
   "ARRPILOT_PRODUCTION_GROUP_MONITORING",
   "ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY",
   "ARRPILOT_PRODUCTION_TARGETED_SEARCH",
+  "ARRPILOT_PRODUCTION_SCHEDULER",
   "ARRPILOT_PRODUCTION_RELEASE_GRAB",
   "ARRPILOT_OAUTH_MANUAL_CLIENT_ID",
   "ARRPILOT_OAUTH_MANUAL_REDIRECT_URI",
@@ -117,6 +118,7 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const nativeGroupMonitoring = env.ARRPILOT_PRODUCTION_GROUP_MONITORING;
   const nativePolicyMonitoring = env.ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY;
   const nativeTargetedSearch = env.ARRPILOT_PRODUCTION_TARGETED_SEARCH;
+  const scheduler = env.ARRPILOT_PRODUCTION_SCHEDULER;
   const nativeReleaseGrab = env.ARRPILOT_PRODUCTION_RELEASE_GRAB;
   const manualId = env.ARRPILOT_OAUTH_MANUAL_CLIENT_ID,
     manualRedirect = env.ARRPILOT_OAUTH_MANUAL_REDIRECT_URI;
@@ -198,6 +200,8 @@ export function readProductionWebRuntimeConfig(env: Env) {
       nativeTargetedSearch !== "0" &&
       nativeTargetedSearch !== "1") ||
     (nativeTargetedSearch === "1" && !approvalPath) ||
+    (scheduler !== undefined && scheduler !== "0" && scheduler !== "1") ||
+    (scheduler === "1" && (nativeTargetedSearch !== "1" || !approvalPath)) ||
     (nativeReleaseGrab !== undefined &&
       nativeReleaseGrab !== "0" &&
       nativeReleaseGrab !== "1") ||
@@ -301,6 +305,7 @@ export function readProductionWebRuntimeConfig(env: Env) {
     ...(nativePolicyMonitoring === "1"
       ? { nativePolicyMonitoringEnabled: true as const }
       : {}),
+    ...(scheduler === "1" ? { schedulerEnabled: true as const } : {}),
     ...(nativeTargetedSearch === "1"
       ? { nativeTargetedSearchEnabled: true as const }
       : {}),

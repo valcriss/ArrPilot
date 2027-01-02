@@ -450,6 +450,26 @@ export function admitsSingletonProductionReleaseGrab(input: unknown) {
     exactProductionReleaseGrabTarget(q.data.target)
   );
 }
+// Production scheduling is an independently enabled, Web-only workflow.
+const productionSchedulerActions = new Set([
+  "scheduled-draft-prepare",
+  "scheduled-draft-save",
+  "scheduled-draft-list",
+  "scheduled-draft-read",
+  "scheduled-draft-cancel",
+  "scheduled-rule-prepare",
+  "scheduled-rule-confirm",
+  "scheduled-rule-list",
+  "scheduled-rule-cancel",
+  "scheduled-maintenance-list",
+  "scheduled-maintenance-create",
+  "scheduled-maintenance-cancel",
+]);
+export function classifyProductionScheduler(input: unknown) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  const action = (input as Record<string, unknown>).action;
+  return typeof action === "string" && productionSchedulerActions.has(action);
+}
 export function admitsProductionSourceAction(
   input: unknown,
   review: boolean,
@@ -459,9 +479,12 @@ export function admitsProductionSourceAction(
   nativeReleaseGrabEnabled = false,
   nativeGroupMonitoringEnabled = false,
   nativePolicyMonitoringEnabled = false,
+  schedulerEnabled = false,
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const value = input as Record<string, unknown>;
+  if (classifyProductionScheduler(input))
+    return !review && schedulerEnabled && nativeTargetedSearchEnabled;
   const grab = classifyProductionReleaseGrab(input);
   if (grab)
     return (

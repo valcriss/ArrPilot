@@ -188,3 +188,5 @@ Restaurer et qualifier hors ligne selon le guide de récupération, jamais
 automatiquement via HTTP/MCP. Conserver les clés historiques
 nécessaires et une copie hors serveur. Pas de preuve de recette réelle
 par la seule activation de cette option.
+
+Le planificateur natif de production est désactivé par défaut. Activer explicitement `ARRPILOT_PRODUCTION_SCHEDULER=1` avec `ARRPILOT_PRODUCTION_TARGETED_SEARCH=1` et une source HTTPS épinglée. Les règles historiques locales ne seront pas promues. L’activation d’une nouvelle règle exige une session administrateur MFA récente (moins de cinq minutes), une revue exacte et une approbation distincte.

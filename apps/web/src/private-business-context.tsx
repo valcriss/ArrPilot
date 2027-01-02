@@ -41,6 +41,7 @@ type Capabilities = {
   nativeEpisodeMonitoring: boolean;
   nativeGroupMonitoring: boolean;
   nativePolicyMonitoring?: true;
+  scheduler?: true;
   wantedReview: boolean;
   wantedPreferences: boolean;
   wantedPreferencesWrite: boolean;
@@ -106,6 +107,7 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       ...(Object.hasOwn(raw.capabilities, "nativePolicyMonitoring")
         ? ["nativePolicyMonitoring"]
         : []),
+      ...(Object.hasOwn(raw.capabilities, "scheduler") ? ["scheduler"] : []),
       "wantedReview",
       "wantedPreferences",
       "wantedPreferencesWrite",
@@ -134,6 +136,13 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
     return null;
   const capabilities = raw.capabilities as Capabilities;
   if (
+    (Object.hasOwn(capabilities, "scheduler") &&
+      (capabilities.scheduler !== true ||
+        !capabilities.administrator ||
+        !capabilities.configured ||
+        !capabilities.sources ||
+        !capabilities.wantedReview ||
+        !capabilities.nativeTargetedSearch)) ||
     (Object.hasOwn(capabilities, "nativePolicyMonitoring") &&
       (capabilities.nativePolicyMonitoring !== true ||
         !capabilities.administrator ||
