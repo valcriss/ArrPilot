@@ -27,16 +27,24 @@ export function productionOAuthReadScopeSubset(
 ): boolean;
 export const productionOAuthPreferenceWriteScope: "preferences:write";
 export const productionOAuthMonitoringWriteScope: "monitoring:write";
+export const productionOAuthMovieAdditionScope: "media:add";
+export const productionOAuthSeriesAdditionScope: "series:add";
 export type ProductionOAuthGrantScope =
-  ProductionOAuthReadScope | "preferences:write" | "monitoring:write";
+  | ProductionOAuthReadScope
+  | "preferences:write"
+  | "monitoring:write"
+  | "media:add"
+  | "series:add";
 export function parseProductionOAuthGrantScopes(
   value: unknown,
   enablePreferenceWrite?: boolean,
   enableMonitoringWrite?: boolean,
+  enableAdditionWrite?: boolean,
 ): readonly ProductionOAuthGrantScope[] | null;
 export function productionOAuthGrantScopeSubset(
   requested: unknown,
   approved: unknown,
   enablePreferenceWrite?: boolean,
   enableMonitoringWrite?: boolean,
+  enableAdditionWrite?: boolean,
 ): boolean;

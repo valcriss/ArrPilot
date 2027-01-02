@@ -1,4 +1,12 @@
 import {
+  checkProductionNativeAdditionAuthority,
+  isProductionNativeAdditionAuthority,
+} from "./production-oauth-read-grant.mjs";
+import {
+  attachNativeAdditionLedgerCredential,
+  matchesNativeAdditionLedgerCredential,
+} from "./native-addition-ledger-credential.mjs";
+import {
   readCustomNativeWriteAuthority,
   readCustomNativeReceiptAuthority,
   customNativeRevisionSuffix,
@@ -21,6 +29,8 @@ const uuid = (v) => typeof v === "string" && uuidPattern.test(v),
 const hash = (v) => createHash("sha256").update(v).digest("hex");
 const correctDigest = (v) => typeof v === "string" && digestPattern.test(v);
 const session = (v) => v instanceof Uint8Array && v.byteLength === 32;
+const operation = "movie-addition";
+const credential = (v) => session(v) || isProductionNativeAdditionAuthority(v);
 const actorId = (v) => typeof v === "string" && v.length > 0 && v.length <= 128;
 const modes = [
   "automatic-search",
@@ -141,9 +151,11 @@ function active(
   channel,
 ) {
   if (requireGate && !gate(db)) return null;
-  const isAdmin = admin(db, actor, token, now);
+  const nativeOAuth = isProductionNativeAdditionAuthority(token);
+  if (nativeOAuth && (!grant || !requireGate || channel !== "mcp")) return null;
+  const isAdmin = !nativeOAuth && admin(db, actor, token, now);
   const custom =
-    !isAdmin && channel === "web"
+    !nativeOAuth && !isAdmin && channel === "web"
       ? (grant
           ? readCustomNativeWriteAuthority
           : readCustomNativeReceiptAuthority)(db, {
@@ -155,28 +167,41 @@ function active(
           now,
         })
       : null;
-  if (!isAdmin && !custom) return null;
+  if (!nativeOAuth && !isAdmin && !custom) return null;
   const base = `SELECT i.id,c.activation_id,c.version,c.address,c.base_url,c.api_key_envelope,c.activated_at_ms${grant ? ",a.write_epoch" : ""} FROM arr_instances i JOIN arr_instance_connections c ON c.instance_id=i.id JOIN arr_instance_grants g ON g.instance_id=i.id AND g.user_id=? ${grant ? "JOIN arr_movie_addition_grants a ON a.user_id=g.user_id AND a.instance_id=g.instance_id AND a.activation_id=c.activation_id" : ""} WHERE i.id=? AND i.kind='radarr' AND c.version='7.0.3.10918' AND i.is_enabled=1 AND g.level IN ('read','write') AND NOT EXISTS(SELECT 1 FROM arr_instance_drafts d WHERE d.instance_id=i.id)`;
   const r = db.prepare(base).get(actor, instanceId);
-  return r && uuid(r.activation_id) && (!grant || uuid(r.write_epoch))
-    ? {
-        activationId: r.activation_id,
-        writeEpoch: r.write_epoch ?? null,
-        revision: hash(
-          JSON.stringify([
-            r.id,
-            "radarr",
-            r.base_url,
-            r.api_key_envelope,
-            r.address,
-            String(r.activated_at_ms),
-            r.version,
-            r.activation_id,
-            ...(custom ? customNativeRevisionSuffix(custom) : []),
-          ]),
-        ),
-      }
-    : null;
+  const binding =
+    r && uuid(r.activation_id) && (!grant || uuid(r.write_epoch))
+      ? {
+          activationId: r.activation_id,
+          writeEpoch: r.write_epoch ?? null,
+          revision: hash(
+            JSON.stringify([
+              r.id,
+              "radarr",
+              r.base_url,
+              r.api_key_envelope,
+              r.address,
+              String(r.activated_at_ms),
+              r.version,
+              r.activation_id,
+              ...(custom ? customNativeRevisionSuffix(custom) : []),
+            ]),
+          ),
+        }
+      : null;
+  if (
+    nativeOAuth &&
+    (!binding ||
+      !checkProductionNativeAdditionAuthority(
+        token,
+        db,
+        { actor, source: instanceId, operation, ...binding },
+        now,
+      ))
+  )
+    return null;
+  return binding;
 }
 function current(db, actor, token, i, now) {
   const a = active(db, actor, token, i.source, now, true, true, i.channel);
@@ -353,13 +378,14 @@ export function revokeMovieAdditionGrantUnderLease(
  * Replay reports prior receipt; it never creates another claim or dispatch. */
 export function reserveMovieAdditionUnderLease(file, actor, token, value) {
   const i = parseIntent(value);
-  if (!i || !actorId(actor) || !session(token)) return denied;
+  if (!i || !actorId(actor) || !credential(token)) return denied;
   return transact(file, (db) => {
     const now = Date.now();
     if (!current(db, actor, token, i, now)) return denied;
     const previous = select(db, i.operationId);
     if (previous)
-      return owned(previous, actor, i)
+      return owned(previous, actor, i) &&
+        matchesNativeAdditionLedgerCredential(db, token, previous, operation)
         ? { state: "replayed", receipt: receipt(previous) }
         : denied;
     const duplicate = db
@@ -387,17 +413,42 @@ export function reserveMovieAdditionUnderLease(file, actor, token, value) {
       now,
       now,
     );
+    if (isProductionNativeAdditionAuthority(token)) {
+      const bound = active(
+        db,
+        actor,
+        token,
+        i.source,
+        now,
+        true,
+        true,
+        i.channel,
+      );
+      if (
+        !bound ||
+        !attachNativeAdditionLedgerCredential(
+          db,
+          token,
+          select(db, i.operationId),
+          operation,
+          now,
+          bound.revision,
+        )
+      )
+        throw new Error("NATIVE_ADDITION_ATTRIBUTION_UNAVAILABLE");
+    }
     return { state: "reserved", receipt: receipt(select(db, i.operationId)) };
   });
 }
 export function claimMovieAdditionUnderLease(file, actor, token, value) {
   const i = parseIntent(value);
-  if (!i || !actorId(actor) || !session(token)) return denied;
+  if (!i || !actorId(actor) || !credential(token)) return denied;
   return transact(file, (db) => {
     const now = Date.now(),
       r = select(db, i.operationId);
     if (
       !owned(r, actor, i) ||
+      !matchesNativeAdditionLedgerCredential(db, token, r, operation) ||
       !current(db, actor, token, i, now) ||
       r.state !== "reserved"
     )
@@ -419,12 +470,14 @@ export function claimMovieAdditionUnderLease(file, actor, token, value) {
 /** Recheck grant and exact intent under WAL transaction; one admission only. */
 export function admitMovieAdditionUnderLease(file, actor, token, value, claim) {
   const i = parseIntent(value);
-  if (!i || !actorId(actor) || !session(token) || !uuid(claim)) return denied;
+  if (!i || !actorId(actor) || !credential(token) || !uuid(claim))
+    return denied;
   return transact(file, (db) => {
     const now = Date.now(),
       r = select(db, i.operationId);
     if (
       !owned(r, actor, i) ||
+      !matchesNativeAdditionLedgerCredential(db, token, r, operation) ||
       !current(db, actor, token, i, now) ||
       r.state !== "dispatching" ||
       r.claim_digest !== hash(claim) ||
@@ -455,7 +508,7 @@ export function settleMovieAdditionUnderLease(
   if (
     !i ||
     !actorId(actor) ||
-    !session(token) ||
+    !credential(token) ||
     !uuid(claim) ||
     !strict(outcome, ["state", "nativeMovieId"]) ||
     !["accepted", "unknown", "refused"].includes(outcome.state) ||
@@ -469,6 +522,7 @@ export function settleMovieAdditionUnderLease(
       r = select(db, i.operationId);
     if (
       !owned(r, actor, i) ||
+      !matchesNativeAdditionLedgerCredential(db, token, r, operation) ||
       r.state !== "dispatching" ||
       r.claim_digest !== hash(claim)
     )
@@ -545,7 +599,8 @@ export function readMovieAdditionReceiptUnderLease(
   token,
   operationId,
 ) {
-  if (!actorId(actor) || !session(token) || !uuid(operationId)) return denied;
+  if (!actorId(actor) || !credential(token) || !uuid(operationId))
+    return denied;
   const db = new DatabaseSync(file, {
     readOnly: true,
     allowExtension: false,
@@ -556,6 +611,15 @@ export function readMovieAdditionReceiptUnderLease(
     const now = Date.now(),
       r = select(db, operationId);
     if (r?.creator_id !== actor) return denied;
+    if (isProductionNativeAdditionAuthority(token)) {
+      const a = active(db, actor, token, r.instance_id, now, true, true, "mcp");
+      return a &&
+        a.activationId === r.activation_id &&
+        a.writeEpoch === r.write_epoch &&
+        matchesNativeAdditionLedgerCredential(db, token, r, operation)
+        ? { state: "observed", receipt: receipt(r) }
+        : denied;
+    }
     if (
       !admin(db, actor, token, now) &&
       !readCustomNativeReceiptAuthority(db, {
@@ -585,7 +649,7 @@ export function readMovieAdditionReconciliationBindingUnderLease(
 ) {
   if (
     !actorId(actor) ||
-    !session(token) ||
+    !credential(token) ||
     !strict(q, ["source", "operationId"]) ||
     !source(q.source) ||
     !uuid(q.operationId)
@@ -599,6 +663,7 @@ export function readMovieAdditionReconciliationBindingUnderLease(
   try {
     db.exec("PRAGMA trusted_schema=OFF; BEGIN");
     const r = select(db, q.operationId);
+    const nativeOAuth = isProductionNativeAdditionAuthority(token);
     // Only the original Web owner's receipt may admit a custom read.
     const a = active(
       db,
@@ -606,8 +671,8 @@ export function readMovieAdditionReconciliationBindingUnderLease(
       token,
       q.source,
       Date.now(),
-      false,
-      false,
+      nativeOAuth,
+      nativeOAuth,
       r?.channel,
     );
     if (
@@ -616,6 +681,9 @@ export function readMovieAdditionReconciliationBindingUnderLease(
       r.creator_id !== actor ||
       r.instance_id !== q.source ||
       r.activation_id !== a.activationId ||
+      (nativeOAuth &&
+        (a.writeEpoch !== r.write_epoch ||
+          !matchesNativeAdditionLedgerCredential(db, token, r, operation))) ||
       r.state !== "outcome-unknown"
     )
       return denied;
@@ -635,7 +703,7 @@ export function readMovieAdditionReconciliationBindingUnderLease(
 export function reconcileMovieAdditionUnderLease(file, actor, token, q) {
   if (
     !actorId(actor) ||
-    !session(token) ||
+    !credential(token) ||
     !strict(q, [
       "source",
       "operationId",
@@ -654,14 +722,27 @@ export function reconcileMovieAdditionUnderLease(file, actor, token, q) {
     return denied;
   return transact(file, (db) => {
     const now = Date.now(),
+      nativeOAuth = isProductionNativeAdditionAuthority(token),
       r = select(db, q.operationId),
-      a = active(db, actor, token, q.source, now, false, false, r?.channel);
+      a = active(
+        db,
+        actor,
+        token,
+        q.source,
+        now,
+        nativeOAuth,
+        nativeOAuth,
+        r?.channel,
+      );
     if (
       !a ||
       !r ||
       r.creator_id !== actor ||
       r.instance_id !== q.source ||
       r.activation_id !== a.activationId ||
+      (nativeOAuth &&
+        (a.writeEpoch !== r.write_epoch ||
+          !matchesNativeAdditionLedgerCredential(db, token, r, operation))) ||
       q.revision !== a.revision ||
       r.tmdb_id !== q.tmdbId ||
       q.observedAtMs > now ||
@@ -683,13 +764,28 @@ export function reconcileMovieAdditionUnderLease(file, actor, token, q) {
 /** Snapshot the internal command before asynchronous startup-lease work. The
  * caller authenticates exact approval and origin; no raw request or transport. */
 export function captureMovieAdditionRequest(actor, action, raw, token) {
-  if (!actorId(actor) || !session(token)) return null;
+  const nativeOAuth = isProductionNativeAdditionAuthority(token);
+  if (
+    !actorId(actor) ||
+    !credential(token) ||
+    (nativeOAuth &&
+      ![
+        "reserve",
+        "claim",
+        "admit",
+        "settle",
+        "read",
+        "reconcile-check",
+        "reconcile",
+      ].includes(action))
+  )
+    return null;
   if (action === "read") {
     if (!strict(raw, ["operationId"]) || !uuid(raw.operationId)) return null;
     return {
       actor,
       action,
-      token: new Uint8Array(token),
+      token: nativeOAuth ? token : new Uint8Array(token),
       operationId: raw.operationId,
     };
   }
@@ -703,7 +799,7 @@ export function captureMovieAdditionRequest(actor, action, raw, token) {
     return {
       actor,
       action,
-      token: new Uint8Array(token),
+      token: nativeOAuth ? token : new Uint8Array(token),
       evidence: { ...raw },
     };
   }
@@ -728,13 +824,18 @@ export function captureMovieAdditionRequest(actor, action, raw, token) {
     return {
       actor,
       action,
-      token: new Uint8Array(token),
+      token: nativeOAuth ? token : new Uint8Array(token),
       evidence: { ...raw },
     };
   }
   if (action === "access") {
     if (!strict(raw, ["source"]) || !source(raw.source)) return null;
-    return { actor, action, token: new Uint8Array(token), source: raw.source };
+    return {
+      actor,
+      action,
+      token: nativeOAuth ? token : new Uint8Array(token),
+      source: raw.source,
+    };
   }
   if (action === "grant" || action === "revoke") {
     if (
@@ -750,7 +851,7 @@ export function captureMovieAdditionRequest(actor, action, raw, token) {
     return {
       actor,
       action,
-      token: new Uint8Array(token),
+      token: nativeOAuth ? token : new Uint8Array(token),
       source: raw.source,
       activationId: raw.activationId,
       revision: raw.revision,
@@ -760,7 +861,12 @@ export function captureMovieAdditionRequest(actor, action, raw, token) {
   if (action === "reserve" || action === "claim") {
     const intent = parseIntent(raw);
     return intent
-      ? { actor, action, token: new Uint8Array(token), intent }
+      ? {
+          actor,
+          action,
+          token: nativeOAuth ? token : new Uint8Array(token),
+          intent,
+        }
       : null;
   }
   if (action === "admit" || action === "settle") {
@@ -789,7 +895,7 @@ export function captureMovieAdditionRequest(actor, action, raw, token) {
     return {
       actor,
       action,
-      token: new Uint8Array(token),
+      token: nativeOAuth ? token : new Uint8Array(token),
       intent,
       claimId: raw.claimId,
       ...(action === "settle"

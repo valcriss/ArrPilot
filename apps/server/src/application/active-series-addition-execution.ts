@@ -1,6 +1,14 @@
+import {
+  nativeAdditionCredential,
+  nativeAdditionCredentialStamp,
+  copyNativeAdditionCredential,
+  releaseNativeAdditionCredential,
+  type NativeAdditionCredential,
+  type ProductionNativeAdditionCapability,
+} from "./native-addition-credential.js";
 import { customNativeWebProof } from "./custom-web-action-policy.js";
 import type { CustomSourceReadAuthorization } from "@arrpilot/database";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
@@ -176,7 +184,16 @@ type Store = Pick<
   | "readActiveSeriesAdditionBinding"
   | "readActiveSeriesAdditionKey"
   | "runArrSeriesAdditionLedger"
->;
+> &
+  Partial<
+    Pick<
+      Extract<
+        Awaited<ReturnType<typeof acquireStartupDatabase>>,
+        { status: "verified" }
+      >,
+      "readProductionSeriesAdditionBinding" | "readProductionSeriesAdditionKey"
+    >
+  >;
 type Permission = Readonly<{
   customRead?: CustomSourceReadAuthorization | undefined;
   signal: AbortSignal;
@@ -192,11 +209,12 @@ export type SeriesAdditionCapability = Readonly<{
   sessionDigest: Uint8Array;
   permission: Permission;
 }>;
+type AnySeriesAdditionCapability =
+  SeriesAdditionCapability | ProductionNativeAdditionCapability;
 const ttl = 120000,
   maxProofs = 128;
 const denied = { state: "not-submitted" } as const;
-const stamp = (digest: Uint8Array) =>
-  createHash("sha256").update(digest).digest("hex");
+
 /** Web and MCP share this exact per-series execution preparation. It must be
  * reached only through a current MFA-bound source-specific addition grant and
  * explicit channel consent. Consultative metadata previews have no proof. */
@@ -237,7 +255,7 @@ export function createActiveSeriesAdditionExecution(
       for (const [key, p] of map) if (now >= p.expires) map.delete(key);
   }
   async function withLive<T>(
-    cap: SeriesAdditionCapability,
+    cap: AnySeriesAdditionCapability,
     sourceId: string,
     work: (ctx: {
       binding: NonNullable<
@@ -262,42 +280,59 @@ export function createActiveSeriesAdditionExecution(
           ReturnType<typeof createVerifiedSonarrSeriesAdditionTransport>
         >
       >;
-      token: Uint8Array;
+      token: NativeAdditionCredential;
     }) => Promise<T>,
   ): Promise<T | typeof denied> {
+    const credential = nativeAdditionCredential(cap);
     if (
       !nativeQualified() ||
       !cap.actor ||
       !cap.scope ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      cap.sessionDigest.byteLength !== 32 ||
+      !credential ||
       cap.permission.signal.aborted ||
       !(await cap.permission.stillSignedIn())
     )
       return denied;
-    const customWrite = customNativeWebProof(
-      cap.permission.customRead,
-      cap.channel,
-      cap.sessionDigest,
-      "series:add",
-    );
+    const customWrite = !(credential instanceof Uint8Array)
+      ? undefined
+      : customNativeWebProof(
+          cap.permission.customRead,
+          cap.channel,
+          credential,
+          "series:add",
+        );
     if (customWrite === null) return denied;
     const pin = approval.find(sourceId);
-    if (!pin) return denied;
+    if (
+      !pin ||
+      (!(credential instanceof Uint8Array) &&
+        (!pin.baseUrl.startsWith("https://") || pin.allowPlainHttp === true))
+    )
+      return denied;
     const digest = Buffer.from(pin.keySha256, "hex"),
-      token = new Uint8Array(cap.sessionDigest);
+      token = copyNativeAdditionCredential(credential);
     try {
       const current = () =>
-        store.readActiveSeriesAdditionBinding(
-          cap.actor,
-          sourceId,
-          pin.baseUrl,
-          pin.address,
-          digest,
-          token,
-          openEnvelope,
-          ...(customWrite ? ([customWrite] as const) : []),
-        );
+        token instanceof Uint8Array
+          ? store.readActiveSeriesAdditionBinding(
+              cap.actor,
+              sourceId,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              token,
+              openEnvelope,
+              ...(customWrite ? ([customWrite] as const) : []),
+            )
+          : (store.readProductionSeriesAdditionBinding?.(
+              cap.actor,
+              sourceId,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              token,
+              openEnvelope,
+            ) ?? Promise.resolve(null));
       const binding = await current();
       if (
         !binding ||
@@ -329,19 +364,32 @@ export function createActiveSeriesAdditionExecution(
       const readKey = async (id: string, signal: AbortSignal) =>
         id !== binding.id || signal.aborted || !(await canContinue())
           ? null
-          : store.readActiveSeriesAdditionKey(
-              cap.actor,
-              id,
-              pin.baseUrl,
-              pin.address,
-              digest,
-              token,
-              openEnvelope,
-              binding.revision,
-              binding.activationId,
-              binding.writeEpoch,
-              ...(customWrite ? ([customWrite] as const) : []),
-            );
+          : token instanceof Uint8Array
+            ? store.readActiveSeriesAdditionKey(
+                cap.actor,
+                id,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                token,
+                openEnvelope,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+                ...(customWrite ? ([customWrite] as const) : []),
+              )
+            : (store.readProductionSeriesAdditionKey?.(
+                cap.actor,
+                id,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                token,
+                openEnvelope,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+              ) ?? Promise.resolve(null));
       const native = {
         kind: "Sonarr" as const,
         instanceId: sourceId,
@@ -399,11 +447,11 @@ export function createActiveSeriesAdditionExecution(
       return denied;
     } finally {
       digest.fill(0);
-      token.fill(0);
+      releaseNativeAdditionCredential(token);
     }
   }
   async function prepareInternal(
-    cap: SeriesAdditionCapability,
+    cap: AnySeriesAdditionCapability,
     raw: unknown,
     childId?: string,
   ) {
@@ -414,7 +462,16 @@ export function createActiveSeriesAdditionExecution(
     )
       return denied;
     sweep();
-    if (childId !== undefined && batchPrepared.has(childId)) return denied;
+    if (
+      childId !== undefined &&
+      (batchPrepared.has(childId) ||
+        !(nativeAdditionCredential(cap) instanceof Uint8Array))
+    )
+      return denied;
+    const proofStamp = nativeAdditionCredentialStamp(
+      nativeAdditionCredential(cap),
+    );
+    if (!proofStamp) return denied;
     const { source, tvdbId, selection } = request.data;
     return withLive(
       cap,
@@ -466,7 +523,7 @@ export function createActiveSeriesAdditionExecution(
           actor: cap.actor,
           scope: cap.scope,
           channel: cap.channel,
-          sessionStamp: stamp(cap.sessionDigest),
+          sessionStamp: proofStamp,
           revision: binding.revision,
           intent,
           expires: clock() + ttl,
@@ -506,25 +563,29 @@ export function createActiveSeriesAdditionExecution(
       },
     );
   }
-  async function prepare(cap: SeriesAdditionCapability, raw: unknown) {
+  async function prepare(cap: AnySeriesAdditionCapability, raw: unknown) {
     const result = await prepareInternal(cap, raw);
     return result.state === "series-addition-review" ? result : denied;
   }
   async function prepareBatchChild(
-    cap: SeriesAdditionCapability,
+    cap: AnySeriesAdditionCapability,
     raw: unknown,
     childId: string,
   ) {
     return prepareInternal(cap, raw, childId);
   }
   async function executeInternal(
-    cap: SeriesAdditionCapability,
+    cap: AnySeriesAdditionCapability,
     raw: unknown,
     batch = false,
   ) {
     const q = seriesAdditionConfirmQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
+    const credential = nativeAdditionCredential(cap);
+    if (!credential || (batch && !(credential instanceof Uint8Array)))
+      return denied;
+    const proofStamp = nativeAdditionCredentialStamp(credential);
     const map = batch ? batchPrepared : prepared;
     const proof = map.get(q.data.proof);
     if (
@@ -533,8 +594,8 @@ export function createActiveSeriesAdditionExecution(
       proof.scope !== cap.scope ||
       proof.channel !== cap.channel ||
       proof.intent.source !== q.data.source ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      proof.sessionStamp !== stamp(cap.sessionDigest)
+      !proofStamp ||
+      proof.sessionStamp !== proofStamp
     )
       return denied;
     map.delete(q.data.proof);
@@ -567,9 +628,10 @@ export function createActiveSeriesAdditionExecution(
     );
   }
   async function observeBatchExisting(
-    cap: SeriesAdditionCapability,
+    cap: AnySeriesAdditionCapability,
     raw: unknown,
   ) {
+    if (!(nativeAdditionCredential(cap) instanceof Uint8Array)) return null;
     const query = seriesAdditionPrepareQuery.safeParse(raw);
     if (!query.success) return null;
     const result = await withLive(
@@ -584,26 +646,26 @@ export function createActiveSeriesAdditionExecution(
     );
     return typeof result === "number" ? result : null;
   }
-  const execute = (cap: SeriesAdditionCapability, raw: unknown) =>
+  const execute = (cap: AnySeriesAdditionCapability, raw: unknown) =>
     executeInternal(cap, raw);
-  const executeBatchChild = (cap: SeriesAdditionCapability, raw: unknown) =>
+  const executeBatchChild = (cap: AnySeriesAdditionCapability, raw: unknown) =>
     executeInternal(cap, raw, true);
   function discardBatchChildren(ids: readonly string[]) {
     for (const id of ids) batchPrepared.delete(id);
   }
-  async function readReceipt(cap: SeriesAdditionCapability, raw: unknown) {
+  async function readReceipt(cap: AnySeriesAdditionCapability, raw: unknown) {
     const q = seriesAdditionReceiptQuery.safeParse(raw);
+    const credential = nativeAdditionCredential(cap);
     if (
       !q.success ||
       !cap.actor ||
       !cap.scope ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      cap.sessionDigest.byteLength !== 32 ||
+      !credential ||
       cap.permission.signal.aborted ||
       !(await cap.permission.stillSignedIn())
     )
       return denied;
-    const digest = new Uint8Array(cap.sessionDigest);
+    const digest = copyNativeAdditionCredential(credential);
     try {
       const result = await store.runArrSeriesAdditionLedger(
         cap.actor,
@@ -619,14 +681,66 @@ export function createActiveSeriesAdditionExecution(
     } catch {
       return denied;
     } finally {
-      digest.fill(0);
+      releaseNativeAdditionCredential(digest);
     }
   }
   /** Explicit positive-only reconciliation under the original active source.
    * This path cannot obtain a write key or dispatch a native command. A
    * revoked addition grant does not itself revoke an administrator's read. */
-  async function reconcileReceipt(cap: SeriesAdditionCapability, raw: unknown) {
+  async function reconcileReceipt(
+    cap: AnySeriesAdditionCapability,
+    raw: unknown,
+  ) {
     const q = seriesAdditionReceiptQuery.safeParse(raw);
+    const credential = nativeAdditionCredential(cap);
+    if (q.success && credential && !(credential instanceof Uint8Array)) {
+      return withLive(
+        cap,
+        q.data.source,
+        async ({ binding, canContinue, observeRegistration, token }) => {
+          const source = q.data.source,
+            operationId = q.data.operationId;
+          const initial = await store.runArrSeriesAdditionLedger(
+            cap.actor,
+            "reconcile-check",
+            { source, operationId },
+            token,
+          );
+          if (
+            initial.state !== "reconcile-ready" ||
+            initial.revision !== binding.revision ||
+            initial.activationId !== binding.activationId ||
+            !(await canContinue())
+          )
+            return denied;
+          const observed = await observeRegistration(initial.tvdbId);
+          if (
+            !observed ||
+            observed.tvdbId !== initial.tvdbId ||
+            !(await canContinue())
+          )
+            return denied;
+          const result = await store.runArrSeriesAdditionLedger(
+            cap.actor,
+            "reconcile",
+            { source, operationId, revision: initial.revision, ...observed },
+            token,
+          );
+          return result.state === "recorded" &&
+            result.receipt.state === "registration-observed" &&
+            result.receipt.source === source &&
+            result.receipt.operationId === operationId &&
+            result.receipt.tvdbId === initial.tvdbId &&
+            result.receipt.nativeSeriesId === observed.nativeSeriesId &&
+            (await canContinue())
+            ? {
+                state: "series-addition-receipt" as const,
+                receipt: result.receipt,
+              }
+            : denied;
+        },
+      );
+    }
     if (
       !q.success ||
       !cap.actor ||

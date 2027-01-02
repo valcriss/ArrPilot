@@ -21,6 +21,7 @@ render() {
     ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE="${ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE:-0}" \
     ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY="${ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY:-0}" \
     ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE="${ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE:-0}" \
+    ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE="${ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE:-0}" \
     ARRPILOT_PRODUCTION_GROUP_MONITORING="${ARRPILOT_PRODUCTION_GROUP_MONITORING:-0}" \
     ARRPILOT_PRODUCTION_TARGETED_SEARCH="${ARRPILOT_PRODUCTION_TARGETED_SEARCH:-0}" \
     ARRPILOT_PRODUCTION_RELEASE_GRAB="${ARRPILOT_PRODUCTION_RELEASE_GRAB:-0}" \
@@ -74,14 +75,19 @@ mcp_overlay=("${source_overlay[@]}" -f "$root/docker/production/compose.web-mcp.
 render "${mcp_overlay[@]}" > "$scratch/mcp-off.json"
 ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-write.json"
 ARRPILOT_PRODUCTION_NATIVE_MONITORING=1 ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-monitoring.json"
-python3 - "$scratch/source-off.json" "$scratch/mcp-off.json" "$scratch/mcp-write.json" "$scratch/mcp-monitoring.json" <<'PYTHON'
+ARRPILOT_PRODUCTION_NATIVE_ADDITIONS=1 ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-addition.json"
+python3 - "$scratch/source-off.json" "$scratch/mcp-off.json" "$scratch/mcp-write.json" "$scratch/mcp-monitoring.json" "$scratch/mcp-addition.json" <<'PYTHON'
 import json, sys
-base, off, on, monitoring = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:]]
-for model, enabled, monitor in ((off, "0", "0"), (on, "1", "0"), (monitoring, "0", "1")):
+base, off, on, monitoring, addition = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:]]
+for model, enabled, monitor, add in ((off, "0", "0","0"), (on, "1", "0","0"), (monitoring, "0", "1","0"), (addition,"0","0","1")):
     runtime=model["services"]["arrpilot"]
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP") == "1"
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE") == enabled
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE") == monitor
+    assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE") == add
+    if add == "1":
+        assert runtime["environment"]["ARRPILOT_PRODUCTION_NATIVE_ADDITIONS"] == "1"
+        runtime["environment"]["ARRPILOT_PRODUCTION_NATIVE_ADDITIONS"] = "0"
     if monitor == "1":
         assert runtime["environment"]["ARRPILOT_PRODUCTION_NATIVE_MONITORING"] == "1"
         runtime["environment"]["ARRPILOT_PRODUCTION_NATIVE_MONITORING"] = "0"

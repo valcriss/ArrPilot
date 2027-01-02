@@ -31,6 +31,7 @@ export function createProductionOAuthRegistrationPolicy(
   now = Date.now,
   enablePreferenceWrite = false,
   enableMonitoringWrite = false,
+  enableAdditionWrite = false,
 ) {
   const attempts: number[] = [];
   let last = 0;
@@ -54,6 +55,7 @@ export function createProductionOAuthRegistrationPolicy(
           body.scope,
           enablePreferenceWrite,
           enableMonitoringWrite,
+          enableAdditionWrite,
         ) === null)
     )
       return false;

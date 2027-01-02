@@ -600,6 +600,19 @@ export async function assembleProductionWebRuntime(
         resolveSession: resolveAuthenticatedSession,
         enablePreferenceWrite: config.mcpPreferenceWriteEnabled === true,
         enableMonitoringWrite: config.mcpMonitoringWriteEnabled === true,
+        enableAdditionWrite: config.mcpAdditionWriteEnabled === true,
+        ...(dependencies.connectPrivateMovieAddition
+          ? {
+              nativeMovieAdditionConnect:
+                dependencies.connectPrivateMovieAddition,
+            }
+          : {}),
+        ...(dependencies.connectPrivateSeriesAddition
+          ? {
+              nativeSeriesAdditionConnect:
+                dependencies.connectPrivateSeriesAddition,
+            }
+          : {}),
         ...(dependencies.connectPrivateMovieMonitoring
           ? { nativeMovieConnect: dependencies.connectPrivateMovieMonitoring }
           : {}),

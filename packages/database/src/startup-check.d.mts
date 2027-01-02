@@ -2,6 +2,7 @@ import type {
   ProductionOAuthReadGrantOptions,
   ProductionOAuthReadGrantStore,
   ProductionNativeMonitoringAuthority,
+  ProductionNativeAdditionAuthority,
 } from "./production-oauth-read-grant.mjs";
 import type {
   DurableOAuthReadConsent,
@@ -537,12 +538,20 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       readonly openProductionOAuthReadGrants: (
         options: ProductionOAuthReadGrantOptions,
       ) => Promise<
-        Omit<ProductionOAuthReadGrantStore, "nativeMonitoringAuthority"> & {
+        Omit<
+          ProductionOAuthReadGrantStore,
+          "nativeMonitoringAuthority" | "nativeAdditionAuthority"
+        > & {
           nativeMonitoringAuthority: (
             ...args: Parameters<
               ProductionOAuthReadGrantStore["nativeMonitoringAuthority"]
             >
           ) => Promise<ProductionNativeMonitoringAuthority | null>;
+          nativeAdditionAuthority: (
+            ...args: Parameters<
+              ProductionOAuthReadGrantStore["nativeAdditionAuthority"]
+            >
+          ) => Promise<ProductionNativeAdditionAuthority | null>;
         }
       >;
       readonly openDurableOAuthReadConsent: (
@@ -952,6 +961,60 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         address: string,
         keyDigest: Uint8Array,
         credential: ProductionNativeMonitoringAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readProductionSeriesAdditionBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativeAdditionAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveSeriesAdditionBinding | null>;
+      readonly readProductionSeriesAdditionKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativeAdditionAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readProductionMovieAdditionBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativeAdditionAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveMovieAdditionBinding | null>;
+      readonly readProductionMovieAdditionKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativeAdditionAuthority,
         open: (
           encoded: string,
           context: SecretEnvelopeContext,

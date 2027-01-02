@@ -1,4 +1,7 @@
-import { isProductionNativeMonitoringAuthority } from "./production-oauth-read-grant.mjs";
+import {
+  isProductionNativeMonitoringAuthority,
+  isProductionNativeAdditionAuthority,
+} from "./production-oauth-read-grant.mjs";
 import { captureCustomCommandWebProof } from "./custom-native-authority.mjs";
 import {
   captureMonitoringAutomationWorkerRequest,
@@ -141,6 +144,60 @@ export async function acquireStartupDatabase(databasePath) {
             operation === "movie-monitoring"
               ? material.readActiveMovieMonitoringMaterialUnderLease
               : material.readActiveEpisodeMonitoringMaterialUnderLease;
+          return read(
+            lease.database,
+            actor,
+            id,
+            url,
+            address,
+            key,
+            credential,
+            open,
+            revision,
+            activationId,
+            writeEpoch,
+          );
+        })
+        .catch(() => null)
+        .finally(() => key.fill(0));
+    };
+    const readNativeAdditionMaterial = (
+      operation,
+      actor,
+      id,
+      url,
+      address,
+      keyDigest,
+      credential,
+      open,
+      revision,
+      activationId,
+      writeEpoch,
+    ) => {
+      if (
+        typeof actor !== "string" ||
+        typeof id !== "string" ||
+        typeof url !== "string" ||
+        typeof address !== "string" ||
+        !(keyDigest instanceof Uint8Array) ||
+        keyDigest.byteLength !== 32 ||
+        !isProductionNativeAdditionAuthority(credential) ||
+        typeof open !== "function" ||
+        (revision === undefined
+          ? activationId !== undefined || writeEpoch !== undefined
+          : typeof revision !== "string" ||
+            typeof activationId !== "string" ||
+            typeof writeEpoch !== "string")
+      )
+        return Promise.resolve(null);
+      const key = new Uint8Array(keyDigest);
+      return scope
+        .run(async () => {
+          const material = await import("./arr-active-connection.js");
+          const read =
+            operation === "movie-addition"
+              ? material.readActiveMovieAdditionMaterialUnderLease
+              : material.readActiveSeriesAdditionMaterialUnderLease;
           return read(
             lease.database,
             actor,
@@ -386,6 +443,10 @@ export async function acquireStartupDatabase(databasePath) {
             scope.run(() => state.monitoringConsentRevision(...args)),
           nativeMonitoringAuthority: (...args) =>
             scope.run(() => state.nativeMonitoringAuthority(...args)),
+          additionConsentRevision: (...args) =>
+            scope.run(() => state.additionConsentRevision(...args)),
+          nativeAdditionAuthority: (...args) =>
+            scope.run(() => state.nativeAdditionAuthority(...args)),
           preferenceWriteAuthority: (...args) =>
             state.preferenceWriteAuthority(...args),
           preferenceWriteAllowed: (...args) =>
@@ -1353,6 +1414,94 @@ export async function acquireStartupDatabase(databasePath) {
       ) =>
         readNativeMonitoringMaterial(
           "movie-monitoring",
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          open,
+          revision,
+          activationId,
+          writeEpoch,
+        ),
+      readProductionSeriesAdditionBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+      ) =>
+        readNativeAdditionMaterial(
+          "series-addition",
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          open,
+        ),
+      readProductionSeriesAdditionKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) =>
+        readNativeAdditionMaterial(
+          "series-addition",
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          open,
+          revision,
+          activationId,
+          writeEpoch,
+        ),
+      readProductionMovieAdditionBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+      ) =>
+        readNativeAdditionMaterial(
+          "movie-addition",
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          open,
+        ),
+      readProductionMovieAdditionKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) =>
+        readNativeAdditionMaterial(
+          "movie-addition",
           actor,
           id,
           url,
@@ -3438,7 +3587,9 @@ export async function acquireStartupDatabase(databasePath) {
         return scope
           .run(() => runMovieAdditionLedgerUnderLease(lease.database, request))
           .catch(() => ({ state: "unavailable" }))
-          .finally(() => request.token.fill(0));
+          .finally(() => {
+            if (request.token instanceof Uint8Array) request.token.fill(0);
+          });
       },
       runArrSeriesAdditionLedger: (actor, action, value, token) => {
         const request = captureSeriesAdditionRequest(
@@ -3451,7 +3602,9 @@ export async function acquireStartupDatabase(databasePath) {
         return scope
           .run(() => runSeriesAdditionLedgerUnderLease(lease.database, request))
           .catch(() => ({ state: "unavailable" }))
-          .finally(() => request.token.fill(0));
+          .finally(() => {
+            if (request.token instanceof Uint8Array) request.token.fill(0);
+          });
       },
       runMonitoringAutomationWorker: (action, value) => {
         const request = captureMonitoringAutomationWorkerRequest(action, value);
@@ -3508,7 +3661,9 @@ export async function acquireStartupDatabase(databasePath) {
         return scope
           .run(() => runMonitoringAutomationUnderLease(lease.database, request))
           .catch(() => ({ state: "unavailable" }))
-          .finally(() => request.token.fill(0));
+          .finally(() => {
+            if (request.token instanceof Uint8Array) request.token.fill(0);
+          });
       },
       runArrEpisodeMonitoringLedger: (actor, action, value, token) => {
         const request = captureEpisodeMonitoringRequest(

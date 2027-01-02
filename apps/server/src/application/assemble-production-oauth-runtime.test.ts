@@ -27,6 +27,9 @@ const mock = vi.hoisted(() => ({
   bridge: vi.fn(),
   bindingStore: vi.fn(),
   readJson: vi.fn(),
+  movieAddition: vi.fn(),
+  seriesAddition: vi.fn(),
+  nativeAdditionStamp: vi.fn(),
 }));
 vi.mock("../http/web-auth-origin.js", () => ({
   createTrustedProxyTransportPolicy: () => mock.transport,
@@ -88,9 +91,24 @@ vi.mock("./active-arr-connection.js", () => ({
 vi.mock("../http/local-bootstrap-json.js", () => ({
   readBoundedLocalJson: mock.readJson,
 }));
+vi.mock("./active-movie-addition-execution.js", async (original) => ({
+  ...(await original<typeof import("./active-movie-addition-execution.js")>()),
+  createActiveMovieAdditionExecution: mock.movieAddition,
+}));
+vi.mock("./active-series-addition-execution.js", async (original) => ({
+  ...(await original<typeof import("./active-series-addition-execution.js")>()),
+  createActiveSeriesAdditionExecution: mock.seriesAddition,
+}));
+vi.mock("@arrpilot/database", async (original) => ({
+  ...(await original<typeof import("@arrpilot/database")>()),
+  productionNativeAdditionStamp: mock.nativeAdditionStamp,
+}));
 const origin = "https://arrpilot.example.com",
   token = "ws1_" + Buffer.alloc(32, 9).toString("base64url");
-async function exerciseProductionOAuth(enablePreferenceWrite: boolean) {
+async function exerciseProductionOAuth(
+  enablePreferenceWrite: boolean,
+  enableAdditionWrite = false,
+) {
   vi.clearAllMocks();
   const key = createSecretKey(Buffer.alloc(32, 8));
   const state = { close: vi.fn() },
@@ -101,6 +119,8 @@ async function exerciseProductionOAuth(enablePreferenceWrite: boolean) {
       revokeReference: vi.fn(async () => true),
       preferenceWriteAuthority: vi.fn(),
       preferenceWriteAllowed: vi.fn(async () => true),
+      nativeAdditionAuthority: vi.fn(),
+      additionConsentRevision: vi.fn(),
     },
     material = { close: vi.fn(), renewSameKeys: vi.fn(async () => {}) },
     interaction = { handle: vi.fn(async () => {}), close: vi.fn() },
@@ -111,6 +131,7 @@ async function exerciseProductionOAuth(enablePreferenceWrite: boolean) {
     openProductionOAuthReadGrants: vi.fn(async () => consent),
     listActiveArrSources: vi.fn(),
     readActiveArrBinding: vi.fn(),
+    readWebBusinessRoleProof: vi.fn(),
   };
   const session = vi.fn(async () => ({ userId: "owner" }));
   const browser = {
@@ -198,8 +219,32 @@ async function exerciseProductionOAuth(enablePreferenceWrite: boolean) {
   mock.preferenceWriteService.mockReturnValue({
     writeProductionOAuth: write,
   });
+  const execution = {
+    prepare: vi.fn(async () => ({ state: "not-submitted" })),
+    execute: vi.fn<(...args: unknown[]) => Promise<{ state: string }>>(
+      async () => ({
+        state: "not-submitted",
+      }),
+    ),
+    readReceipt: vi.fn(async () => ({ state: "not-submitted" })),
+    reconcileReceipt: vi.fn(async () => ({ state: "not-submitted" })),
+  };
+  const seriesExecution = {
+    prepare: vi.fn(async () => ({ state: "not-submitted" })),
+    execute: vi.fn<(...args: unknown[]) => Promise<{ state: string }>>(
+      async () => ({
+        state: "not-submitted",
+      }),
+    ),
+    readReceipt: vi.fn(async () => ({ state: "not-submitted" })),
+    reconcileReceipt: vi.fn(async () => ({ state: "not-submitted" })),
+  };
+  mock.movieAddition.mockReturnValue(execution);
+  mock.seriesAddition.mockReturnValue(seriesExecution);
+  mock.nativeAdditionStamp.mockImplementation((a) => a?.stamp ?? null);
   const options = {
     enablePreferenceWrite,
+    enableAdditionWrite,
     admission: {
       origin,
       proxyAddresses: ["127.0.0.1"],
@@ -842,6 +887,241 @@ async function exerciseProductionOAuth(enablePreferenceWrite: boolean) {
       ).toBeNull();
       expect(write).toHaveBeenCalledTimes(1);
     }
+    if (enableAdditionWrite) {
+      const source = "arr-11111111-1111-4111-8111-111111111111",
+        foreign = "arr-22222222-2222-4222-8222-222222222222",
+        proof = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001";
+      const full = {
+        ...actor,
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+        scopes: ["library:read", "media:search", "media:add"],
+      };
+      const seriesAuth = {
+        ...full,
+        scopes: ["library:read", "media:search", "series:add"],
+      };
+      const grant = {
+        id: "grant",
+        clientId: actor.clientId,
+        accountId: "owner",
+        sources: [source],
+        additionalScopes: ["media:search", "media:add"],
+        scope: "library:read",
+        expiresAtMs: Date.now() + 60000,
+      };
+      const seriesGrant = {
+        ...grant,
+        sources: [foreign],
+        additionalScopes: ["media:search", "series:add"],
+      };
+      const approval = {
+        baseUrl: "https://fixture.invalid/",
+        keySha256: "a".repeat(64),
+        address: "192.168.10.2",
+      };
+      const input = { source, proof, confirmedByUser: true },
+        receipt = { source, operationId: proof };
+      const permit = AbortSignal.timeout(10000),
+        aborted = new AbortController();
+      aborted.abort();
+      const run = surface.productionNativeAddition;
+      expect(run).toBeTypeOf("function");
+      expect(mock.movieAddition).toHaveBeenCalledOnce();
+      expect(mock.seriesAddition).toHaveBeenCalledOnce();
+      expect(surface).not.toHaveProperty("executeMovieAddition");
+      expect(surface).not.toHaveProperty("executeSeriesAddition");
+      const listSources = mock.interaction.mock.lastCall?.[0].readSources;
+      lease.readWebBusinessRoleProof.mockResolvedValue({
+        kind: "builtin",
+        roleKey: "observer",
+      });
+      expect(
+        await listSources("owner", new Uint8Array(32), full.scopes),
+      ).toBeNull();
+      lease.readWebBusinessRoleProof.mockResolvedValue({
+        kind: "builtin",
+        roleKey: "administrator",
+      });
+      lease.listActiveArrSources.mockResolvedValue([
+        { id: source, name: "Movie", kind: "radarr" },
+        { id: foreign, name: "Series", kind: "sonarr" },
+      ]);
+      lease.readActiveArrBinding.mockResolvedValue({
+        revision: "a".repeat(64),
+      });
+      pin.mockImplementation(() => approval);
+      consent.additionConsentRevision.mockResolvedValue("b".repeat(64));
+      expect(
+        await listSources("owner", new Uint8Array(32), full.scopes),
+      ).toEqual([
+        {
+          id: source,
+          name: "Movie",
+          revision: "a".repeat(64),
+          additionRevision: "b".repeat(64),
+        },
+      ]);
+      expect(
+        await listSources("owner", new Uint8Array(32), seriesAuth.scopes),
+      ).toEqual([
+        {
+          id: foreign,
+          name: "Series",
+          revision: "a".repeat(64),
+          additionRevision: "b".repeat(64),
+        },
+      ]);
+      consent.additionConsentRevision.mockResolvedValueOnce(null);
+      expect(
+        await listSources("owner", new Uint8Array(32), full.scopes),
+      ).toEqual([]);
+      pin.mockReturnValue({ ...approval, allowPlainHttp: true });
+      expect(
+        await listSources("owner", new Uint8Array(32), full.scopes),
+      ).toEqual([]);
+      pin.mockImplementation((id) =>
+        id === source || id === foreign ? approval : null,
+      );
+      readToken.mockResolvedValue(full);
+      consent.read.mockResolvedValue(grant);
+      const authority = { stamp: "exact-grant" };
+      consent.nativeAdditionAuthority.mockResolvedValue(authority);
+      for (const [auth, value, sig] of [
+        [actor, input, permit],
+        [full, { ...input, confirmedByUser: false }, permit],
+        [full, input, aborted.signal],
+        [{ ...full, extra: { ...full.extra, customRole: {} } }, input, permit],
+        [seriesAuth, input, permit],
+      ]) {
+        expect(
+          await run(auth, "movie-addition", "execute", value, sig),
+        ).toBeNull();
+      }
+      pin.mockReturnValue(null);
+      expect(
+        await run(full, "movie-addition", "execute", input, permit),
+      ).toBeNull();
+      pin.mockReturnValue({ ...approval, baseUrl: "http://fixture.invalid/" });
+      expect(
+        await run(full, "movie-addition", "execute", input, permit),
+      ).toBeNull();
+      pin.mockReturnValue({ ...approval, allowPlainHttp: true });
+      expect(
+        await run(full, "movie-addition", "execute", input, permit),
+      ).toBeNull();
+      pin.mockReturnValue(approval);
+      for (const mismatch of [
+        null,
+        { ...full, token: "other" },
+        { ...full, clientId: "other" },
+        { ...full, resource: new URL("https://other.invalid/mcp") },
+        { ...full, expiresAt: full.expiresAt + 1 },
+        { ...full, extra: { ...full.extra, accountId: "other" } },
+        { ...full, extra: { ...full.extra, consentId: "other" } },
+        { ...full, scopes: ["library:read", "media:search"] },
+        { ...full, scopes: [...full.scopes, "preferences:read"] },
+        { ...full, extra: { ...full.extra, customRole: {} } },
+      ]) {
+        readToken.mockResolvedValueOnce(mismatch);
+        expect(
+          await run(full, "movie-addition", "execute", input, permit),
+        ).toBeNull();
+      }
+      for (const invalid of [
+        { ...grant, sources: [] },
+        { ...grant, accountId: "other" },
+        { ...grant, additionalScopes: ["media:search", "series:add"] },
+        { ...grant, customRole: {} },
+      ]) {
+        consent.read.mockResolvedValueOnce(invalid);
+        expect(
+          await run(full, "movie-addition", "execute", input, permit),
+        ).toBeNull();
+      }
+      consent.nativeAdditionAuthority.mockResolvedValueOnce(null);
+      expect(
+        await run(full, "movie-addition", "execute", input, permit),
+      ).toBeNull();
+      expect(execution.execute).not.toHaveBeenCalled();
+      expect(
+        await run(full, "movie-addition", "execute", input, permit),
+      ).toEqual({ state: "not-submitted" });
+      expect(execution.execute).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          actor: "owner",
+          channel: "mcp",
+          productionAuthority: authority,
+          permission: expect.objectContaining({
+            signal: permit,
+            stillSignedIn: expect.any(Function),
+          }),
+        }),
+        { source, proof },
+      );
+      expect(execution.execute.mock.lastCall?.[0]).not.toHaveProperty(
+        "sessionDigest",
+      );
+      expect(
+        await run(full, "movie-addition", "receipt", receipt, permit),
+      ).toEqual({ state: "not-submitted" });
+      expect(
+        await run(full, "movie-addition", "reconcile", receipt, permit),
+      ).toEqual({ state: "not-submitted" });
+      expect(
+        await run(
+          full,
+          "movie-addition",
+          "prepare",
+          {
+            source,
+            tmdbId: 12,
+            selection: {
+              profileId: 1,
+              folderId: 2,
+              tagIds: [],
+              minimumAvailability: "released",
+              mode: "unmonitored",
+            },
+          },
+          permit,
+        ),
+      ).toEqual({ state: "not-submitted" });
+      // Rotation/revocation after a command's result must not expose stale authority.
+      readToken
+        .mockResolvedValueOnce(full)
+        .mockResolvedValueOnce(full)
+        .mockResolvedValueOnce(null);
+      expect(
+        await run(full, "movie-addition", "receipt", receipt, permit),
+      ).toBeNull();
+      consent.nativeAdditionAuthority
+        .mockResolvedValueOnce(authority)
+        .mockResolvedValueOnce({ stamp: "changed-grant" });
+      expect(
+        await run(full, "movie-addition", "receipt", receipt, permit),
+      ).toBeNull();
+      readToken.mockResolvedValue(seriesAuth);
+      consent.read.mockResolvedValue(seriesGrant);
+      expect(
+        await run(
+          seriesAuth,
+          "series-addition",
+          "execute",
+          { source: foreign, proof, confirmedByUser: true },
+          permit,
+        ),
+      ).toEqual({ state: "not-submitted" });
+      expect(seriesExecution.execute).toHaveBeenCalledWith(
+        expect.objectContaining({
+          productionAuthority: authority,
+          channel: "mcp",
+        }),
+        { source: foreign, proof },
+      );
+      expect(execution.execute).toHaveBeenCalledTimes(1);
+    } else {
+      expect(surface).not.toHaveProperty("productionNativeAddition");
+    }
     runtime.close();
     expect((await send("/mcp")).res.writeHead).toHaveBeenCalledWith(
       503,
@@ -858,5 +1138,8 @@ async function exerciseProductionOAuth(enablePreferenceWrite: boolean) {
 
 test.each([false, true])(
   "explicit production OAuth resource gates exact paths, browser grant management and shutdown (preference write %s)",
-  exerciseProductionOAuth,
+  (enabled) => exerciseProductionOAuth(enabled),
 );
+
+test("native addition gate preserves exact approved scopes, source, grant, token and post-result revalidation", () =>
+  exerciseProductionOAuth(false, true));

@@ -1,3 +1,16 @@
+import { createActiveMovieAdditionExecution } from "./active-movie-addition-execution.js";
+import { createActiveSeriesAdditionExecution } from "./active-series-addition-execution.js";
+import {
+  productionAdditionInput,
+  productionAdditionMutates,
+  productionAdditionScopes,
+} from "./production-native-addition-contract.js";
+import type { ProductionNativeAddition } from "../http/production-native-addition-tools.js";
+import {
+  productionNativeAdditionStamp,
+  type NativeAdditionOperation,
+} from "@arrpilot/database";
+import type { ProductionNativeAdditionCapability } from "./native-addition-credential.js";
 import { createActiveMovieMonitoringExecution } from "./active-movie-monitoring-execution.js";
 import { createActiveEpisodeMonitoringExecution } from "./active-episode-monitoring-execution.js";
 import {
@@ -124,6 +137,9 @@ export async function assembleProductionOAuthRuntime({
   metadata,
   enablePreferenceWrite = false,
   enableMonitoringWrite = false,
+  enableAdditionWrite = false,
+  nativeMovieAdditionConnect,
+  nativeSeriesAdditionConnect,
   nativeMovieConnect,
   nativeEpisodeConnect,
   nativeReadConnect,
@@ -137,6 +153,13 @@ export async function assembleProductionOAuthRuntime({
   metadata?: ReturnType<typeof createProductionClientMetadataReader>;
   enablePreferenceWrite?: boolean;
   enableMonitoringWrite?: boolean;
+  enableAdditionWrite?: boolean;
+  nativeMovieAdditionConnect?: NonNullable<
+    Parameters<typeof createActiveMovieAdditionExecution>[0]["movieConnect"]
+  >;
+  nativeSeriesAdditionConnect?: NonNullable<
+    Parameters<typeof createActiveSeriesAdditionExecution>[0]["seriesConnect"]
+  >;
   nativeMovieConnect?: NonNullable<
     Parameters<typeof createActiveMovieMonitoringExecution>[0]["monitorConnect"]
   >;
@@ -177,6 +200,7 @@ export async function assembleProductionOAuthRuntime({
       grantKey: admission.oauthReadConsentKey(),
       ...(enablePreferenceWrite ? { enablePreferenceWrite: true } : {}),
       ...(enableMonitoringWrite ? { enableMonitoringWrite: true } : {}),
+      ...(enableAdditionWrite ? { enableAdditionWrite: true } : {}),
     });
     const consent = grants;
     const policy = createProductionOAuthProviderConfig({
@@ -185,6 +209,7 @@ export async function assembleProductionOAuthRuntime({
       grants: consent,
       ...(enablePreferenceWrite ? { enablePreferenceWrite: true } : {}),
       ...(enableMonitoringWrite ? { enableMonitoringWrite: true } : {}),
+      ...(enableAdditionWrite ? { enableAdditionWrite: true } : {}),
       isKnownAccount: async (actor) => (await consent.list(actor)) !== null,
       ...(manualClient ? { manualClient } : {}),
       ...(metadata ? { metadata } : {}),
@@ -239,13 +264,21 @@ export async function assembleProductionOAuthRuntime({
       grants: consent,
       ...(enablePreferenceWrite ? { enablePreferenceWrite: true } : {}),
       ...(enableMonitoringWrite ? { enableMonitoringWrite: true } : {}),
+      ...(enableAdditionWrite ? { enableAdditionWrite: true } : {}),
       async readSources(actor, sessionDigest, requestedScopes) {
         const identity = await lease.readWebBusinessRoleProof(
           actor,
           sessionDigest,
         );
+        const addition =
+          requestedScopes.includes("media:add") ||
+          requestedScopes.includes("series:add");
         if (
           !identity ||
+          (addition &&
+            (!enableAdditionWrite ||
+              identity.kind !== "builtin" ||
+              identity.roleKey !== "administrator")) ||
           (requestedScopes.includes("preferences:write") &&
             (!enablePreferenceWrite ||
               identity.kind !== "builtin" ||
@@ -276,7 +309,8 @@ export async function assembleProductionOAuthRuntime({
           const pin = approval.find(row.id);
           if (
             (requestedScopes.includes("preferences:write") ||
-              requestedScopes.includes("monitoring:write")) &&
+              requestedScopes.includes("monitoring:write") ||
+              addition) &&
             (!pin ||
               pin.allowPlainHttp === true ||
               !pin.baseUrl.startsWith("https://"))
@@ -284,20 +318,45 @@ export async function assembleProductionOAuthRuntime({
             continue;
           const revision = await readRevision(actor, row.id, customRead);
           if (!revision) continue;
-          if (requestedScopes.includes("monitoring:write")) {
-            const monitoringRevision = await consent.monitoringConsentRevision(
-              actor,
-              row.id,
-              sessionDigest,
-            );
-            if (!monitoringRevision) continue;
-            allowed.push({
-              id: row.id,
-              name: row.name,
-              revision,
-              monitoringRevision,
-            });
-          } else allowed.push({ id: row.id, name: row.name, revision });
+          const monitoringRevision = requestedScopes.includes(
+            "monitoring:write",
+          )
+            ? await consent.monitoringConsentRevision(
+                actor,
+                row.id,
+                sessionDigest,
+              )
+            : undefined;
+          if (
+            requestedScopes.includes("monitoring:write") &&
+            !monitoringRevision
+          )
+            continue;
+          const operation =
+            row.kind === "radarr" ? "movie-addition" : "series-addition";
+          if (
+            addition &&
+            !productionAdditionScopes(operation).every((s) =>
+              requestedScopes.includes(s),
+            )
+          )
+            continue;
+          const additionRevision = addition
+            ? await consent.additionConsentRevision(
+                actor,
+                row.id,
+                operation,
+                sessionDigest,
+              )
+            : undefined;
+          if (addition && !additionRevision) continue;
+          allowed.push({
+            id: row.id,
+            name: row.name,
+            revision,
+            ...(monitoringRevision ? { monitoringRevision } : {}),
+            ...(additionRevision ? { additionRevision } : {}),
+          });
         }
         return allowed.length <= 16 ? allowed : null;
       },
@@ -311,6 +370,7 @@ export async function assembleProductionOAuthRuntime({
       readConsent,
       ...(enablePreferenceWrite ? { enablePreferenceWrite: true } : {}),
       ...(enableMonitoringWrite ? { enableMonitoringWrite: true } : {}),
+      ...(enableAdditionWrite ? { enableAdditionWrite: true } : {}),
     });
     const sourceOptions = {
       approval,
@@ -686,6 +746,187 @@ export async function assembleProductionOAuthRuntime({
           }
         : null;
     };
+    const nativeMovieAddition = enableAdditionWrite
+      ? createActiveMovieAdditionExecution({
+          store: lease,
+          approval,
+          openEnvelope: vault.open,
+          ...(nativeMovieAdditionConnect
+            ? { movieConnect: nativeMovieAdditionConnect }
+            : {}),
+          ...(nativeReadConnect ? { connect: nativeReadConnect } : {}),
+        })
+      : null;
+    const nativeSeriesAddition = enableAdditionWrite
+      ? createActiveSeriesAdditionExecution({
+          store: lease,
+          approval,
+          openEnvelope: vault.open,
+          nativeQualified: () => !closing && enableAdditionWrite,
+          ...(nativeSeriesAdditionConnect
+            ? { seriesConnect: nativeSeriesAdditionConnect }
+            : {}),
+          ...(nativeReadConnect ? { connect: nativeReadConnect } : {}),
+        })
+      : null;
+    const exactAdditionToken = async (
+      auth: AuthInfo,
+      operation: NativeAdditionOperation,
+      source: string,
+      signal: AbortSignal,
+    ) => {
+      if (
+        !enableAdditionWrite ||
+        closing ||
+        signal.aborted ||
+        auth.extra?.["customRole"] ||
+        !productionAdditionScopes(operation).every((scope) =>
+          auth.scopes.includes(scope),
+        )
+      )
+        return null;
+      const pin = approval.find(source);
+      if (
+        !pin ||
+        pin.allowPlainHttp === true ||
+        !pin.baseUrl.startsWith("https://")
+      )
+        return null;
+      const fresh = await readToken(auth.token);
+      if (
+        !fresh ||
+        fresh.extra?.["customRole"] ||
+        fresh.token !== auth.token ||
+        fresh.clientId !== auth.clientId ||
+        fresh.resource?.href !== auth.resource?.href ||
+        fresh.expiresAt !== auth.expiresAt ||
+        fresh.extra?.["accountId"] !== auth.extra?.["accountId"] ||
+        fresh.extra?.["consentId"] !== auth.extra?.["consentId"] ||
+        !productionAdditionScopes(operation).every((scope) =>
+          fresh.scopes.includes(scope),
+        ) ||
+        [...fresh.scopes].sort().join(" ") !==
+          [...auth.scopes].sort().join(" ") ||
+        signal.aborted
+      )
+        return null;
+      const actor = fresh.extra?.["accountId"],
+        id = fresh.extra?.["consentId"],
+        expiry = fresh.expiresAt;
+      if (
+        typeof actor !== "string" ||
+        typeof id !== "string" ||
+        typeof expiry !== "number"
+      )
+        return null;
+      const grant = await readConsent(id, fresh.clientId);
+      return grant?.accountId === actor &&
+        grant.sources.includes(source) &&
+        grant.additionalScopes?.includes(
+          operation === "movie-addition" ? "media:add" : "series:add",
+        ) &&
+        !grant.customRole &&
+        !signal.aborted
+        ? {
+            actor,
+            id,
+            expiry,
+            client: fresh.clientId,
+            scope: [...fresh.scopes].sort().join(" "),
+          }
+        : null;
+    };
+    const productionNativeAddition: ProductionNativeAddition = async (
+      auth,
+      operation,
+      action,
+      input,
+      signal,
+    ) => {
+      if (!nativeMovieAddition || !nativeSeriesAddition) return null;
+      const query = productionAdditionInput(operation, action, input);
+      if (!query) return null;
+      const initial = await exactAdditionToken(
+        auth,
+        operation,
+        query.source,
+        signal,
+      );
+      if (
+        !initial ||
+        (productionAdditionMutates(action) && !admitWrite(initial.actor)) ||
+        !(await productionRequests.acquire(initial.actor, signal))
+      )
+        return null;
+      try {
+        const permitted = async () =>
+          !signal.aborted &&
+          !!(await exactAdditionToken(auth, operation, query.source, signal));
+        if (!(await permitted())) return null;
+        const authority = await consent.nativeAdditionAuthority(
+          initial.client,
+          initial.id,
+          initial.actor,
+          query.source,
+          operation,
+          initial.expiry,
+          signal,
+        );
+        if (!authority) return null;
+        const cap: ProductionNativeAdditionCapability = {
+          actor: initial.actor,
+          scope: initial.scope,
+          channel: "mcp",
+          productionAuthority: authority,
+          permission: { signal, stillSignedIn: permitted },
+        };
+        const execution =
+          operation === "movie-addition"
+            ? nativeMovieAddition
+            : nativeSeriesAddition;
+        let result: unknown;
+        switch (action) {
+          case "prepare":
+            result = await execution.prepare(cap, query);
+            break;
+          case "receipt":
+            result = await execution.readReceipt(cap, query);
+            break;
+          case "reconcile":
+            result = await execution.reconcileReceipt(cap, query);
+            break;
+          case "execute":
+            if (
+              !("confirmedByUser" in query) ||
+              query.confirmedByUser !== true ||
+              !("proof" in query)
+            )
+              return null;
+            result = await execution.execute(cap, {
+              source: query.source,
+              proof: query.proof,
+            });
+            break;
+        }
+        if (!(await permitted())) return null;
+        const final = await consent.nativeAdditionAuthority(
+          initial.client,
+          initial.id,
+          initial.actor,
+          query.source,
+          operation,
+          initial.expiry,
+          signal,
+        );
+        return final &&
+          productionNativeAdditionStamp(final) ===
+            productionNativeAdditionStamp(authority)
+          ? result
+          : null;
+      } finally {
+        productionRequests.delete(initial.actor);
+      }
+    };
     const productionNativeMonitoring: ProductionNativeMonitoring = async (
       auth,
       operation,
@@ -1046,6 +1287,7 @@ export async function assembleProductionOAuthRuntime({
         ? { productionPreferenceWrite: true as const, writePersonalPreference }
         : {}),
       ...(enableMonitoringWrite ? { productionNativeMonitoring } : {}),
+      ...(enableAdditionWrite ? { productionNativeAddition } : {}),
       readRadarrCollections: gate(libraryScope, readPage.readRadarrCollections),
       readReleases: async (auth, input, signal) => {
         const query = productionReleaseSearchInput.safeParse(input);

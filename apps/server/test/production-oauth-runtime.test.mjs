@@ -55,6 +55,7 @@ import {
 } from "../dist/http/local-mcp-library-app.js";
 import { assembleProductionWebRuntime } from "../dist/application/assemble-production-web-runtime.js";
 import { createLocalVerifiedArrChannel } from "../dist/network/local-verified-arr-channel.js";
+import { createLocalVerifiedMovieAdditionChannel } from "../dist/network/local-verified-radarr-movie-addition-channel.js";
 import { createLocalVerifiedMovieMonitoringChannel } from "../dist/network/local-verified-radarr-movie-monitoring-channel.js";
 import { createProductionPrivateHttpArrReadChannel } from "../dist/network/production-private-http-arr-read-channel.js";
 import {
@@ -75,7 +76,16 @@ const nativeMonitoringTls =
 const nativeMonitoringQualification =
   nativeMonitoringTls ||
   process.env.ARRPILOT_PRODUCTION_MONITORING_CONSENT_QUALIFICATION === "1";
-const nativeTls = nativePreferenceTls || nativeMonitoringTls;
+const nativeAdditionLoopback =
+  process.env.ARRPILOT_PRODUCTION_ADDITION_LOOPBACK_FIXTURE === "1";
+const nativeAdditionTls =
+  nativeAdditionLoopback ||
+  process.env.ARRPILOT_PRODUCTION_ADDITION_WRITE_QUALIFICATION === "1";
+const nativeAdditionQualification =
+  nativeAdditionTls ||
+  process.env.ARRPILOT_PRODUCTION_ADDITION_CONSENT_QUALIFICATION === "1";
+const nativeTls =
+  nativePreferenceTls || nativeMonitoringTls || nativeAdditionTls;
 const preferenceWriteQualification =
   nativePreferenceTls ||
   process.env.ARRPILOT_PRODUCTION_PREFERENCE_WRITE_CONSENT_QUALIFICATION ===
@@ -89,6 +99,7 @@ const preferencesScope =
   extraScope ||
   process.env.ARRPILOT_PRODUCTION_PREFERENCES_QUALIFICATION === "1";
 const mediaSearchScope =
+  nativeAdditionQualification ||
   extraScope ||
   process.env.ARRPILOT_PRODUCTION_MEDIA_SEARCH_QUALIFICATION === "1";
 const supervisionScope =
@@ -126,17 +137,22 @@ const requestedScope = [
       ]),
   ...(preferenceWriteQualification ? ["preferences:write"] : []),
   ...(nativeMonitoringQualification ? ["monitoring:write"] : []),
+  ...(nativeAdditionQualification ? ["media:add"] : []),
 ].join(" ");
 const advertisedScopes = [
   "library:read",
   ...extraScopes,
   ...(preferenceWriteQualification ? ["preferences:write"] : []),
   ...(nativeMonitoringQualification ? ["monitoring:write"] : []),
+  ...(nativeAdditionQualification ? ["media:add", "series:add"] : []),
 ];
 
 test(
   "explicit production OAuth Web consent, PKCE, opaque SDK admission, refresh rotation and replay notice on a real TLS edge",
-  { skip: !supported, timeout: nativeMonitoringTls ? 160000 : 60000 },
+  {
+    skip: !supported,
+    timeout: nativeMonitoringTls || nativeAdditionTls ? 250000 : 60000,
+  },
   async (t) => {
     const seed = await localPreviewFixture(t),
       root = await mkdtemp(join(tmpdir(), "arrpilot-production-oauth-"));
@@ -172,6 +188,8 @@ test(
       fixtureNativePort;
     const nativeHits = [];
     const nativeMonitorWrites = [];
+    const nativeAdditionWrites = [];
+    const addedMovies = new Map();
     let movieMonitored = true,
       loseMonitoringResponse = false;
     if (nativeHttp || nativeTls) {
@@ -185,6 +203,49 @@ test(
         res.setHeader("Content-Type", "application/json");
         if (req.headers["x-api-key"] !== apiKey)
           return res.writeHead(401).end();
+        if (
+          nativeAdditionQualification &&
+          req.method === "POST" &&
+          req.url === "/private/api/v3/movie"
+        ) {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const command = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          assert.deepEqual(
+            Object.keys(command).sort(),
+            [
+              "tmdbId",
+              "title",
+              "qualityProfileId",
+              "rootFolderPath",
+              "monitored",
+              "minimumAvailability",
+              "tags",
+              "addOptions",
+            ].sort(),
+          );
+          assert.ok([12346, 12347].includes(command.tmdbId));
+          assert.equal(command.qualityProfileId, 11);
+          assert.equal(command.rootFolderPath, "/synthetic/root");
+          assert.deepEqual(command.tags, []);
+          assert.equal(command.minimumAvailability, "released");
+          assert.equal(command.monitored, false);
+          assert.deepEqual(command.addOptions, { searchForMovie: false });
+          assert.ok(!addedMovies.has(command.tmdbId));
+          nativeAdditionWrites.push(command);
+          const record = {
+            ...command,
+            id: command.tmdbId - 12000,
+            year: 2026,
+            hasFile: false,
+          };
+          addedMovies.set(command.tmdbId, record);
+          if (command.tmdbId === 12347) {
+            req.socket.destroy();
+            return;
+          }
+          return res.writeHead(201).end(JSON.stringify(record));
+        }
         if (
           nativeMonitoringQualification &&
           req.method === "PUT" &&
@@ -276,6 +337,31 @@ test(
               },
             ]),
           );
+        if (
+          nativeAdditionQualification &&
+          req.url === "/private/api/v3/movie/lookup?term=tmdb%3A12347"
+        )
+          return res.end(
+            JSON.stringify([
+              {
+                tmdbId: 12347,
+                title: "Synthetic additional metadata",
+                year: 2026,
+                id: 0,
+              },
+            ]),
+          );
+        if (
+          nativeAdditionQualification &&
+          [
+            "/private/api/v3/movie?tmdbId=12346",
+            "/private/api/v3/movie?tmdbId=12347",
+          ].includes(req.url)
+        ) {
+          const id = Number(req.url.split("=")[1]);
+          const record = addedMovies.get(id);
+          return res.end(JSON.stringify(record ? [record] : []));
+        }
         if (
           req.url === "/private/api/v3/movie?tmdbId=12346" ||
           req.url === "/private/api/v3/tag"
@@ -447,7 +533,12 @@ test(
         native = createEdge(
           { key: certs.key, cert: certs.cert },
           handler,
-        ).listen(0, nativeMonitoringLoopback ? "127.0.0.1" : address);
+        ).listen(
+          0,
+          nativeMonitoringLoopback || nativeAdditionLoopback
+            ? "127.0.0.1"
+            : address,
+        );
       } else native = createBackend(handler).listen(0, address);
       await once(native, "listening");
       fixtureNativePort = native.address().port;
@@ -566,6 +657,16 @@ test(
           activatedAt,
           activationId,
         );
+        if (nativeAdditionQualification && id === source)
+          db.prepare(
+            "INSERT INTO arr_movie_addition_grants VALUES(?,?,?,?,?)",
+          ).run(
+            seed.adminId,
+            id,
+            activationId,
+            "44444444-4444-4444-8444-444444444444",
+            now,
+          );
         if (nativeMonitoringQualification && id === source)
           db.prepare(
             "INSERT INTO arr_movie_monitoring_grants VALUES(?,?,?,?,?)",
@@ -772,7 +873,8 @@ test(
         // observations. Only the fixture client deadline changes; production
         // operation budgets remain unchanged.
         const nativeOperation =
-          nativeMonitoringTls && body?.method === "tools/call";
+          (nativeMonitoringTls || nativeAdditionTls) &&
+          body?.method === "tools/call";
         req.setTimeout(nativeOperation ? 100000 : 8000, () =>
           req.destroy(
             new Error(
@@ -806,6 +908,12 @@ test(
             ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE: "1",
           }
         : {}),
+      ...(nativeAdditionQualification
+        ? {
+            ARRPILOT_PRODUCTION_NATIVE_ADDITIONS: "1",
+            ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE: "1",
+          }
+        : {}),
       ...(nativeHttp && extraScope
         ? { ARRPILOT_PRODUCTION_OBSERVATIONS: "1" }
         : {}),
@@ -836,9 +944,12 @@ test(
         };
       };
       runtime = await assembleProductionWebRuntime(env, undefined, {
-        ...(nativeMonitoringLoopback
+        ...(nativeMonitoringLoopback || nativeAdditionLoopback
           ? {
               connectPrivateArrRead: relay(createLocalVerifiedArrChannel()),
+              connectPrivateMovieAddition: relay(
+                createLocalVerifiedMovieAdditionChannel(),
+              ),
               connectPrivateMovieMonitoring: relay(
                 createLocalVerifiedMovieMonitoringChannel(),
               ),
@@ -1082,6 +1193,10 @@ test(
       if (nativeMonitoringQualification) {
         assert.ok(page.body.includes("monitoring:write"));
         assert.ok(page.body.includes("surveillance native"));
+      }
+      if (nativeAdditionQualification) {
+        assert.ok(page.body.includes("media:add"));
+        assert.ok(page.body.includes("ajouts natifs"));
       }
       const csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(page.body)?.[1];
       assert.ok(csrf);
@@ -1352,6 +1467,13 @@ test(
               "reconcile_episode_monitoring_receipt",
               "reconcile_movie_monitoring_receipt",
             ]);
+          } else if (nativeAdditionQualification) {
+            assert.deepEqual(
+              [...tools.body.matchAll(/"name":"(reconcile_[^"]+)"/gu)].map(
+                (m) => m[1],
+              ),
+              ["reconcile_movie_addition_receipt"],
+            );
           } else assert.doesNotMatch(tools.body, /"name":"reconcile_/);
           assert.equal(
             tools.body.includes('"name":"get_monitoring_summary"'),
@@ -1614,10 +1736,135 @@ test(
               mediaSearchScope,
               name,
             );
+          for (const name of [
+            "review_movie_addition",
+            "add_movie",
+            "get_movie_addition_receipt",
+            "reconcile_movie_addition_receipt",
+          ])
+            assert.equal(
+              tools.body.includes(`"name":"${name}"`),
+              nativeAdditionQualification,
+              name,
+            );
           assert.doesNotMatch(
             tools.body,
-            /"name":"(add_movie|add_series|execute_movie_addition|execute_series_addition)"/,
+            /"name":"(add_series|add_movies|review_movie_addition_batch|execute_movie_addition|execute_series_addition)"/,
           );
+          if (nativeAdditionTls) {
+            const call = async (name, args) => {
+              const response = await send("/mcp", {
+                authorization: access.access_token,
+                body: {
+                  jsonrpc: "2.0",
+                  id: 199,
+                  method: "tools/call",
+                  params: { name, arguments: args },
+                },
+                headers: {
+                  Accept: "application/json, text/event-stream",
+                  "MCP-Protocol-Version": "2025-11-25",
+                },
+              });
+              assert.equal(response.status, 200, response.body);
+              const line = response.body
+                .split("\n")
+                .find((x) => x.startsWith("data: "));
+              return line
+                ? JSON.parse(line.slice(6))
+                : JSON.parse(response.body);
+            };
+            const selection = {
+              profileId: 11,
+              folderId: 21,
+              tagIds: [],
+              minimumAvailability: "released",
+              mode: "unmonitored",
+            };
+            const exact = { source, tmdbId: 12346, selection };
+            const before = nativeHits.length;
+            const foreignReview = await call("review_movie_addition", {
+              ...exact,
+              source: foreign,
+            });
+            assert.ok(
+              foreignReview.result?.isError ||
+                foreignReview.error ||
+                foreignReview.result?.structuredContent?.state ===
+                  "not-submitted",
+            );
+            assert.equal(nativeHits.length, before);
+            const review = (await call("review_movie_addition", exact)).result
+              ?.structuredContent;
+            assert.equal(
+              review?.state,
+              "movie-addition-review",
+              JSON.stringify(review),
+            );
+            assert.equal(review.settings.searchRequested, false);
+            assert.equal(nativeAdditionWrites.length, 0);
+            const wrong = await call("add_movie", {
+              source,
+              proof: review.proof,
+              confirmedByUser: false,
+            });
+            assert.ok(wrong.error || wrong.result?.isError);
+            assert.equal(nativeAdditionWrites.length, 0);
+            const result = await call("add_movie", {
+              source,
+              proof: review.proof,
+              confirmedByUser: true,
+            });
+            assert.equal(
+              result.result?.structuredContent?.result?.receipt?.state,
+              "accepted",
+              JSON.stringify(result),
+            );
+            assert.equal(nativeAdditionWrites.length, 1);
+            await call("add_movie", {
+              source,
+              proof: review.proof,
+              confirmedByUser: true,
+            });
+            assert.equal(nativeAdditionWrites.length, 1);
+            const unknownReview = (
+              await call("review_movie_addition", { ...exact, tmdbId: 12347 })
+            ).result?.structuredContent;
+            assert.equal(
+              unknownReview?.state,
+              "movie-addition-review",
+              JSON.stringify(unknownReview),
+            );
+            const lost = await call("add_movie", {
+              source,
+              proof: unknownReview.proof,
+              confirmedByUser: true,
+            });
+            assert.equal(
+              lost.result?.structuredContent?.result?.receipt?.state,
+              "outcome-unknown",
+              JSON.stringify(lost),
+            );
+            assert.equal(nativeAdditionWrites.length, 2);
+            const reconciled = await call("reconcile_movie_addition_receipt", {
+              source,
+              operationId: unknownReview.proof,
+            });
+            assert.equal(
+              reconciled.result?.structuredContent?.receipt?.state,
+              "registration-observed",
+              JSON.stringify(reconciled),
+            );
+            assert.equal(nativeAdditionWrites.length, 2);
+            assert.ok(
+              nativeHits
+                .filter((x) => x.method !== "GET")
+                .every(
+                  (x) =>
+                    x.method === "POST" && x.path === "/private/api/v3/movie",
+                ),
+            );
+          }
           assert.equal(
             tools.body.includes(movieLookupAppUri),
             mediaSearchScope && loadMovieLookupApp() !== null,

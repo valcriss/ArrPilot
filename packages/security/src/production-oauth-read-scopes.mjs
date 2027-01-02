@@ -51,10 +51,13 @@ export function productionOAuthReadScopeSubset(requested, approved) {
  * read-only; a write grant requires a separately enabled and approved scope. */
 export const productionOAuthPreferenceWriteScope = "preferences:write";
 export const productionOAuthMonitoringWriteScope = "monitoring:write";
+export const productionOAuthMovieAdditionScope = "media:add";
+export const productionOAuthSeriesAdditionScope = "series:add";
 export function parseProductionOAuthGrantScopes(
   value,
   enablePreferenceWrite = false,
   enableMonitoringWrite = false,
+  enableAdditionWrite = false,
 ) {
   const read = parseProductionOAuthReadScopes(value);
   if (read) return read;
@@ -67,17 +70,23 @@ export function parseProductionOAuthGrantScopes(
   const parts = value.split(" "),
     set = new Set(parts);
   const preference = set.has(productionOAuthPreferenceWriteScope),
-    monitoring = set.has(productionOAuthMonitoringWriteScope);
+    monitoring = set.has(productionOAuthMonitoringWriteScope),
+    movieAddition = set.has(productionOAuthMovieAdditionScope),
+    seriesAddition = set.has(productionOAuthSeriesAdditionScope);
   if (
     set.size !== parts.length ||
-    (!preference && !monitoring) ||
+    (!preference && !monitoring && !movieAddition && !seriesAddition) ||
     !set.has("library:read") ||
     (preference && (!enablePreferenceWrite || !set.has("preferences:read"))) ||
     (monitoring && !enableMonitoringWrite) ||
+    ((movieAddition || seriesAddition) &&
+      (!enableAdditionWrite || !set.has("media:search"))) ||
     parts.some(
       (p) =>
         p !== productionOAuthPreferenceWriteScope &&
         p !== productionOAuthMonitoringWriteScope &&
+        p !== productionOAuthMovieAdditionScope &&
+        p !== productionOAuthSeriesAdditionScope &&
         !productionOAuthReadScopes.includes(p),
     )
   )
@@ -87,7 +96,9 @@ export function parseProductionOAuthGrantScopes(
       .filter(
         (p) =>
           p !== productionOAuthPreferenceWriteScope &&
-          p !== productionOAuthMonitoringWriteScope,
+          p !== productionOAuthMonitoringWriteScope &&
+          p !== productionOAuthMovieAdditionScope &&
+          p !== productionOAuthSeriesAdditionScope,
       )
       .join(" "),
   );
@@ -96,6 +107,8 @@ export function parseProductionOAuthGrantScopes(
         ...base,
         ...(preference ? [productionOAuthPreferenceWriteScope] : []),
         ...(monitoring ? [productionOAuthMonitoringWriteScope] : []),
+        ...(movieAddition ? [productionOAuthMovieAdditionScope] : []),
+        ...(seriesAddition ? [productionOAuthSeriesAdditionScope] : []),
       ])
     : null;
 }
@@ -104,16 +117,19 @@ export function productionOAuthGrantScopeSubset(
   approved,
   enablePreferenceWrite = false,
   enableMonitoringWrite = false,
+  enableAdditionWrite = false,
 ) {
   const r = parseProductionOAuthGrantScopes(
     requested,
     enablePreferenceWrite,
     enableMonitoringWrite,
+    enableAdditionWrite,
   );
   const a = parseProductionOAuthGrantScopes(
     approved,
     enablePreferenceWrite,
     enableMonitoringWrite,
+    enableAdditionWrite,
   );
   return !!r && !!a && r.every((scope) => a.includes(scope));
 }

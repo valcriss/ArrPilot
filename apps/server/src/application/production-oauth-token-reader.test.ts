@@ -193,3 +193,81 @@ test("native monitoring token requires its own live explicit grant, never prefer
   });
   expect(await read("a".repeat(32))).toBeNull();
 });
+
+test("addition scopes are independently enabled and cannot be inferred from read, monitoring or the opposite source family", async () => {
+  const resource = new URL("https://arrpilot.example.com/mcp");
+  const base = {
+    id: "grant",
+    accountId: "owner",
+    clientId: "client",
+    scope: "library:read",
+    sources: ["source"],
+    expiresAtMs: 200000,
+  } satisfies ProductionReadGrant;
+  const record = {
+    isValid: true,
+    clientId: "client",
+    accountId: "owner",
+    aud: resource.href,
+    exp: 100,
+    scope: "library:read media:search media:add",
+    grantId: "grant",
+  };
+  const readConsent = vi.fn<() => Promise<ProductionReadGrant | null>>(
+    async () => ({
+      ...base,
+      additionalScopes: ["media:search", "monitoring:write"],
+    }),
+  );
+  const args = {
+    resource,
+    findToken: vi.fn(async () => record),
+    readConsent,
+    admitsClient: vi.fn(async () => true),
+    now: () => 1000,
+  };
+  const read = createProductionOAuthTokenReader({
+    ...args,
+    enableAdditionWrite: true,
+    enableMonitoringWrite: true,
+  });
+  const token = "a".repeat(32);
+  expect(await read(token)).toBeNull();
+  readConsent.mockResolvedValue({
+    ...base,
+    additionalScopes: ["media:search", "media:add"],
+  });
+  expect((await read(token))?.scopes).toEqual(record.scope.split(" "));
+  expect(
+    await createProductionOAuthTokenReader({
+      ...args,
+      enableMonitoringWrite: true,
+    })(token),
+  ).toBeNull();
+  args.findToken.mockResolvedValueOnce({
+    ...record,
+    scope: "library:read media:search series:add",
+  });
+  expect(await read(token)).toBeNull();
+  args.findToken.mockResolvedValueOnce({
+    ...record,
+    scope: "library:read media:add",
+  });
+  expect(await read(token)).toBeNull();
+  readConsent.mockResolvedValue({
+    ...base,
+    additionalScopes: ["media:search", "series:add"],
+  });
+  args.findToken.mockResolvedValueOnce({
+    ...record,
+    scope: "library:read media:search series:add",
+  });
+  expect((await read(token))?.scopes).toEqual([
+    "library:read",
+    "media:search",
+    "series:add",
+  ]);
+  expect(await read(token)).toBeNull();
+  readConsent.mockResolvedValue(null);
+  expect(await read(token)).toBeNull();
+});

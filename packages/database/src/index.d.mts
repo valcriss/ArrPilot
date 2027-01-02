@@ -205,8 +205,12 @@ export type {
   ProductionPreferenceWriteAuthority,
   ProductionNativeMonitoringAuthority,
   NativeMonitoringOperation,
+  ProductionNativeAdditionAuthority,
+  NativeAdditionOperation,
 } from "./production-oauth-read-grant.mjs";
 export {
   isProductionNativeMonitoringAuthority,
   productionNativeMonitoringStamp,
+  isProductionNativeAdditionAuthority,
+  productionNativeAdditionStamp,
 } from "./production-oauth-read-grant.mjs";
