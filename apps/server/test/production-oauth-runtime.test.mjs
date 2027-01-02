@@ -97,6 +97,14 @@ const targetedBatchQualification =
 const targetedBatchLostResponse =
   targetedBatchQualification &&
   process.env.ARRPILOT_PRODUCTION_TARGETED_BATCH_LOST_RESPONSE === "1";
+const goalGroupScheduleQualification =
+  process.env.ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULE_QUALIFICATION ===
+  "1";
+const goalGroupQualification =
+  goalGroupScheduleQualification ||
+  process.env.ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_QUALIFICATION === "1";
+const goalScheduleQualification =
+  process.env.ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULE_QUALIFICATION === "1";
 const schedulerQualification =
   process.env.ARRPILOT_PRODUCTION_SCHEDULER_QUALIFICATION === "1";
 const schedulerLostResponse =
@@ -120,7 +128,9 @@ const nativeTls =
   nativePreferenceTls ||
   nativeMonitoringTls ||
   nativeAdditionTls ||
-  nativeCommandQualification;
+  nativeCommandQualification ||
+  goalScheduleQualification ||
+  goalGroupQualification;
 const preferenceWriteQualification =
   nativePreferenceTls ||
   process.env.ARRPILOT_PRODUCTION_PREFERENCE_WRITE_CONSENT_QUALIFICATION ===
@@ -218,7 +228,11 @@ test(
   {
     skip: !supported,
     timeout:
-      nativeMonitoringTls || nativeAdditionTls || nativeCommandQualification
+      nativeMonitoringTls ||
+      nativeAdditionTls ||
+      nativeCommandQualification ||
+      goalScheduleQualification ||
+      goalGroupQualification
         ? 250000
         : 60000,
   },
@@ -261,6 +275,7 @@ test(
     const nativeCommandWrites = [];
     const batchCommands = new Map();
     let commandAt = 0;
+    let goalFilePresent = false;
     const addedMovies = new Map();
     let secondMovieMonitored = true;
     let movieMonitored = true,
@@ -677,26 +692,55 @@ test(
             ]),
           );
         }
-        if (releaseGroupQualification && req.url === "/private/api/v3/movie/43")
+        if (
+          (releaseGroupQualification || goalGroupQualification) &&
+          req.url === "/private/api/v3/movie/43"
+        )
           return res.end(
             JSON.stringify({
               id: 43,
               title: "Second synthetic title",
               tmdbId: 12348,
-              hasFile: false,
-              movieFileId: 0,
+              hasFile: goalGroupScheduleQualification && goalFilePresent,
+              movieFileId:
+                goalGroupScheduleQualification && goalFilePresent ? 701 : 0,
               monitored: true,
               qualityProfileId: 11,
             }),
           );
+        if (
+          (goalScheduleQualification || goalGroupScheduleQualification) &&
+          (req.url === "/private/api/v3/moviefile/700" ||
+            (goalGroupScheduleQualification &&
+              req.url === "/private/api/v3/moviefile/701"))
+        ) {
+          const second = req.url.endsWith("/701");
+          return res.end(
+            JSON.stringify({
+              id: second ? 701 : 700,
+              movieId: second ? 43 : 42,
+              size: 1024,
+              quality: {
+                quality: { id: 3, name: "HDTV-1080p", resolution: 1080 },
+              },
+              customFormatScore: 0,
+            }),
+          );
+        }
         if (req.url === "/private/api/v3/movie/42")
           return res.end(
             JSON.stringify({
               id: 42,
               title: "Synthetic private HTTP title",
               tmdbId: 12345,
-              hasFile: false,
-              movieFileId: 0,
+              hasFile:
+                (goalScheduleQualification || goalGroupScheduleQualification) &&
+                goalFilePresent,
+              movieFileId:
+                (goalScheduleQualification || goalGroupScheduleQualification) &&
+                goalFilePresent
+                  ? 700
+                  : 0,
               monitored: true,
               qualityProfileId: 11,
             }),
@@ -1160,6 +1204,15 @@ test(
       ARRPILOT_SOURCE_APPROVAL_FILE: approval,
       ARRPILOT_PRODUCTION_MCP: "1",
       ...(schedulerQualification ? { ARRPILOT_PRODUCTION_SCHEDULER: "1" } : {}),
+      ...(goalScheduleQualification || goalGroupScheduleQualification
+        ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER: "1" }
+        : {}),
+      ...(goalGroupQualification
+        ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUPS: "1" }
+        : {}),
+      ...(goalGroupScheduleQualification
+        ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULER: "1" }
+        : {}),
       ...(targetedQualification
         ? {
             ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1",
@@ -1228,8 +1281,21 @@ test(
           },
         };
       };
-      let scheduledCycle;
+      let scheduledCycle, goalCycle;
       runtime = await assembleProductionWebRuntime(env, undefined, {
+        scheduleQualityGoals(cycle, interval) {
+          assert.equal(
+            goalScheduleQualification || goalGroupScheduleQualification,
+            true,
+          );
+          assert.equal(interval, 60000);
+          goalCycle = () => cycle(globalThis.AbortSignal.timeout(90000));
+          return {
+            async close() {},
+            available: () => true,
+            snapshot: () => ({}),
+          };
+        },
         scheduleSearches(cycle, interval) {
           assert.equal(schedulerQualification, true);
           assert.equal(interval, 60000);
@@ -1361,6 +1427,486 @@ test(
         ).status,
         204,
       );
+      if (goalGroupQualification) {
+        const path = "/api/v1/local/active-arr-connections";
+        const context = await send(path);
+        assert.equal(context.status, 200);
+        const info = JSON.parse(context.body);
+        assert.equal(info.capabilities.qualityGoalGroups, true);
+        assert.equal(
+          info.capabilities.qualityGoalScheduler,
+          goalGroupScheduleQualification ? true : undefined,
+        );
+        assert.equal(
+          info.capabilities.qualityGoalGroupScheduler,
+          goalGroupScheduleQualification ? true : undefined,
+        );
+        const goal = async (action, query) => {
+          const response = await send(path, {
+            body: { action: "quality-goal-" + action, query },
+            headers: { "X-ArrPilot-Csrf": info.csrf },
+          });
+          assert.equal(response.status, 200, response.body);
+          return JSON.parse(response.body);
+        };
+        const target = (movieId, tmdbId, selectedSource = source) => ({
+          source: selectedSource,
+          target: { kind: "film", movieId, tmdbId },
+        });
+        const targets = [target(42, 12345), target(43, 12348)];
+        const draft = {
+          criterion: "declared-file",
+          dueOn: null,
+          targets,
+          confirmedByUser: true,
+        };
+        const before = nativeHits.length;
+        const foreignResult = await goal("create", {
+          ...draft,
+          targets: [targets[0], target(43, 12348, foreign)],
+        });
+        assert.ok(
+          foreignResult.state === "not-approved" ||
+            foreignResult.state === "denied",
+          JSON.stringify(foreignResult),
+        );
+        assert.equal(nativeHits.length, before);
+        const created = (await goal("create", draft)).result;
+        assert.equal(created?.state, "created", JSON.stringify(created));
+        const query = { goalId: created.goalId, sources: [source] };
+        const opened = (await goal("read", query)).result;
+        assert.deepEqual(opened.goal.targets, targets);
+        const evaluated = (
+          await goal("refresh", {
+            ...query,
+            expectedVersion: 1,
+            confirmedByUser: true,
+          })
+        ).result;
+        assert.equal(evaluated.state, "visible", JSON.stringify(evaluated));
+        assert.equal(evaluated.goal.progress.total, 2);
+        assert.equal(evaluated.goal.progress.notMet, 2);
+        assert.ok(
+          nativeHits.slice(before).every((hit) => hit.method === "GET"),
+        );
+        assert.ok(
+          [42, 43].every((id) =>
+            nativeHits
+              .slice(before)
+              .some((hit) => hit.path === "/private/api/v3/movie/" + id),
+          ),
+        );
+        if (goalGroupScheduleQualification) {
+          const pref = (await goal("notice-preference", query)).result;
+          const notice = (
+            await goal("set-notice-preference", {
+              ...query,
+              mode: "internal",
+              expectedVersion: pref.preference.version,
+              confirmedByUser: true,
+            })
+          ).result;
+          assert.equal(notice.preference.mode, "internal");
+          const start = nativeHits.length;
+          const schedule = (
+            await goal("configure-schedule", {
+              ...query,
+              mode: "daily",
+              expectedDefinitionVersion: 1,
+              expectedScheduleVersion: 0,
+              confirmedByUser: true,
+            })
+          ).result;
+          assert.equal(schedule?.state, "configured", JSON.stringify(schedule));
+          assert.equal(schedule.schedule.status, "enabled");
+          await goalCycle();
+          assert.equal(nativeHits.length, start);
+          const RealDate = globalThis.Date;
+          let now = schedule.schedule.nextDueAtMs + 1;
+          try {
+            globalThis.Date = class extends RealDate {
+              constructor(...args) {
+                super(...(args.length ? args : [now]));
+              }
+              static now() {
+                return now;
+              }
+            };
+            goalFilePresent = true;
+            await goalCycle();
+            const hits = nativeHits.slice(start);
+            assert.ok(hits.every((hit) => hit.method === "GET"));
+            assert.ok(
+              [42, 43].every((id) =>
+                hits.some((hit) => hit.path === "/private/api/v3/movie/" + id),
+              ),
+            );
+            const check = new DatabaseSync(file, {
+              readOnly: true,
+              allowExtension: false,
+            });
+            try {
+              const progress = check
+                .prepare(
+                  "SELECT total,met,not_met,evaluated_at_ms FROM library_quality_goal_progress WHERE goal_id=?",
+                )
+                .get(created.goalId);
+              assert.equal(progress.total, 2);
+              assert.equal(progress.not_met, 0);
+              assert.equal(progress.met, 2);
+              assert.equal(
+                check
+                  .prepare(
+                    "SELECT count(*) AS n FROM library_quality_goal_notices WHERE goal_id=? AND code='goal-met'",
+                  )
+                  .get(created.goalId).n,
+                1,
+              );
+              assert.ok(progress.evaluated_at_ms >= now);
+              assert.match(
+                check
+                  .prepare(
+                    "SELECT selection_digest FROM library_production_quality_goal_group_consents WHERE goal_id=?",
+                  )
+                  .get(created.goalId).selection_digest,
+                /^[a-f0-9]{64}$/,
+              );
+            } finally {
+              check.close();
+            }
+            assert.ok(
+              [700, 701].every((id) =>
+                hits.some(
+                  (hit) => hit.path === "/private/api/v3/moviefile/" + id,
+                ),
+              ),
+            );
+            const after = nativeHits.length;
+            await goalCycle();
+            assert.equal(
+              nativeHits.length,
+              after,
+              "no repeated evaluation in the daily interval",
+            );
+            const revoke = new DatabaseSync(file);
+            try {
+              revoke
+                .prepare(
+                  "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+                )
+                .run(seed.adminId, source);
+              revoke
+                .prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')")
+                .run(seed.adminId, source);
+            } finally {
+              revoke.close();
+            }
+            now += 86400000;
+            await goalCycle();
+            assert.equal(
+              nativeHits.length,
+              after,
+              "restored grant cannot silently resume",
+            );
+            const final = new DatabaseSync(file, {
+              readOnly: true,
+              allowExtension: false,
+            });
+            try {
+              assert.equal(
+                final
+                  .prepare(
+                    "SELECT status FROM library_quality_goal_schedules WHERE goal_id=?",
+                  )
+                  .get(created.goalId).status,
+                "suspended",
+              );
+            } finally {
+              final.close();
+            }
+          } finally {
+            globalThis.Date = RealDate;
+          }
+          // A real operator restart with group scheduling disabled revokes
+          // an independently re-authorized active group without waking Arr.
+          const current = (await goal("schedule", query)).result;
+          const reenabled = (
+            await goal("configure-schedule", {
+              ...query,
+              mode: "weekly",
+              expectedDefinitionVersion: 1,
+              expectedScheduleVersion: current.schedule.version,
+              confirmedByUser: true,
+            })
+          ).result;
+          assert.equal(
+            reenabled.state,
+            "configured",
+            JSON.stringify(reenabled),
+          );
+          const beforeRestart = nativeHits.length;
+          await runtime.close();
+          const groupRuntimeDependencies = {
+            scheduleQualityGoals(cycle, interval) {
+              assert.equal(interval, 60000);
+              goalCycle = () => cycle(globalThis.AbortSignal.timeout(90000));
+              return {
+                async close() {},
+                available: () => true,
+                snapshot: () => ({}),
+              };
+            },
+            ...(nativeCommandLoopback
+              ? {
+                  connectPrivateArrRead: relay(createLocalVerifiedArrChannel()),
+                }
+              : {}),
+          };
+          runtime = await assembleProductionWebRuntime(
+            { ...env, ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULER: "0" },
+            undefined,
+            groupRuntimeDependencies,
+          );
+          const disabled = new DatabaseSync(file, {
+            readOnly: true,
+            allowExtension: false,
+          });
+          try {
+            assert.equal(
+              disabled
+                .prepare(
+                  "SELECT count(*) AS n FROM library_production_quality_goal_group_consents",
+                )
+                .get().n,
+              0,
+            );
+            assert.equal(
+              disabled
+                .prepare(
+                  "SELECT status FROM library_quality_goal_schedules WHERE goal_id=?",
+                )
+                .get(created.goalId).status,
+              "suspended",
+            );
+          } finally {
+            disabled.close();
+          }
+          await runtime.close();
+          runtime = await assembleProductionWebRuntime(
+            env,
+            undefined,
+            groupRuntimeDependencies,
+          );
+          await goalCycle();
+          assert.equal(
+            nativeHits.length,
+            beforeRestart,
+            "operator re-enable must not recreate group authority",
+          );
+          globalThis.console.log(
+            "Verified separately consented scheduled two-film selection through production Web TLS, exact GET-only group observation and no repeat/revival.",
+          );
+          return;
+        }
+        assert.equal(
+          (
+            await goal("manage", {
+              ...query,
+              expectedVersion: 1,
+              action: "pause",
+              confirmedByUser: true,
+            })
+          ).result.state,
+          "updated",
+        );
+        assert.equal(
+          (
+            await goal("manage", {
+              ...query,
+              expectedVersion: 2,
+              action: "delete",
+              confirmedByUser: true,
+            })
+          ).result.state,
+          "deleted",
+        );
+        globalThis.console.log(
+          "Verified bounded exact two-film personal goal through production Web TLS, native GET only, no scheduled evaluation.",
+        );
+        return;
+      }
+      if (goalScheduleQualification) {
+        const path = "/api/v1/local/active-arr-connections";
+        const context = await send(path);
+        assert.equal(context.status, 200);
+        const info = JSON.parse(context.body);
+        assert.equal(info.capabilities.qualityGoalScheduler, true);
+        assert.equal(typeof goalCycle, "function");
+        const goal = async (action, query) => {
+          const response = await send(path, {
+            body: { action: "quality-goal-" + action, query },
+            headers: { "X-ArrPilot-Csrf": info.csrf },
+          });
+          assert.equal(response.status, 200, response.body);
+          return JSON.parse(response.body).result;
+        };
+        // A historical local enabled schedule must not be executed or silently adopted.
+        const local = new DatabaseSync(file);
+        try {
+          local
+            .prepare(
+              "INSERT INTO library_quality_goal_schedules VALUES(?,1,1,1,'enabled','configured',?,NULL,NULL)",
+            )
+            .run(ownGoal, Date.now() - 1);
+        } finally {
+          local.close();
+        }
+        const before = nativeHits.length;
+        await goalCycle();
+        assert.equal(nativeHits.length, before);
+        const target = {
+          source,
+          target: { kind: "film", movieId: 42, tmdbId: 12345 },
+        };
+        const created = await goal("create", {
+          criterion: "declared-file",
+          dueOn: null,
+          targets: [target],
+          confirmedByUser: true,
+        });
+        assert.equal(created?.state, "created", JSON.stringify(created));
+        const query = { goalId: created.goalId, sources: [source] };
+        const initial = await goal("schedule", query);
+        assert.equal(initial.state, "schedule");
+        assert.equal(initial.schedule, null);
+        const pref = await goal("notice-preference", query);
+        const notice = await goal("set-notice-preference", {
+          ...query,
+          mode: "internal",
+          expectedVersion: pref.preference.version,
+          confirmedByUser: true,
+        });
+        assert.equal(notice.preference.mode, "internal");
+        const start = nativeHits.length;
+        const enabled = await goal("configure-schedule", {
+          ...query,
+          mode: "daily",
+          expectedDefinitionVersion: 1,
+          expectedScheduleVersion: 0,
+          confirmedByUser: true,
+        });
+        assert.equal(enabled?.state, "configured", JSON.stringify(enabled));
+        assert.equal(enabled.schedule.status, "enabled");
+        assert.equal(enabled.schedule.version, 1);
+        await goalCycle();
+        assert.equal(
+          nativeHits.length,
+          start,
+          "consent is not immediate evaluation",
+        );
+        const RealDate = globalThis.Date;
+        let now = enabled.schedule.nextDueAtMs + 1;
+        try {
+          globalThis.Date = class extends RealDate {
+            constructor(...args) {
+              super(...(args.length ? args : [now]));
+            }
+            static now() {
+              return now;
+            }
+          };
+          goalFilePresent = true;
+          await goalCycle();
+          const inspect = new DatabaseSync(file, {
+            readOnly: true,
+            allowExtension: false,
+          });
+          try {
+            const progress = inspect
+              .prepare(
+                "SELECT total,met,not_met,unknown FROM library_quality_goal_progress WHERE goal_id=?",
+              )
+              .get(created.goalId);
+            assert.deepEqual(
+              { ...progress },
+              { total: 1, met: 1, not_met: 0, unknown: 0 },
+            );
+            assert.equal(
+              inspect
+                .prepare(
+                  "SELECT count(*) AS n FROM library_quality_goal_notices WHERE goal_id=? AND code='goal-met'",
+                )
+                .get(created.goalId).n,
+              1,
+            );
+            assert.equal(
+              inspect
+                .prepare(
+                  "SELECT count(*) AS n FROM library_quality_goal_progress WHERE goal_id=?",
+                )
+                .get(ownGoal).n,
+              0,
+            );
+          } finally {
+            inspect.close();
+          }
+          const after = nativeHits.length;
+          assert.ok(after > start);
+          assert.ok(
+            nativeHits.slice(start).every((hit) => hit.method === "GET"),
+          );
+          assert.ok(
+            nativeHits
+              .slice(start)
+              .some((hit) => hit.path === "/private/api/v3/moviefile/700"),
+          );
+          await goalCycle();
+          assert.equal(nativeHits.length, after, "no repeat within interval");
+          // An independent grant revision change must invalidate the durable consent.
+          const revoked = new DatabaseSync(file);
+          try {
+            revoked
+              .prepare(
+                "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+              )
+              .run(seed.adminId, source);
+            revoked
+              .prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')")
+              .run(seed.adminId, source);
+          } finally {
+            revoked.close();
+          }
+          now += 86400000;
+          await goalCycle();
+          assert.equal(
+            nativeHits.length,
+            after,
+            "a restored grant cannot revive consent",
+          );
+          const final = new DatabaseSync(file, {
+            readOnly: true,
+            allowExtension: false,
+          });
+          try {
+            assert.equal(
+              final
+                .prepare(
+                  "SELECT status FROM library_quality_goal_schedules WHERE goal_id=?",
+                )
+                .get(created.goalId).status,
+              "suspended",
+            );
+          } finally {
+            final.close();
+          }
+        } finally {
+          globalThis.Date = RealDate;
+        }
+        globalThis.console.log(
+          "Verified explicit production personal goal schedule, legacy isolation, native GET-only evaluation, internal milestone, no repeat.",
+        );
+        return;
+      }
       if (schedulerQualification) {
         const path = "/api/v1/local/active-arr-connections";
         const context = await send(path);

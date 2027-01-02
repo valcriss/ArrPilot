@@ -10,7 +10,7 @@ export type FilmTarget = {
 };
 export type GoalProgress = {
   evaluatedAt: string;
-  total: 1;
+  total: number;
   met: number;
   notMet: number;
   unknown: number;
@@ -25,7 +25,7 @@ export type Goal = {
   updatedAt: string;
   criterion: Criterion;
   dueOn: string | null;
-  targets: [FilmTarget];
+  targets: [FilmTarget, ...FilmTarget[]];
   progress: GoalProgress | null;
   recommendation:
     | "review-profile"
@@ -63,7 +63,11 @@ export const due = (v: unknown): v is string | null =>
     /^\d{4}-\d{2}-\d{2}$/u.test(v) &&
     Number.isFinite(Date.parse(v)) &&
     new Date(v).toISOString().slice(0, 10) === v);
-export function parseGoal(raw: unknown, source: string): Goal | null {
+export function parseGoal(
+  raw: unknown,
+  source: string,
+  maxTargets = 1,
+): Goal | null {
   if (
     !rec(raw) ||
     !exact(raw, [
@@ -92,24 +96,42 @@ export function parseGoal(raw: unknown, source: string): Goal | null {
     !criteria.includes(raw.criterion as Criterion) ||
     !due(raw.dueOn) ||
     !Array.isArray(raw.targets) ||
-    raw.targets.length !== 1 ||
+    !int(maxTargets, 1, 10) ||
+    raw.targets.length < 1 ||
+    raw.targets.length > maxTargets ||
     raw.basis !== "exact-selected-targets-native-declarations" ||
     raw.diskEvidence !== "not-checked" ||
     raw.actionability !== "not-established"
   )
     return null;
-  const row: unknown = raw.targets[0];
-  if (
-    !rec(row) ||
-    !exact(row, ["source", "target"]) ||
-    row.source !== source ||
-    !rec(row.target) ||
-    !exact(row.target, ["kind", "movieId", "tmdbId"]) ||
-    row.target.kind !== "film" ||
-    !int(row.target.movieId, 1, 2147483647) ||
-    !int(row.target.tmdbId, 1, 2147483647)
-  )
-    return null;
+  const targets: FilmTarget[] = [],
+    nativeIds = new Set<number>(),
+    canonicalIds = new Set<number>();
+  for (const row of raw.targets as unknown[]) {
+    if (
+      !rec(row) ||
+      !exact(row, ["source", "target"]) ||
+      row.source !== source ||
+      !rec(row.target) ||
+      !exact(row.target, ["kind", "movieId", "tmdbId"]) ||
+      row.target.kind !== "film" ||
+      !int(row.target.movieId, 1, 2147483647) ||
+      !int(row.target.tmdbId, 1, 2147483647) ||
+      nativeIds.has(row.target.movieId) ||
+      canonicalIds.has(row.target.tmdbId)
+    )
+      return null;
+    nativeIds.add(row.target.movieId);
+    canonicalIds.add(row.target.tmdbId);
+    targets.push({
+      source,
+      target: {
+        kind: "film",
+        movieId: row.target.movieId,
+        tmdbId: row.target.tmdbId,
+      },
+    });
+  }
   let progress: GoalProgress | null = null;
   if (raw.progress !== null) {
     const p = raw.progress;
@@ -125,17 +147,17 @@ export function parseGoal(raw: unknown, source: string): Goal | null {
       ]) ||
       !timestamp(p.evaluatedAt) ||
       p.evaluatedAt < raw.createdAt ||
-      p.total !== 1 ||
-      !int(p.met, 0, 1) ||
-      !int(p.notMet, 0, 1) ||
-      !int(p.unknown, 0, 1) ||
-      !int(p.profileChanged, 0, 1) ||
-      p.met + p.notMet + p.unknown + p.profileChanged !== 1
+      p.total !== targets.length ||
+      !int(p.met, 0, targets.length) ||
+      !int(p.notMet, 0, targets.length) ||
+      !int(p.unknown, 0, targets.length) ||
+      !int(p.profileChanged, 0, targets.length) ||
+      p.met + p.notMet + p.unknown + p.profileChanged !== targets.length
     )
       return null;
     progress = {
       evaluatedAt: p.evaluatedAt,
-      total: 1,
+      total: targets.length,
       met: p.met,
       notMet: p.notMet,
       unknown: p.unknown,
@@ -163,16 +185,7 @@ export function parseGoal(raw: unknown, source: string): Goal | null {
     updatedAt: raw.updatedAt,
     criterion: raw.criterion as Criterion,
     dueOn: raw.dueOn,
-    targets: [
-      {
-        source,
-        target: {
-          kind: "film",
-          movieId: row.target.movieId,
-          tmdbId: row.target.tmdbId,
-        },
-      },
-    ],
+    targets: targets as [FilmTarget, ...FilmTarget[]],
     progress,
     recommendation,
   };
@@ -189,6 +202,7 @@ export function parseGoalList(
   raw: unknown,
   source: string,
   page: number,
+  maxTargets = 1,
 ): GoalList | null {
   const r = envelope(raw);
   if (
@@ -202,7 +216,7 @@ export function parseGoalList(
     r.goals.length !== Math.min(20, Math.max(0, r.total - (page - 1) * 20))
   )
     return null;
-  const goals = r.goals.map((g) => parseGoal(g, source));
+  const goals = r.goals.map((g) => parseGoal(g, source, maxTargets));
   if (
     goals.some((g) => !g) ||
     new Set(goals.map((g) => g?.id)).size !== goals.length
@@ -221,10 +235,11 @@ export function parseGoalVisible(
   source: string,
   goalId: string,
   version?: number,
+  maxTargets = 1,
 ): Goal | null {
   const r = envelope(raw);
   if (!r || !exact(r, ["state", "goal"]) || r.state !== "visible") return null;
-  const g = parseGoal(r.goal, source);
+  const g = parseGoal(r.goal, source, maxTargets);
   return g &&
     g.id === goalId &&
     (version === undefined || g.version === version)
@@ -255,4 +270,153 @@ export function parseGoalManage(
     r.state === (action === "delete" ? "deleted" : "updated") &&
     r.version === (action === "delete" ? version : version + 1)
   );
+}
+
+export type GoalScheduleView = {
+  version: number;
+  definitionVersion: number;
+  intervalDays: 1 | 7;
+  status: "enabled" | "disabled" | "suspended";
+  reason: string;
+  nextDueAtMs: number | null;
+};
+export function parseGoalSchedule(
+  raw: unknown,
+  goalId: string,
+  expected: "schedule" | "configured",
+  definitionVersion: number,
+): { runnerAvailable: boolean; schedule: GoalScheduleView | null } | null {
+  if (
+    !rec(raw) ||
+    !exact(raw, ["state", "result"]) ||
+    raw.state !== "quality-goal" ||
+    !rec(raw.result)
+  )
+    return null;
+  const r = raw.result;
+  if (
+    !exact(r, ["state", "goalId", "runnerAvailable", "schedule"]) ||
+    r.state !== expected ||
+    r.goalId !== goalId ||
+    typeof r.runnerAvailable !== "boolean"
+  )
+    return null;
+  if (r.schedule === null)
+    return expected === "schedule"
+      ? { runnerAvailable: r.runnerAvailable, schedule: null }
+      : null;
+  const s = r.schedule;
+  if (
+    !rec(s) ||
+    !exact(s, [
+      "version",
+      "definitionVersion",
+      "intervalDays",
+      "status",
+      "reason",
+      "nextDueAtMs",
+    ]) ||
+    !int(s.version, 1, 2147483647) ||
+    !int(s.definitionVersion, 1, 2147483647) ||
+    s.definitionVersion > definitionVersion ||
+    (expected === "configured" && s.definitionVersion !== definitionVersion) ||
+    (s.intervalDays !== 1 && s.intervalDays !== 7) ||
+    !["enabled", "disabled", "suspended"].includes(String(s.status)) ||
+    ![
+      "configured",
+      "disabled",
+      "authority-changed",
+      "goal-changed",
+      "profile-changed",
+      "restored",
+      "interrupted",
+    ].includes(String(s.reason)) ||
+    (s.status === "enabled"
+      ? !int(s.nextDueAtMs, 1, 8640000000000000)
+      : s.nextDueAtMs !== null)
+  )
+    return null;
+  return {
+    runnerAvailable: r.runnerAvailable,
+    schedule: {
+      version: s.version,
+      definitionVersion: s.definitionVersion,
+      intervalDays: s.intervalDays,
+      status: s.status as GoalScheduleView["status"],
+      reason: String(s.reason),
+      nextDueAtMs: s.nextDueAtMs as number | null,
+    },
+  };
+}
+export function parseGoalNoticePreference(
+  raw: unknown,
+  goalId: string,
+): { mode: "none" | "internal"; version: number } | null {
+  if (
+    !rec(raw) ||
+    raw.state !== "quality-goal" ||
+    !rec(raw.result) ||
+    raw.result.state !== "preference" ||
+    raw.result.goalId !== goalId ||
+    !rec(raw.result.preference) ||
+    !int(raw.result.preference.version, 0, 2147483647) ||
+    (raw.result.preference.mode !== "none" &&
+      raw.result.preference.mode !== "internal")
+  )
+    return null;
+  return {
+    mode: raw.result.preference.mode,
+    version: raw.result.preference.version,
+  };
+}
+export type GoalNoticeRow = {
+  id: string;
+  goalId: string;
+  definitionVersion: number;
+  code: "goal-met" | "profile-changed" | "group-changed";
+  observedAtMs: number;
+  readAtMs: number | null;
+};
+export function parseGoalNotices(
+  raw: unknown,
+  page: number,
+): { total: number; unread: number; notices: GoalNoticeRow[] } | null {
+  if (!rec(raw) || raw.state !== "quality-goal" || !rec(raw.result))
+    return null;
+  const r = raw.result;
+  if (
+    r.state !== "notices" ||
+    r.page !== page ||
+    !int(r.total, 0, 500) ||
+    !int(r.unread, 0, 500) ||
+    !Array.isArray(r.notices) ||
+    r.notices.length !== Math.min(20, Math.max(0, r.total - (page - 1) * 20))
+  )
+    return null;
+  const notices: GoalNoticeRow[] = [];
+  for (const n of r.notices) {
+    if (
+      !rec(n) ||
+      !id(n.id) ||
+      !id(n.goalId) ||
+      !int(n.definitionVersion, 1, 2147483647) ||
+      !["goal-met", "profile-changed", "group-changed"].includes(
+        String(n.code),
+      ) ||
+      !int(n.observedAtMs, 1, 8640000000000000) ||
+      (n.readAtMs !== null &&
+        !int(n.readAtMs, n.observedAtMs, 8640000000000000)) ||
+      notices.some((x) => x.id === n.id)
+    )
+      return null;
+    notices.push({
+      id: n.id,
+      goalId: n.goalId,
+      definitionVersion: n.definitionVersion,
+      code: n.code as GoalNoticeRow["code"],
+      observedAtMs: n.observedAtMs,
+      readAtMs: n.readAtMs as number | null,
+    });
+  }
+  return { total: r.total, unread: r.unread, notices };
 }

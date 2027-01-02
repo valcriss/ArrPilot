@@ -486,6 +486,7 @@ export type StartupDatabaseCheck = VerifiedDatabase | BlockedDatabase;
 export function acquireStartupDatabase(
   databasePath: string,
   schedulerRealm?: "local" | "production",
+  groupGoalSchedules?: boolean,
 ): Promise<
   | (VerifiedDatabase & {
       readonly release: () => Promise<void>;
@@ -739,6 +740,7 @@ export function acquireStartupDatabase(
         input: unknown,
         authorization: import("./library-quality-goals-types.js").LibraryQualityGoalReadAuthorization,
         singleFilmOnly?: boolean,
+        maxExplicitFilmTargets?: number,
       ) => Promise<
         import("./library-quality-goals-types.js").LibraryQualityGoalListedResult
       >;

@@ -48,6 +48,9 @@ const supported = new Set([
   "ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY",
   "ARRPILOT_PRODUCTION_TARGETED_SEARCH",
   "ARRPILOT_PRODUCTION_SCHEDULER",
+  "ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER",
+  "ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUPS",
+  "ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULER",
   "ARRPILOT_PRODUCTION_RELEASE_GRAB",
   "ARRPILOT_OAUTH_MANUAL_CLIENT_ID",
   "ARRPILOT_OAUTH_MANUAL_REDIRECT_URI",
@@ -119,6 +122,10 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const nativePolicyMonitoring = env.ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY;
   const nativeTargetedSearch = env.ARRPILOT_PRODUCTION_TARGETED_SEARCH;
   const scheduler = env.ARRPILOT_PRODUCTION_SCHEDULER;
+  const goalScheduler = env.ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER;
+  const goalGroups = env.ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUPS;
+  const goalGroupScheduler =
+    env.ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULER;
   const nativeReleaseGrab = env.ARRPILOT_PRODUCTION_RELEASE_GRAB;
   const manualId = env.ARRPILOT_OAUTH_MANUAL_CLIENT_ID,
     manualRedirect = env.ARRPILOT_OAUTH_MANUAL_REDIRECT_URI;
@@ -202,6 +209,17 @@ export function readProductionWebRuntimeConfig(env: Env) {
     (nativeTargetedSearch === "1" && !approvalPath) ||
     (scheduler !== undefined && scheduler !== "0" && scheduler !== "1") ||
     (scheduler === "1" && (nativeTargetedSearch !== "1" || !approvalPath)) ||
+    (goalScheduler !== undefined &&
+      goalScheduler !== "0" &&
+      goalScheduler !== "1") ||
+    (goalScheduler === "1" && !approvalPath) ||
+    (goalGroups !== undefined && goalGroups !== "0" && goalGroups !== "1") ||
+    (goalGroups === "1" && !approvalPath) ||
+    (goalGroupScheduler !== undefined &&
+      goalGroupScheduler !== "0" &&
+      goalGroupScheduler !== "1") ||
+    (goalGroupScheduler === "1" &&
+      (goalGroups !== "1" || goalScheduler !== "1" || !approvalPath)) ||
     (nativeReleaseGrab !== undefined &&
       nativeReleaseGrab !== "0" &&
       nativeReleaseGrab !== "1") ||
@@ -306,6 +324,13 @@ export function readProductionWebRuntimeConfig(env: Env) {
       ? { nativePolicyMonitoringEnabled: true as const }
       : {}),
     ...(scheduler === "1" ? { schedulerEnabled: true as const } : {}),
+    ...(goalGroupScheduler === "1"
+      ? { qualityGoalGroupSchedulerEnabled: true as const }
+      : {}),
+    ...(goalGroups === "1" ? { qualityGoalGroupsEnabled: true as const } : {}),
+    ...(goalScheduler === "1"
+      ? { qualityGoalSchedulerEnabled: true as const }
+      : {}),
     ...(nativeTargetedSearch === "1"
       ? { nativeTargetedSearchEnabled: true as const }
       : {}),

@@ -15,7 +15,11 @@ import {
   BusinessIncidents,
 } from "./private-business-views";
 import { BusinessMetadata } from "./private-business-metadata";
-import { BusinessGoals, BusinessGoalCreate } from "./private-business-goals";
+import {
+  BusinessGoals,
+  BusinessGoalCreate,
+  BusinessGoalGroupCreate,
+} from "./private-business-goals";
 import { BusinessLists, BusinessListAdd } from "./private-business-lists";
 import { BusinessTaste } from "./private-business-taste";
 import { BusinessWatch } from "./private-business-watch";
@@ -42,6 +46,9 @@ type Capabilities = {
   nativeGroupMonitoring: boolean;
   nativePolicyMonitoring?: true;
   scheduler?: true;
+  qualityGoalScheduler?: true;
+  qualityGoalGroups?: true;
+  qualityGoalGroupScheduler?: true;
   wantedReview: boolean;
   wantedPreferences: boolean;
   wantedPreferencesWrite: boolean;
@@ -108,6 +115,15 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         ? ["nativePolicyMonitoring"]
         : []),
       ...(Object.hasOwn(raw.capabilities, "scheduler") ? ["scheduler"] : []),
+      ...(Object.hasOwn(raw.capabilities, "qualityGoalScheduler")
+        ? ["qualityGoalScheduler"]
+        : []),
+      ...(Object.hasOwn(raw.capabilities, "qualityGoalGroups")
+        ? ["qualityGoalGroups"]
+        : []),
+      ...(Object.hasOwn(raw.capabilities, "qualityGoalGroupScheduler")
+        ? ["qualityGoalGroupScheduler"]
+        : []),
       "wantedReview",
       "wantedPreferences",
       "wantedPreferencesWrite",
@@ -136,6 +152,22 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
     return null;
   const capabilities = raw.capabilities as Capabilities;
   if (
+    (Object.hasOwn(capabilities, "qualityGoalGroupScheduler") &&
+      (capabilities.qualityGoalGroupScheduler !== true ||
+        !capabilities.qualityGoalGroups ||
+        !capabilities.qualityGoalScheduler)) ||
+    (Object.hasOwn(capabilities, "qualityGoalGroups") &&
+      (capabilities.qualityGoalGroups !== true ||
+        !capabilities.configured ||
+        !capabilities.sources ||
+        !capabilities.goals ||
+        !capabilities.goalsWrite)) ||
+    (Object.hasOwn(capabilities, "qualityGoalScheduler") &&
+      (capabilities.qualityGoalScheduler !== true ||
+        !capabilities.configured ||
+        !capabilities.sources ||
+        !capabilities.goals ||
+        !capabilities.goalsWrite)) ||
     (Object.hasOwn(capabilities, "scheduler") &&
       (capabilities.scheduler !== true ||
         !capabilities.administrator ||
@@ -622,6 +654,26 @@ function CataloguePanel({
               />
             )}
 
+          {kind === "film" &&
+            source &&
+            context.capabilities.qualityGoalGroups && (
+              <BusinessGoalGroupCreate
+                key={
+                  source.id +
+                  ":" +
+                  String(query?.nonce) +
+                  ":" +
+                  String(result.value.offset)
+                }
+                context={context}
+                source={source.id}
+                rows={result.value.rows}
+                t={t}
+                locale={locale}
+                beginRead={beginRead}
+                onDenied={onDenied}
+              />
+            )}
           {result.value.rows.length === 0 ? (
             <p className="empty">{t("noMatch")}</p>
           ) : (

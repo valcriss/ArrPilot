@@ -1107,3 +1107,202 @@ test("production scheduler is a separate lifecycle and admits only builtin admin
     lease.release.mock.invocationCallOrder.at(-1)!,
   );
 });
+
+test("production quality goal scheduler is opt-in and consultative, with exact owner source", async () => {
+  const values = {
+    ...env,
+    ARRPILOT_DATA_PATH: "/app/data",
+    ARRPILOT_BACKUP_PATH: "/app/backups",
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/private/approvals.json",
+  };
+  const source = "arr-11111111-1111-4111-8111-111111111111",
+    plain = "arr-22222222-2222-4222-8222-222222222222";
+  mock.approval.mockResolvedValue({
+    find: (id: string) =>
+      id === source
+        ? { baseUrl: "https://fixture.invalid/" }
+        : id === plain
+          ? { baseUrl: "http://fixture.invalid/", allowPlainHttp: true }
+          : null,
+    admit: vi.fn(),
+  });
+  const action = vi.fn(async () => ({
+    state: "quality-goal",
+    result: { state: "schedule" },
+  }));
+  mock.active.mockReturnValue(action);
+  const close = vi.fn(async () => {});
+  const schedule = vi.fn(() => ({
+    available: () => true,
+    close,
+    snapshot: () => ({
+      installed: true,
+      running: false,
+      lastStartedAtMs: null,
+      lastFinishedAtMs: null,
+      lastDurationMs: null,
+      lastOutcome: null,
+      nextDueAtMs: null,
+    }),
+  }));
+  const disabled = await assembleProductionWebRuntime(values, undefined, {
+    scheduleQualityGoals: schedule,
+  });
+  expect(schedule).not.toHaveBeenCalled();
+  await disabled.close();
+  mock.routes.mockClear();
+  const runtime = await assembleProductionWebRuntime(
+    { ...values, ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER: "1" },
+    undefined,
+    { scheduleQualityGoals: schedule },
+  );
+  try {
+    expect(schedule).toHaveBeenCalledWith(expect.any(Function), 60000);
+    const options = mock.routes.mock.calls[0]![0] as Parameters<
+      typeof createLocalWebLoginRoutes
+    >[0];
+    const permit = {
+      signal: new AbortController().signal,
+      stillSignedIn: async () => true,
+      selectionScope: "scope",
+    };
+    const query = {
+      goalId: "00000000-0000-4000-8000-000000000001",
+      sources: [source],
+    };
+    expect(options.productionQualityGoalScheduler).toBe(true);
+    lease.readWebBusinessRoleProof.mockResolvedValue({
+      kind: "builtin",
+      roleKey: "user",
+    });
+    expect(
+      await options.activeConnections!(
+        "owner",
+        token,
+        "scope",
+        { action: "quality-goal-schedule", query },
+        permit,
+      ),
+    ).toMatchObject({ state: "quality-goal" });
+    expect(
+      await options.activeConnections!(
+        "owner",
+        token,
+        "scope",
+        {
+          action: "quality-goal-schedule",
+          query: { ...query, sources: [plain] },
+        },
+        permit,
+      ),
+    ).toEqual({ state: "denied" });
+    lease.readWebBusinessRoleProof.mockResolvedValue({
+      kind: "builtin",
+      roleKey: "observer",
+    });
+    expect(
+      await options.activeConnections!(
+        "owner",
+        token,
+        "scope",
+        { action: "quality-goal-schedule", query },
+        permit,
+      ),
+    ).toEqual({ state: "denied" });
+    expect(action).toHaveBeenCalledOnce();
+  } finally {
+    await runtime.close();
+  }
+  expect(close).toHaveBeenCalledOnce();
+});
+
+test("selected group scheduler admits group realm only with separate declaration", async () => {
+  const values = {
+    ...env,
+    ARRPILOT_DATA_PATH: "/app/data",
+    ARRPILOT_BACKUP_PATH: "/app/backups",
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/private/approvals.json",
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUPS: "1",
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER: "1",
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULER: "1",
+  };
+  const source = "arr-11111111-1111-4111-8111-111111111111";
+  mock.approval.mockResolvedValue({
+    find: (id: string) =>
+      id === source ? { baseUrl: "https://fixture.invalid/" } : null,
+    admit: vi.fn(),
+  });
+  const action = vi.fn(async (...args: unknown[]) => {
+    void args;
+    return { state: "quality-goal", result: { state: "schedule" } };
+  });
+  mock.active.mockReturnValue(action);
+  const close = vi.fn(async () => {});
+  const schedule = vi.fn(() => ({
+    available: () => true,
+    close,
+    snapshot: () => ({
+      installed: true,
+      running: false,
+      lastStartedAtMs: null,
+      lastFinishedAtMs: null,
+      lastDurationMs: null,
+      lastOutcome: null,
+      nextDueAtMs: null,
+    }),
+  }));
+  const runtime = await assembleProductionWebRuntime(values, undefined, {
+    scheduleQualityGoals: schedule,
+  });
+  try {
+    expect(mock.acquire).toHaveBeenLastCalledWith(
+      "/fixture/database",
+      "production",
+      true,
+    );
+    expect(schedule).toHaveBeenCalledWith(expect.any(Function), 60000);
+    const options = mock.routes.mock.calls[0]![0] as Parameters<
+      typeof createLocalWebLoginRoutes
+    >[0];
+    const permit = {
+      signal: new AbortController().signal,
+      stillSignedIn: async () => true,
+      selectionScope: "scope",
+    };
+    const query = {
+      goalId: "00000000-0000-4000-8000-000000000001",
+      sources: [source],
+    };
+    lease.readWebBusinessRoleProof.mockResolvedValue({
+      kind: "builtin",
+      roleKey: "user",
+    });
+    expect(
+      await options.activeConnections!(
+        "owner",
+        token,
+        "scope",
+        { action: "quality-goal-schedule", query },
+        permit,
+      ),
+    ).toMatchObject({ state: "quality-goal" });
+    expect(action.mock.calls[0]?.[4]).toMatchObject({
+      productionGroupGoals: true,
+    });
+    lease.readWebBusinessRoleProof.mockResolvedValue({
+      kind: "builtin",
+      roleKey: "observer",
+    });
+    expect(
+      await options.activeConnections!(
+        "owner",
+        token,
+        "scope",
+        { action: "quality-goal-schedule", query },
+        permit,
+      ),
+    ).toEqual({ state: "denied" });
+  } finally {
+    await runtime.close();
+  }
+});

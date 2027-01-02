@@ -737,3 +737,94 @@ test("production scheduler requires its own opt-in, native targeted search and s
     nativeTargetedSearchEnabled: true,
   });
 });
+
+test("production quality evaluation is a separate read-only opt-in with private source approval", () => {
+  expect(readProductionWebRuntimeConfig(env)).not.toHaveProperty(
+    "qualityGoalSchedulerEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER: "1",
+    }),
+  ).toBeNull();
+  const values = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/private/approvals.json",
+  };
+  expect(
+    readProductionWebRuntimeConfig({
+      ...values,
+      ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER: "yes",
+    }),
+  ).toBeNull();
+  expect(
+    readProductionWebRuntimeConfig({
+      ...values,
+      ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER: "1",
+    }),
+  ).toMatchObject({ qualityGoalSchedulerEnabled: true, releaseReady: false });
+});
+
+test("selected film goals opt in independently and require pinned source approval", () => {
+  expect(readProductionWebRuntimeConfig(env)).not.toHaveProperty(
+    "qualityGoalGroupsEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUPS: "1",
+    }),
+  ).toBeNull();
+  const pin = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/arrpilot-approvals/sources.json",
+  };
+  expect(
+    readProductionWebRuntimeConfig({
+      ...pin,
+      ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUPS: "yes",
+    }),
+  ).toBeNull();
+  const configured = readProductionWebRuntimeConfig({
+    ...pin,
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUPS: "1",
+  });
+  expect(configured).toMatchObject({
+    qualityGoalGroupsEnabled: true,
+    releaseReady: false,
+  });
+  expect(configured).not.toHaveProperty("qualityGoalSchedulerEnabled");
+});
+
+test("production selected group schedule requires all three independent declarations", () => {
+  const pin = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/arrpilot-approvals/sources.json",
+  };
+  expect(
+    readProductionWebRuntimeConfig({
+      ...pin,
+      ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULER: "1",
+    }),
+  ).toBeNull();
+  const flags = {
+    ...pin,
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUPS: "1",
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER: "1",
+  };
+  expect(readProductionWebRuntimeConfig(flags)).not.toHaveProperty(
+    "qualityGoalGroupSchedulerEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...flags,
+      ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULER: "1",
+    }),
+  ).toMatchObject({
+    qualityGoalGroupSchedulerEnabled: true,
+    qualityGoalSchedulerEnabled: true,
+    qualityGoalGroupsEnabled: true,
+    releaseReady: false,
+  });
+});

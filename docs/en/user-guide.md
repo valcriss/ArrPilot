@@ -123,3 +123,11 @@ or restore a backup.
 ### Scheduled searches (production, separate opt-in)
 
 In missing or cutoff-unmet wanted media, an MFA administrator selects exact targets, interval, limits and cooldown, then reviews and saves a disabled draft. Enabling requires a separate explicit confirmation, distinct from the draft and native search approval. Commands may initiate downloads. Historical local rules are never implicitly enabled in production. Revocation, maintenance and uncertain outcomes block subsequent effects; view and stop rules in the wanted view. MCP scheduling remains read-only.
+
+### Scheduled evaluation of personal quality goals
+
+With the independent production opt-in, a single-film goal owner may choose daily or weekly evaluation after MFA and explicit consent. Only metadata and profile declarations from the approved HTTPS instance are observed. No search, download, profile change or media modification is initiated. Historical local schedules are not enabled automatically. The internal notice preference is separate and optional.
+
+**Quality goal for a selected set of films (Web, separate opt-in).** Select 2–10 exactly identified films on one catalogue page of one approved HTTPS source, review the list and confirm the personal goal. Manual evaluation and progress cover only the selected films without editing Arr profiles, monitoring or downloads. Dynamic groups and scheduled multi-film evaluation are not included; no new MCP mutation.
+
+**Scheduled evaluation of the selected films (separate opt-in).** The MFA owner can explicitly permit daily/weekly observation of their 2–10 exact films on one approved HTTPS source, independently of goal creation. A changed selection, profile or entitlement can suspend evaluation; turning off the operator option invalidates group consents. No search, grab, profile change or external notification.

@@ -295,12 +295,27 @@ test("stagnation is a bounded possible risk after two hours of contiguous sample
       candidates: [{ key: "a".repeat(64), size: 100, remaining: 50 }],
     };
     const sample = () => ({ observedAtMs: f.now(), queue: q, history: page });
+    // Every minute still goes through the real durable writer. Inspect that
+    // exact persisted slot for the full no-premature-risk invariant, instead
+    // of rebuilding the entire public day's history on each of 121 writes.
+    // Exercise the public projection at both pre-threshold boundaries and
+    // immediately after the threshold, plus the reset/privacy cases below.
+    const persisted = f.db.prepare(
+      "SELECT queue_json FROM arr_download_observations WHERE instance_id=? AND activation_id=? AND observed_at_ms=?",
+    );
     for (let i = 0; i <= 120; i++) {
       expect(record(f.file, b, sample(), tracking)).toBe("recorded");
-      if (i < 120)
+      const row = persisted.get(f.source, f.activation, f.now());
+      expect(JSON.parse(String(row?.queue_json)).stagnation).toEqual({
+        thresholdMinutes: 120,
+        eligible: 1,
+        possible: i === 120 ? 1 : 0,
+      });
+      if (i === 0 || i === 119) {
         expect(
           history(f.file, "admin", f.source, 1)?.latest?.queue?.stagnation,
         ).toEqual({ thresholdMinutes: 120, eligible: 1, possible: 0 });
+      }
       if (i < 120) f.advance(m);
     }
     expect(

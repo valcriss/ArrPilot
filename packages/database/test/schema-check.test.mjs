@@ -56,6 +56,26 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
 
   for (const [label, sql, code] of [
     [
+      "missing explicit production group goal consent",
+      "DROP TABLE library_production_quality_goal_group_consents",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "loose explicit production group goal consent",
+      "DROP TABLE library_production_quality_goal_group_consents; CREATE TABLE library_production_quality_goal_group_consents(goal_id TEXT PRIMARY KEY,selection_digest TEXT)",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "missing production quality goal consent",
+      "DROP TABLE library_production_quality_goal_consents",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "relaxed production quality goal consent",
+      "DROP TABLE library_production_quality_goal_consents; CREATE TABLE library_production_quality_goal_consents(goal_id TEXT PRIMARY KEY,schedule_version INTEGER,definition_version INTEGER,assignment_revision INTEGER,factor_id TEXT,factor_confirmed_at_ms INTEGER,source_grant_revision TEXT)",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "missing production scheduler consent",
       "DROP TABLE arr_production_scheduler_consents",
       "DATABASE_SCHEMA_LAYOUT",

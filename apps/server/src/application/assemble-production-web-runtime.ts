@@ -9,6 +9,7 @@ import { startSchedulerLoop } from "./scheduled-search-loop.js";
 import { createScheduledSearchWorker } from "./scheduled-search-worker.js";
 import { createSchedulerHealthObserver } from "./scheduled-search-health.js";
 import { createSchedulerReconciliation } from "./scheduled-search-reconciliation.js";
+import { createQualityGoalScheduleWorker } from "./quality-goal-schedule-worker.js";
 import { createBoundedSerialOperationQueue } from "./bounded-serial-operation-queue.js";
 import type { assembleProductionOAuthRuntime } from "./assemble-production-oauth-runtime.js";
 import {
@@ -31,6 +32,7 @@ import {
   admitsConfiguredProductionMonitoring,
   classifyProductionTargetedSearch,
   classifyProductionScheduler,
+  classifyProductionGoalSchedule,
   admitsSingletonProductionTargetedSearch,
   classifyProductionReleaseGrab,
   admitsSingletonProductionReleaseGrab,
@@ -78,6 +80,7 @@ export async function assembleProductionWebRuntime(
   dependencies: Readonly<{
     scheduleObservations?: typeof startSchedulerLoop;
     scheduleSearches?: typeof startSchedulerLoop;
+    scheduleQualityGoals?: typeof startSchedulerLoop;
     scheduleBackup?: typeof startSchedulerLoop;
     /** Internal read-transport qualification seam. Never supplied from
      * request data or environment; normal runtime uses its verified channel. */
@@ -141,10 +144,10 @@ export async function assembleProductionWebRuntime(
       throw new Error("Production source approval blocked");
     }
   }
-  const acquired = await acquireStartupDatabase(
-    admission.databaseFile,
-    "production",
-  );
+  const acquired =
+    config.qualityGoalGroupSchedulerEnabled === true
+      ? await acquireStartupDatabase(admission.databaseFile, "production", true)
+      : await acquireStartupDatabase(admission.databaseFile, "production");
   if (acquired.status !== "verified")
     throw new Error("Production Web database unavailable");
   const lease = acquired;
@@ -166,6 +169,7 @@ export async function assembleProductionWebRuntime(
     Awaited<ReturnType<typeof assembleProductionOAuthRuntime>> | undefined;
   let observationLoop: ReturnType<typeof startSchedulerLoop> | undefined;
   let schedulerLoop: ReturnType<typeof startSchedulerLoop> | undefined;
+  let qualityGoalLoop: ReturnType<typeof startSchedulerLoop> | undefined;
   let backupMonitor: ReturnType<typeof createLiveBackupMonitor> | undefined;
   const readBackup = () =>
     backupMonitor?.read() ??
@@ -192,6 +196,7 @@ export async function assembleProductionWebRuntime(
         await backupMonitor?.close();
         oauth?.close();
         await schedulerLoop?.close();
+        await qualityGoalLoop?.close();
         await observationLoop?.close();
         firstFactor?.close();
         ownMfa?.close();
@@ -372,6 +377,9 @@ export async function assembleProductionWebRuntime(
             approval: pins,
             productionPlainHttpRead: true,
             productionSingleFilmGoals: true,
+            productionMultiFilmGoals: config.qualityGoalGroupsEnabled === true,
+            productionMultiFilmGoalSchedules:
+              config.qualityGoalGroupSchedulerEnabled === true,
             productionStoredObservationProof: true,
             productionMetadataReviews: true,
             productionReleaseReviews: true,
@@ -384,6 +392,8 @@ export async function assembleProductionWebRuntime(
             productionTargetedSearch:
               config.nativeTargetedSearchEnabled === true,
             schedulerAvailable: () => schedulerLoop !== undefined && !closing,
+            qualityGoalSchedulerAvailable: () =>
+              qualityGoalLoop?.available() === true && !closing,
             productionNativeReleaseGrab:
               config.nativeReleaseGrabEnabled === true,
             ...(config.nativeReleaseGrabEnabled === true
@@ -463,6 +473,7 @@ export async function assembleProductionWebRuntime(
               !productionSourceSelectorsAdmitted(
                 input,
                 (id) => pins.find(id) !== null,
+                config.qualityGoalGroupsEnabled === true,
               )
             )
               return { state: "not-approved" } as const;
@@ -484,6 +495,30 @@ export async function assembleProductionWebRuntime(
                 classifyProductionNativeMonitoring(input);
               const nativeTargeted = classifyProductionTargetedSearch(input);
               const nativeGrab = classifyProductionReleaseGrab(input);
+              if (classifyProductionGoalSchedule(input)) {
+                if (
+                  !config.qualityGoalSchedulerEnabled ||
+                  !qualityGoalLoop ||
+                  closing ||
+                  identity.kind !== "builtin" ||
+                  !["administrator", "user"].includes(identity.roleKey) ||
+                  !productionSourceSelectorsAdmitted(input, (id) => {
+                    const pin = pins.find(id);
+                    return (
+                      !!pin &&
+                      pin.allowPlainHttp !== true &&
+                      pin.baseUrl.startsWith("https://")
+                    );
+                  })
+                )
+                  return { state: "denied" } as const;
+                return await service(actor, token, scope, input, {
+                  ...permission,
+                  ...(config.qualityGoalGroupSchedulerEnabled === true
+                    ? { productionGroupGoals: true as const }
+                    : {}),
+                });
+              }
               if (classifyProductionScheduler(input)) {
                 const source = "draftId" in input ? input.draftId : null;
                 const pin = source ? pins.find(source) : null;
@@ -613,7 +648,13 @@ export async function assembleProductionWebRuntime(
                   );
                 }
                 return minimizeList(
-                  await service(actor, token, scope, input, permission),
+                  await service(actor, token, scope, input, {
+                    ...permission,
+                    ...(config.qualityGoalGroupsEnabled === true &&
+                    ["administrator", "user"].includes(identity.roleKey)
+                      ? { productionGroupGoals: true as const }
+                      : {}),
+                  }),
                 );
               }
               const base = nativeAddition
@@ -1147,6 +1188,8 @@ export async function assembleProductionWebRuntime(
         config.nativePolicyMonitoringEnabled === true,
       productionTargetedSearch: config.nativeTargetedSearchEnabled === true,
       productionScheduler: config.schedulerEnabled === true,
+      productionQualityGoalScheduler:
+        config.qualityGoalSchedulerEnabled === true,
       productionNativeReleaseGrab: config.nativeReleaseGrabEnabled === true,
       async readBusinessCapabilities(actor, digest) {
         const identity = await lease.readWebBusinessRoleProof(actor, digest);
@@ -1161,6 +1204,9 @@ export async function assembleProductionWebRuntime(
               config.nativeGroupMonitoringEnabled === true,
               config.nativePolicyMonitoringEnabled === true,
               config.schedulerEnabled === true,
+              config.qualityGoalSchedulerEnabled === true,
+              config.qualityGoalGroupsEnabled === true,
+              config.qualityGoalGroupSchedulerEnabled === true,
             )
           : null;
       },
@@ -1246,6 +1292,44 @@ export async function assembleProductionWebRuntime(
         },
         60_000,
       );
+    }
+    if (config.qualityGoalSchedulerEnabled) {
+      if (!approval || closing || signal?.aborted)
+        throw new Error(
+          "Production quality goal scheduler requires explicit source approval",
+        );
+      const sourceApproval = approval;
+      const find = (id: string) => {
+        const pin = sourceApproval.find(id);
+        return pin &&
+          pin.allowPlainHttp !== true &&
+          pin.baseUrl.startsWith("https://")
+          ? pin
+          : null;
+      };
+      const goalApproval = Object.freeze({
+        find,
+        admit: (...args: Parameters<typeof sourceApproval.admit>) =>
+          find(args[0]) ? sourceApproval.admit(...args) : null,
+      });
+      const cycle = createQualityGoalScheduleWorker({
+        store: lease,
+        approval: goalApproval,
+        openEnvelope: vault.open,
+        qualified: () =>
+          !closing &&
+          !signal?.aborted &&
+          config.qualityGoalSchedulerEnabled === true,
+        ...(dependencies.connectPrivateArrRead
+          ? { connect: dependencies.connectPrivateArrRead }
+          : {}),
+      });
+      qualityGoalLoop = (
+        dependencies.scheduleQualityGoals ?? startSchedulerLoop
+      )(async (cycleSignal) => {
+        if (!cycleSignal.aborted && (await administratorReady()))
+          await cycle(cycleSignal);
+      }, 60_000);
     }
     if (config.observationsEnabled) {
       if (!approval)

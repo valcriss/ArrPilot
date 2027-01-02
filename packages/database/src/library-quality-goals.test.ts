@@ -25,6 +25,7 @@ import {
   listOwnedLibraryQualityGoalHeadersUnderLease as headers,
   manageLibraryQualityGoalUnderLease as manage,
   configureLibraryQualityGoalScheduleUnderLease as configure,
+  revokeDisabledProductionGoalGroupsUnderLease as revokeDisabledGroups,
   readLibraryQualityGoalScheduleUnderLease as readSchedule,
   claimLibraryQualityGoalScheduleUnderLease as claim,
   preflightLibraryQualityGoalScheduleUnderLease as preflight,
@@ -2713,6 +2714,290 @@ test("notification overview uses current grants and activation for every selecte
     expect(
       overview(f.file, "owner", { sources: [sources[0]], days: 7 }, auth),
     ).toEqual({ state: "not-visible" });
+  } finally {
+    f.close();
+  }
+});
+
+test("production quality goal scheduling requires fresh owner consent and fences legacy local schedules", () => {
+  const f = fixture();
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner") };
+    const draft = { ...f.draft, targets: [f.draft.targets[0]!] };
+    const g = create(f.file, "owner", draft, auth);
+    if (g.state !== "created") throw Error("fixture");
+    const input = {
+      goalId: g.goalId,
+      expectedDefinitionVersion: 1,
+      expectedScheduleVersion: 0,
+      mode: "daily",
+      confirmedByUser: true,
+    };
+    expect(configure(f.file, "owner", input, auth).state).toBe("configured");
+    due(f, g.goalId);
+    expect(claim(f.file, "production")).toEqual({ state: "idle" });
+    expect(
+      readSchedule(f.file, "owner", g.goalId, auth, "production"),
+    ).toMatchObject({
+      state: "schedule",
+      schedule: { version: 1, status: "disabled", nextDueAtMs: null },
+    });
+    expect(
+      configure(
+        f.file,
+        "owner",
+        { ...input, expectedScheduleVersion: 1 },
+        auth,
+        "production",
+      ),
+    ).toMatchObject({
+      state: "configured",
+      schedule: { version: 2, status: "enabled" },
+    });
+    expect(
+      configure(
+        f.file,
+        "owner",
+        { ...input, expectedScheduleVersion: 2 },
+        auth,
+      ),
+    ).toEqual({ state: "not-visible" });
+    due(f, g.goalId);
+    expect(claim(f.file)).toEqual({ state: "idle" });
+    const c = claim(f.file, "production");
+    if (c.state !== "claimed") throw Error(JSON.stringify(c));
+    expect(preflight(f.file, c.claim)).toEqual({ state: "not-visible" });
+    expect(preflight(f.file, c.claim, "production")).toMatchObject({
+      state: "authorized",
+      actor: "owner",
+    });
+    f.db
+      .prepare(
+        "UPDATE custom_source_grant_revisions SET revision=lower(hex(randomblob(16))) WHERE user_id=? AND instance_id=?",
+      )
+      .run("owner", sources[0]);
+    expect(preflight(f.file, c.claim, "production")).toEqual({
+      state: "not-visible",
+    });
+    expect(claim(f.file, "production")).toEqual({ state: "suspended" });
+    expect(
+      readSchedule(f.file, "owner", g.goalId, auth, "production"),
+    ).toMatchObject({
+      state: "schedule",
+      schedule: { status: "suspended", reason: "authority-changed" },
+    });
+  } finally {
+    f.close();
+  }
+});
+
+test("production schedule does not silently admit multi-target goals or downgraded owner authority", () => {
+  const f = fixture();
+  try {
+    const group = scheduledGoal(f);
+    expect(
+      configure(f.file, "owner", group.input, group.auth, "production"),
+    ).toEqual({ state: "not-visible" });
+    const g = create(
+      f.file,
+      "owner",
+      { ...f.draft, targets: [f.draft.targets[0]!] },
+      group.auth,
+    );
+    if (g.state !== "created") throw Error("fixture");
+    const input = {
+      goalId: g.goalId,
+      expectedDefinitionVersion: 1,
+      expectedScheduleVersion: 0,
+      mode: "weekly",
+      confirmedByUser: true,
+    };
+    expect(
+      configure(f.file, "owner", input, group.auth, "production"),
+    ).toMatchObject({ state: "configured" });
+    f.db
+      .prepare(
+        "UPDATE account_role_assignment_revisions SET revision=revision+1 WHERE user_id='owner'",
+      )
+      .run();
+    due(f, g.goalId);
+    expect(claim(f.file, "production")).toEqual({ state: "suspended" });
+    expect(
+      f.db
+        .prepare(
+          "SELECT status FROM library_quality_goal_schedules WHERE goal_id=?",
+        )
+        .get(g.goalId),
+    ).toMatchObject({ status: "suspended" });
+  } finally {
+    f.close();
+  }
+});
+
+test("explicit film group visibility is bounded before pagination and never adds scheduler consent", () => {
+  const f = fixture();
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner") };
+    const first = f.draft.targets[0]!;
+    const group = create(
+      f.file,
+      "owner",
+      {
+        ...f.draft,
+        targets: [
+          first,
+          { ...first, target: { kind: "film", movieId: 33, tmdbId: 999 } },
+        ],
+      },
+      auth,
+    );
+    if (group.state !== "created") throw Error("group fixture");
+    const query = { sources: [sources[0]], page: 1 };
+    expect(list(f.file, "owner", query, auth, true)).toMatchObject({
+      state: "listed",
+      total: 0,
+    });
+    expect(list(f.file, "owner", query, auth, true, 10)).toMatchObject({
+      state: "listed",
+      total: 1,
+      definitions: [
+        {
+          id: group.goalId,
+          targets: [
+            first,
+            { target: { kind: "film", movieId: 33, tmdbId: 999 } },
+          ],
+        },
+      ],
+    });
+    expect(
+      configure(
+        f.file,
+        "owner",
+        {
+          goalId: group.goalId,
+          expectedDefinitionVersion: 1,
+          expectedScheduleVersion: 0,
+          mode: "daily",
+          confirmedByUser: true,
+        },
+        auth,
+        "production",
+      ),
+    ).toEqual({ state: "not-visible" });
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_consents",
+        )
+        .get()?.n,
+    ).toBe(0);
+  } finally {
+    f.close();
+  }
+});
+
+test("selected production group schedule needs distinct realm, exact digest, and never revives after operator revocation", () => {
+  const f = fixture();
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner") };
+    const first = f.draft.targets[0]!;
+    const g = create(
+      f.file,
+      "owner",
+      {
+        ...f.draft,
+        targets: [
+          first,
+          { ...first, target: { kind: "film", movieId: 33, tmdbId: 999 } },
+        ],
+      },
+      auth,
+    );
+    if (g.state !== "created") throw Error("group fixture");
+    const input = {
+      goalId: g.goalId,
+      expectedDefinitionVersion: 1,
+      expectedScheduleVersion: 0,
+      mode: "daily",
+      confirmedByUser: true,
+    };
+    expect(configure(f.file, "owner", input, auth, "production")).toEqual({
+      state: "not-visible",
+    });
+    expect(
+      configure(f.file, "owner", input, auth, "production-group"),
+    ).toMatchObject({
+      state: "configured",
+      schedule: { version: 1, status: "enabled" },
+    });
+    expect(
+      f.db
+        .prepare(
+          "SELECT selection_digest FROM library_production_quality_goal_group_consents WHERE goal_id=?",
+        )
+        .get(g.goalId)?.selection_digest,
+    ).toMatch(/^[a-f0-9]{64}$/);
+    due(f, g.goalId);
+    expect(claim(f.file, "local")).toEqual({ state: "idle" });
+    const c = claim(f.file, "production-group");
+    if (c.state !== "claimed") throw Error(JSON.stringify(c));
+    expect(preflight(f.file, c.claim, "production-group")).toMatchObject({
+      state: "authorized",
+      actor: "owner",
+    });
+    expect(preflight(f.file, c.claim, "production")).toEqual({
+      state: "not-visible",
+    });
+    f.db
+      .prepare(
+        "UPDATE library_quality_goal_targets SET native_id=34 WHERE goal_id=? AND ordinal=1",
+      )
+      .run(g.goalId);
+    expect(preflight(f.file, c.claim, "production-group")).toEqual({
+      state: "not-visible",
+    });
+    expect(claim(f.file, "production-group")).toEqual({ state: "suspended" });
+    const suspended = f.db
+      .prepare(
+        "SELECT version,status FROM library_quality_goal_schedules WHERE goal_id=?",
+      )
+      .get(g.goalId);
+    expect(suspended?.status).toBe("suspended");
+    expect(
+      configure(
+        f.file,
+        "owner",
+        { ...input, expectedScheduleVersion: suspended?.version },
+        auth,
+        "production-group",
+      ),
+    ).toMatchObject({ state: "configured" });
+    expect(revokeDisabledGroups(f.file)).toBe(true);
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_group_consents",
+        )
+        .get()?.n,
+    ).toBe(0);
+    expect(
+      f.db
+        .prepare(
+          "SELECT status FROM library_quality_goal_schedules WHERE goal_id=?",
+        )
+        .get(g.goalId)?.status,
+    ).toBe("suspended");
+    expect(claim(f.file, "production-group")).toEqual({ state: "idle" });
+    expect(
+      configure(
+        f.file,
+        "owner",
+        { ...input, expectedScheduleVersion: 0 },
+        auth,
+        "production-group",
+      ),
+    ).toMatchObject({ state: "conflict" });
   } finally {
     f.close();
   }

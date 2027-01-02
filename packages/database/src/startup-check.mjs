@@ -66,9 +66,15 @@ import {
 export async function acquireStartupDatabase(
   databasePath,
   schedulerRealm = "local",
+  groupGoalSchedules = false,
 ) {
-  if (schedulerRealm !== "local" && schedulerRealm !== "production")
+  if (
+    (schedulerRealm !== "local" && schedulerRealm !== "production") ||
+    typeof groupGoalSchedules !== "boolean" ||
+    (groupGoalSchedules && schedulerRealm !== "production")
+  )
     return { status: "blocked", code: "DATABASE_SCHEMA_UNVERIFIED" };
+  const qualityRealm = groupGoalSchedules ? "production-group" : schedulerRealm;
   let lease;
   try {
     lease = await acquireDatabaseMaintenance(databasePath);
@@ -113,6 +119,12 @@ export async function acquireStartupDatabase(
       const { recoverNotificationDeliveriesUnderLease } =
         await import("./local-notification-delivery.js");
       recoverNotificationDeliveriesUnderLease(lease.database);
+      if (schedulerRealm === "production" && !groupGoalSchedules) {
+        const { revokeDisabledProductionGoalGroupsUnderLease } =
+          await import("./library-quality-goals.js");
+        if (!revokeDisabledProductionGoalGroupsUnderLease(lease.database))
+          throw Error("GROUP_GOAL_REVOCATION_FAILED");
+      }
     } catch {
       return block("DATABASE_COMMAND_RECOVERY_UNAVAILABLE");
     }
@@ -792,6 +804,7 @@ export async function acquireStartupDatabase(
             actor,
             input,
             captured,
+            qualityRealm,
           );
         }),
       markLibraryQualityGoalNotice: (actor, input, authorization) =>
@@ -804,6 +817,7 @@ export async function acquireStartupDatabase(
               actor,
               input,
               authorization,
+              qualityRealm,
             );
           })
           .catch(() => ({ state: "unavailable" })),
@@ -817,6 +831,7 @@ export async function acquireStartupDatabase(
               actor,
               input,
               authorization,
+              qualityRealm,
             );
           })
           .catch(() => ({ state: "unavailable" })),
@@ -829,6 +844,7 @@ export async function acquireStartupDatabase(
             actor,
             id,
             captured,
+            qualityRealm,
           );
         }),
       claimLibraryQualityGoalSchedule: () =>
@@ -836,7 +852,10 @@ export async function acquireStartupDatabase(
           .run(async () => {
             const { claimLibraryQualityGoalScheduleUnderLease } =
               await import("./library-quality-goals.js");
-            return claimLibraryQualityGoalScheduleUnderLease(lease.database);
+            return claimLibraryQualityGoalScheduleUnderLease(
+              lease.database,
+              qualityRealm,
+            );
           })
           .catch(() => ({ state: "unavailable" })),
       preflightLibraryQualityGoalSchedule: (claim) =>
@@ -847,6 +866,7 @@ export async function acquireStartupDatabase(
             return preflightLibraryQualityGoalScheduleUnderLease(
               lease.database,
               claim,
+              qualityRealm,
             );
           })
           .catch(() => ({ state: "unavailable" })),
@@ -859,6 +879,7 @@ export async function acquireStartupDatabase(
               lease.database,
               claim,
               result,
+              qualityRealm,
             );
           })
           .catch(() => ({ state: "unavailable" })),
@@ -870,6 +891,7 @@ export async function acquireStartupDatabase(
             return suspendLibraryQualityGoalScheduleUnderLease(
               lease.database,
               claim,
+              qualityRealm,
             );
           })
           .catch(() => ({ state: "unavailable" })),
@@ -893,6 +915,7 @@ export async function acquireStartupDatabase(
               address,
               digest,
               open,
+              qualityRealm,
             );
           })
           .catch(() => null),
@@ -909,7 +932,13 @@ export async function acquireStartupDatabase(
             );
           })
           .catch(() => ({ state: "unavailable" })),
-      listLibraryQualityGoals: (actor, input, authorization, singleFilmOnly) =>
+      listLibraryQualityGoals: (
+        actor,
+        input,
+        authorization,
+        singleFilmOnly,
+        maxExplicitFilmTargets,
+      ) =>
         runQualityGoal(authorization, async (captured) => {
           const { listLibraryQualityGoalsUnderLease } =
             await import("./library-quality-goals.js");
@@ -919,6 +948,7 @@ export async function acquireStartupDatabase(
             input,
             captured,
             singleFilmOnly,
+            maxExplicitFilmTargets,
           );
         }),
       manageLibraryQualityGoal: (actor, input, authorization) =>

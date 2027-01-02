@@ -716,3 +716,104 @@ test("production scheduling is independently opt-in and does not widen native se
     ),
   ).toBe(false);
 });
+
+test("quality goal scheduling and internal notices are a distinct single-source Web opt-in", () => {
+  const source = "arr-00000000-0000-4000-8000-000000000001";
+  const request = {
+    action: "quality-goal-configure-schedule",
+    query: { sources: [source] },
+  };
+  expect(admitsProductionSourceAction(request, false)).toBe(false);
+  expect(
+    admitsProductionSourceAction(
+      request,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toBe(true);
+  expect(
+    admitsProductionSourceAction(
+      request,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toBe(false);
+  expect(
+    productionSourceSelectorsAdmitted(request, (id) => id === source),
+  ).toBe(true);
+  expect(
+    productionSourceSelectorsAdmitted(
+      { ...request, query: { sources: [source, source] } },
+      (id) => id === source,
+    ),
+  ).toBe(false);
+  expect(
+    productionSourceSelectorsAdmitted(
+      { ...request, query: { sources: null } },
+      (id) => id === source,
+    ),
+  ).toBe(false);
+});
+
+test("selected production film goal group requires the separate bounded exact source opt-in", () => {
+  const approved = (id: string) => ["one", "two"].includes(id);
+  const target = (id: number, source = "one") => ({
+    source,
+    target: { kind: "film", movieId: id, tmdbId: id + 100 },
+  });
+  const goal = (targets: unknown[]) => ({
+    action: "quality-goal-create",
+    query: {
+      targets,
+      criterion: "declared-file",
+      dueOn: null,
+      confirmedByUser: true,
+    },
+  });
+  expect(
+    productionSourceSelectorsAdmitted(goal([target(1), target(2)]), approved),
+  ).toBe(false);
+  expect(
+    productionSourceSelectorsAdmitted(
+      goal([target(1), target(2)]),
+      approved,
+      true,
+    ),
+  ).toBe(true);
+  for (const rows of [
+    [target(1), target(2, "two")],
+    [target(1), target(2, "foreign")],
+    [target(1), target(1)],
+    Array.from({ length: 11 }, (_, i) => target(i + 1)),
+  ])
+    expect(productionSourceSelectorsAdmitted(goal(rows), approved, true)).toBe(
+      false,
+    );
+  expect(
+    productionSourceSelectorsAdmitted(
+      {
+        ...goal([target(1), target(2)]),
+        query: {
+          ...goal([target(1), target(2)]).query,
+          group: { kind: "radarr-instance", source: "one" },
+        },
+      },
+      approved,
+      true,
+    ),
+  ).toBe(false);
+});

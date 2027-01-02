@@ -1642,8 +1642,31 @@ model LibraryQualityGoalSchedule {
   claimId String? @map("claim_id")
   claimedAtMs BigInt? @map("claimed_at_ms")
   goal LibraryQualityGoal @relation(fields:[goalId],references:[id],onDelete:Cascade,onUpdate:Restrict)
+  productionConsent LibraryProductionQualityGoalConsent?
   @@index([status,nextDueAtMs,goalId],map:"library_quality_goal_schedules_due_idx")
   @@map("library_quality_goal_schedules")
+}
+
+model LibraryProductionQualityGoalConsent {
+  goalId String @id @map("goal_id")
+  scheduleVersion Int @map("schedule_version")
+  definitionVersion Int @map("definition_version")
+  assignmentRevision Int @map("assignment_revision")
+  factorId String @map("factor_id")
+  factorConfirmedAtMs BigInt @map("factor_confirmed_at_ms")
+  sourceGrantRevision String @map("source_grant_revision")
+  schedule LibraryQualityGoalSchedule @relation(fields:[goalId],references:[goalId],onDelete:Cascade,onUpdate:Restrict)
+
+  groupConsent LibraryProductionQualityGoalGroupConsent?
+
+  @@map("library_production_quality_goal_consents")
+}
+
+model LibraryProductionQualityGoalGroupConsent {
+  goalId String @id @map("goal_id")
+  selectionDigest String @map("selection_digest")
+  consent LibraryProductionQualityGoalConsent @relation(fields:[goalId],references:[goalId],onDelete:Cascade,onUpdate:Restrict)
+  @@map("library_production_quality_goal_group_consents")
 }
 
 model LibraryQualityGoalNoticePreference {

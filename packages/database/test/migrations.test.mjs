@@ -172,6 +172,8 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20270102115000_oauth_native_release_group",
           "20270102142000_production_mcp_statistics",
           "20270102145000_production_scheduler_consent",
+          "20270102153500_production_quality_goal_schedule",
+          "20270102174500_production_quality_goal_group_schedule",
         ],
       );
       assert.deepEqual(readSettings(rerun), {
@@ -1632,6 +1634,174 @@ test("production scheduler migration leaves historical approvals local only and 
     assert.throws(
       () => insert.run(rule, digest, 2, "factor", 2),
       /UNIQUE constraint failed/,
+    );
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("production personal goal schedule migration preserves legacy schedules without granting consent", async () => {
+  const sandbox = await mkdtemp(
+    join(tmpdir(), "arrpilot-production-goal-schedule-migration-"),
+  );
+  const file = join(sandbox, "fixture.db"),
+    root = new URL("../prisma/migrations/", import.meta.url),
+    name = "20270102153500_production_quality_goal_schedule";
+  const db = new DatabaseSync(file, { allowExtension: false });
+  try {
+    db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL");
+    const names = readdirSync(root, { withFileTypes: true })
+      .filter((x) => x.isDirectory())
+      .map((x) => x.name)
+      .sort();
+    for (const n of names.filter((n) => n < name))
+      db.exec(readFileSync(new URL(n + "/migration.sql", root), "utf8"));
+    const goal = "00000000-0000-4000-8000-000000000001",
+      missing = "00000000-0000-4000-8000-000000000002",
+      grant = "a".repeat(32);
+    db.exec(
+      "INSERT INTO user_accounts VALUES('fixture-owner','owner@fixture.invalid',1,'administrator',CURRENT_TIMESTAMP)",
+    );
+    db.prepare(
+      "INSERT INTO library_quality_goals VALUES(?,'fixture-owner','declared-file',NULL,'active',1,1,1)",
+    ).run(goal);
+    db.prepare(
+      "INSERT INTO library_quality_goal_schedules VALUES(?,1,1,1,'enabled','configured',86400001,NULL,NULL)",
+    ).run(goal);
+    db.exec(readFileSync(new URL(name + "/migration.sql", root), "utf8"));
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_consents",
+        )
+        .get().n,
+      0,
+    );
+    assert.equal(
+      db
+        .prepare(
+          "SELECT status FROM library_quality_goal_schedules WHERE goal_id=?",
+        )
+        .get(goal).status,
+      "enabled",
+    );
+    const insert = db.prepare(
+      "INSERT INTO library_production_quality_goal_consents VALUES(?,?,?,?,?,?,?)",
+    );
+    assert.throws(
+      () => insert.run(missing, 1, 1, 1, "factor", 2, grant),
+      /FOREIGN KEY constraint failed/,
+    );
+    assert.throws(
+      () => insert.run(goal, 0, 1, 1, "factor", 2, grant),
+      /CHECK constraint failed/,
+    );
+    assert.throws(
+      () => insert.run(goal, 1, 1, 1, "factor", 2, "bad"),
+      /CHECK constraint failed/,
+    );
+    assert.throws(
+      () => insert.run(goal, 1, 1, 1, "", 2, grant),
+      /CHECK constraint failed/,
+    );
+    assert.equal(insert.run(goal, 1, 1, 1, "factor", 2, grant).changes, 1);
+    assert.throws(
+      () => insert.run(goal, 1, 1, 1, "factor", 2, grant),
+      /UNIQUE constraint failed/,
+    );
+    db.prepare("DELETE FROM library_quality_goals WHERE id=?").run(goal);
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_consents",
+        )
+        .get().n,
+      0,
+    );
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("production group goal migration never enrolls a prior consent and enforces selection digest and cascade", async () => {
+  const sandbox = await mkdtemp(
+    join(tmpdir(), "arrpilot-production-group-goal-migration-"),
+  );
+  const file = join(sandbox, "fixture.db"),
+    root = new URL("../prisma/migrations/", import.meta.url),
+    name = "20270102174500_production_quality_goal_group_schedule";
+  const db = new DatabaseSync(file, { allowExtension: false });
+  try {
+    db.exec("PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL");
+    const migrations = readdirSync(root, { withFileTypes: true })
+      .filter((x) => x.isDirectory())
+      .map((x) => x.name)
+      .sort();
+    for (const n of migrations.filter((n) => n < name))
+      db.exec(readFileSync(new URL(n + "/migration.sql", root), "utf8"));
+    const goal = "00000000-0000-4000-8000-000000000001",
+      missing = "00000000-0000-4000-8000-000000000002";
+    db.exec(
+      "INSERT INTO user_accounts VALUES('fixture-owner','owner@fixture.invalid',1,'administrator',CURRENT_TIMESTAMP)",
+    );
+    db.prepare(
+      "INSERT INTO library_quality_goals VALUES(?,'fixture-owner','declared-file',NULL,'active',1,1,1)",
+    ).run(goal);
+    db.prepare(
+      "INSERT INTO library_quality_goal_schedules VALUES(?,1,1,1,'enabled','configured',86400001,NULL,NULL)",
+    ).run(goal);
+    db.prepare(
+      "INSERT INTO library_production_quality_goal_consents VALUES(?,1,1,1,'factor',1,?)",
+    ).run(goal, "a".repeat(32));
+    db.exec(readFileSync(new URL(name + "/migration.sql", root), "utf8"));
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_group_consents",
+        )
+        .get().n,
+      0,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "INSERT INTO library_production_quality_goal_group_consents VALUES(?,?)",
+          )
+          .run(missing, "b".repeat(64)),
+      /FOREIGN KEY constraint failed/,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "INSERT INTO library_production_quality_goal_group_consents VALUES(?,?)",
+          )
+          .run(goal, "bad"),
+      /CHECK constraint failed/,
+    );
+    assert.equal(
+      db
+        .prepare(
+          "INSERT INTO library_production_quality_goal_group_consents VALUES(?,?)",
+        )
+        .run(goal, "b".repeat(64)).changes,
+      1,
+    );
+    db.prepare(
+      "DELETE FROM library_production_quality_goal_consents WHERE goal_id=?",
+    ).run(goal);
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_group_consents",
+        )
+        .get().n,
+      0,
     );
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   } finally {

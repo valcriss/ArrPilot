@@ -361,14 +361,64 @@ export function createPrivateLibraryQualityGoals(
     store: ReadOptions["store"] & Store;
     qualityGoalSchedulerAvailable?: () => boolean;
     productionSingleFilmGoals?: boolean;
+    productionMultiFilmGoals?: boolean;
+    productionMultiFilmGoalSchedules?: boolean;
   },
 ) {
   const active = createPrivateRead(options);
-  const permitted = (d: Pick<Definition, "targets" | "group">) =>
+  const groupLimit = (p: Permission, source: string | undefined) => {
+    if (
+      !options.productionMultiFilmGoals ||
+      p.productionGroupGoals !== true ||
+      p.customRead ||
+      !source
+    )
+      return 1;
+    const pin = options.approval.find(source);
+    return pin &&
+      pin.allowPlainHttp !== true &&
+      pin.baseUrl.startsWith("https://")
+      ? 10
+      : 1;
+  };
+  const distinctExplicitFilms = (
+    targets: readonly {
+      source: string;
+      target: z.infer<typeof isolatedReleaseTarget>;
+    }[],
+  ) => {
+    const native = new Set<number>(),
+      canonical = new Set<number>();
+    return targets.every((t) => {
+      if (
+        t.target.kind !== "film" ||
+        t.source !== targets[0]?.source ||
+        native.has(t.target.movieId) ||
+        canonical.has(t.target.tmdbId)
+      )
+        return false;
+      native.add(t.target.movieId);
+      canonical.add(t.target.tmdbId);
+      return true;
+    });
+  };
+  const singleFilm = (d: Pick<Definition, "targets" | "group">) =>
+    !d.group && d.targets.length === 1 && d.targets[0]?.target.kind === "film";
+  const permitted = (d: Pick<Definition, "targets" | "group">, p: Permission) =>
     !options.productionSingleFilmGoals ||
     (!d.group &&
-      d.targets.length === 1 &&
-      d.targets[0]?.target.kind === "film");
+      d.targets.length >= 1 &&
+      d.targets.length <= groupLimit(p, d.targets[0]?.source) &&
+      distinctExplicitFilms(d.targets));
+  const schedulePermitted = (
+    d: Pick<Definition, "targets" | "group">,
+    p: Permission,
+  ) =>
+    permitted(d, p) &&
+    (!options.productionSingleFilmGoals ||
+      singleFilm(d) ||
+      (options.productionMultiFilmGoalSchedules === true &&
+        p.productionGroupGoals === true));
   type Entry = z.infer<typeof privateQualityGoalSelection>["targets"][number];
   async function observe(actor: string, entry: Entry, permission: Permission) {
     const value = await active(
@@ -577,7 +627,11 @@ export function createPrivateLibraryQualityGoals(
             ? { ...authorization, customRead: p.customRead }
             : authorization,
         );
-        if (d.state !== "loaded" || !sameSources(d.definition, q.data.sources))
+        if (
+          d.state !== "loaded" ||
+          !schedulePermitted(d.definition, p) ||
+          !sameSources(d.definition, q.data.sources)
+        )
           return unavailable;
         const r = await options.store.readLibraryQualityGoalNoticePreference(
           actor,
@@ -613,6 +667,7 @@ export function createPrivateLibraryQualityGoals(
         );
         if (
           d.state !== "loaded" ||
+          !schedulePermitted(d.definition, p) ||
           !sameSources(d.definition, q.data.sources) ||
           !d.definition.canEdit
         )
@@ -704,7 +759,11 @@ export function createPrivateLibraryQualityGoals(
             ? { ...authorization, customRead: p.customRead }
             : authorization,
         );
-        if (d.state !== "loaded" || !sameSources(d.definition, q.data.sources))
+        if (
+          d.state !== "loaded" ||
+          !schedulePermitted(d.definition, p) ||
+          !sameSources(d.definition, q.data.sources)
+        )
           return unavailable;
         const r = await options.store.readLibraryQualityGoalSchedule(
           actor,
@@ -746,6 +805,7 @@ export function createPrivateLibraryQualityGoals(
         );
         if (
           d.state !== "loaded" ||
+          !schedulePermitted(d.definition, p) ||
           !sameSources(d.definition, q.data.sources) ||
           d.definition.version !== q.data.expectedDefinitionVersion ||
           !d.definition.canEdit
@@ -785,8 +845,8 @@ export function createPrivateLibraryQualityGoals(
         !q.success ||
         (options.productionSingleFilmGoals &&
           (q.data.group ||
-            q.data.targets.length !== 1 ||
-            q.data.targets[0]?.target.kind !== "film")) ||
+            q.data.targets.length > groupLimit(p, q.data.targets[0]?.source) ||
+            !distinctExplicitFilms(q.data.targets))) ||
         activeGoalObservation ||
         !(await live(p))
       )
@@ -890,7 +950,7 @@ export function createPrivateLibraryQualityGoals(
       if (
         value.state !== "loaded" ||
         value.definition.id !== q.data.goalId ||
-        !permitted(value.definition) ||
+        !permitted(value.definition, p) ||
         !sameSources(value.definition, q.data.sources) ||
         !(await live(p))
       )
@@ -924,14 +984,22 @@ export function createPrivateLibraryQualityGoals(
     ) {
       const q = qualityGoalListInput.safeParse(input);
       if (!q.success || !(await live(p))) return unavailable;
-      const value = await options.store.listLibraryQualityGoals(
-        actor,
-        q.data,
-        p.customRead
-          ? { ...authorization, customRead: p.customRead }
-          : authorization,
-        ...(options.productionSingleFilmGoals ? ([true] as const) : []),
+      const max = groupLimit(
+        p,
+        q.data.sources.length === 1 ? q.data.sources[0] : undefined,
       );
+      const authority = p.customRead
+        ? { ...authorization, customRead: p.customRead }
+        : authorization;
+      const value = options.productionSingleFilmGoals
+        ? await options.store.listLibraryQualityGoals(
+            actor,
+            q.data,
+            authority,
+            true,
+            max,
+          )
+        : await options.store.listLibraryQualityGoals(actor, q.data, authority);
       if (
         value.state !== "listed" ||
         value.page !== q.data.page ||
@@ -940,7 +1008,7 @@ export function createPrivateLibraryQualityGoals(
         value.definitions.length > 20 ||
         value.definitions.some(
           (d) =>
-            !permitted(d) ||
+            !permitted(d, p) ||
             d.targets.some((t) => !q.data.sources.includes(t.source)),
         ) ||
         !(await live(p))
@@ -975,7 +1043,7 @@ export function createPrivateLibraryQualityGoals(
         if (
           value.state !== "loaded" ||
           value.definition.id !== q.data.goalId ||
-          !permitted(value.definition) ||
+          !permitted(value.definition, p) ||
           value.definition.status !== "active" ||
           value.definition.version !== q.data.expectedVersion ||
           !sameSources(value.definition, q.data.sources) ||
@@ -1156,7 +1224,7 @@ export function createPrivateLibraryQualityGoals(
         );
         if (
           value.state !== "loaded" ||
-          !permitted(value.definition) ||
+          !permitted(value.definition, p) ||
           !sameSources(value.definition, q.data.sources) ||
           !(await live(p))
         )

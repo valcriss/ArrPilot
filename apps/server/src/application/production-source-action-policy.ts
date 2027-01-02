@@ -470,6 +470,21 @@ export function classifyProductionScheduler(input: unknown) {
   const action = (input as Record<string, unknown>).action;
   return typeof action === "string" && productionSchedulerActions.has(action);
 }
+const productionGoalScheduleActions = new Set([
+  "quality-goal-schedule",
+  "quality-goal-configure-schedule",
+  "quality-goal-notices",
+  "quality-goal-mark-notice",
+  "quality-goal-notice-preference",
+  "quality-goal-set-notice-preference",
+]);
+export function classifyProductionGoalSchedule(input: unknown) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return false;
+  const action = (input as Record<string, unknown>).action;
+  return (
+    typeof action === "string" && productionGoalScheduleActions.has(action)
+  );
+}
 export function admitsProductionSourceAction(
   input: unknown,
   review: boolean,
@@ -480,11 +495,14 @@ export function admitsProductionSourceAction(
   nativeGroupMonitoringEnabled = false,
   nativePolicyMonitoringEnabled = false,
   schedulerEnabled = false,
+  qualityGoalSchedulerEnabled = false,
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const value = input as Record<string, unknown>;
   if (classifyProductionScheduler(input))
     return !review && schedulerEnabled && nativeTargetedSearchEnabled;
+  if (classifyProductionGoalSchedule(input))
+    return !review && qualityGoalSchedulerEnabled;
   const grab = classifyProductionReleaseGrab(input);
   if (grab)
     return (
@@ -543,6 +561,7 @@ export function admitsProductionSourceAction(
 export function productionSourceSelectorsAdmitted(
   input: unknown,
   approved: (id: string) => boolean,
+  qualityGoalGroupsEnabled = false,
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const root = input as Record<string, unknown>;
@@ -582,31 +601,45 @@ export function productionSourceSelectorsAdmitted(
     if (
       Object.hasOwn(query, "group") ||
       !Array.isArray(query.targets) ||
-      query.targets.length !== 1
+      query.targets.length < 1 ||
+      query.targets.length > (qualityGoalGroupsEnabled ? 10 : 1)
     )
       return false;
-    const row = query.targets[0];
-    if (
-      !row ||
-      typeof row !== "object" ||
-      Array.isArray(row) ||
-      Object.keys(row).length !== 2 ||
-      !allowed(row.source)
-    )
-      return false;
-    const target = row.target;
-    return (
-      !!target &&
-      typeof target === "object" &&
-      !Array.isArray(target) &&
-      Object.keys(target).length === 3 &&
-      target.kind === "film" &&
-      Number.isSafeInteger(target.movieId) &&
-      target.movieId > 0 &&
-      Number.isSafeInteger(target.tmdbId) &&
-      target.tmdbId > 0 &&
-      selectors(query)
-    );
+    const ids = new Set<number>(),
+      canonical = new Set<number>();
+    let selectedSource: unknown;
+    for (const row of query.targets) {
+      if (
+        !row ||
+        typeof row !== "object" ||
+        Array.isArray(row) ||
+        Object.keys(row).length !== 2 ||
+        !allowed(row.source)
+      )
+        return false;
+      if (selectedSource === undefined) selectedSource = row.source;
+      if (row.source !== selectedSource) return false;
+      const target = row.target;
+      if (
+        !target ||
+        typeof target !== "object" ||
+        Array.isArray(target) ||
+        Object.keys(target).length !== 3 ||
+        target.kind !== "film" ||
+        !Number.isSafeInteger(target.movieId) ||
+        target.movieId < 1 ||
+        target.movieId > 2147483647 ||
+        !Number.isSafeInteger(target.tmdbId) ||
+        target.tmdbId < 1 ||
+        target.tmdbId > 2147483647 ||
+        ids.has(target.movieId) ||
+        canonical.has(target.tmdbId)
+      )
+        return false;
+      ids.add(target.movieId);
+      canonical.add(target.tmdbId);
+    }
+    return selectors(query);
   }
   if (
     [
@@ -614,7 +647,8 @@ export function productionSourceSelectorsAdmitted(
       "quality-goal-read",
       "quality-goal-refresh",
       "quality-goal-manage",
-    ].includes(String(root.action))
+    ].includes(String(root.action)) ||
+    classifyProductionGoalSchedule(root)
   ) {
     return (
       Array.isArray(query.sources) &&
