@@ -1995,7 +1995,8 @@ export function createLocalWebLoginRoutes(
             drafts?.createBound !== undefined) ||
           (!!activeConnections &&
             (request.url === activeArrConnectionsPath ||
-              request.url === activeArrReviewPath)))
+              request.url === activeArrReviewPath ||
+              request.url === activePersonalPreferencePath)))
       )
     )
       return reply(response, 404);

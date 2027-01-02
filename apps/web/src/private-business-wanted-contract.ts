@@ -1,3 +1,7 @@
+import {
+  parseWantedPreferenceSummaries,
+  type PreferenceSummary,
+} from "./private-business-wanted-preference-contract";
 export type WantedTarget =
   | { kind: "film"; movieId: number; tmdbId: number }
   | {
@@ -13,6 +17,7 @@ export type WantedQuery = {
   monitored: boolean;
   page: number;
   triage: true;
+  sourceTotals?: true;
   selection?: [WantedTarget];
   targetedSearch?:
     { stage: "prepare" } | { stage: "confirm"; preparationRef: string };
@@ -80,6 +85,7 @@ type Row = {
   queueRelation: (typeof queue)[number];
   airAt: string | null;
   lastSearchAt: string | null;
+  preference: PreferenceSummary | null;
 };
 export type SearchPlan = {
   kind: "blocked" | "changed" | "expired" | "prepared" | "confirmed-preview";
@@ -101,6 +107,14 @@ export type WantedPage = {
   queueTotal: number | null;
   queueObserved: number | null;
   plan: SearchPlan | null;
+  sourceCounts:
+    | {
+        mode: WantedQuery["mode"];
+        monitored: boolean;
+        total: number | null;
+        observedAt: string | null;
+      }[]
+    | null;
 };
 const instant = (v: unknown) =>
   typeof v === "string" && v.length <= 40 && Number.isFinite(Date.parse(v))
@@ -213,8 +227,62 @@ export function parseWantedPage(
       queueRelation: tr[0].queueRelation as (typeof queue)[number],
       airAt: instant(m.airAt),
       lastSearchAt: instant(rawRow.lastSearchAt),
+      preference: null,
     });
   }
+  const preferenceRows = rows.filter((row) => row.target !== null);
+  const preferenceSummaries = parseWantedPreferenceSummaries(
+    raw.personalPreferences,
+    preferenceRows.map((row) => row.target!),
+  );
+  if (preferenceSummaries)
+    preferenceRows.forEach((row, i) => {
+      row.preference = preferenceSummaries[i] ?? null;
+    });
+  let sourceCounts: WantedPage["sourceCounts"] = null;
+  if (q.sourceTotals) {
+    const summary = raw.sourceSummary;
+    if (
+      !record(summary) ||
+      summary.scope !== "source-native-list-counts" ||
+      !Array.isArray(summary.buckets) ||
+      summary.buckets.length !== 4
+    )
+      return null;
+    const keys = [
+      ["missing", true],
+      ["missing", false],
+      ["cutoff", true],
+      ["cutoff", false],
+    ] as const;
+    sourceCounts = [];
+    for (const [i, [mode, monitored]] of keys.entries()) {
+      const b: unknown = summary.buckets[i];
+      if (!record(b) || b.mode !== mode || b.monitored !== monitored)
+        return null;
+      const total =
+        b.totalRecords === null
+          ? null
+          : int(b.totalRecords)
+            ? b.totalRecords
+            : undefined;
+      const observedAt = instant(b.observedAt);
+      if (
+        total === undefined ||
+        (total === null ? b.observedAt !== null : observedAt === null) ||
+        (q.mode === mode &&
+          q.monitored === monitored &&
+          (total !== n || observedAt !== raw.observedAt))
+      )
+        return null;
+      sourceCounts.push({ mode, monitored, total, observedAt });
+    }
+    if (
+      summary.state !==
+      (sourceCounts.every((b) => b.total !== null) ? "observed" : "partial")
+    )
+      return null;
+  } else if (Object.hasOwn(raw, "sourceSummary")) return null;
   let plan: SearchPlan | null = null;
   if (q.targetedSearch) {
     const p = raw.targetedSearchPlan,
@@ -294,6 +362,7 @@ export function parseWantedPage(
       ? raw.triage.queueRowsObserved
       : null,
     plan,
+    sourceCounts,
   };
 }
 export function parseSearchReceipt(

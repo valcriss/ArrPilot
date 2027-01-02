@@ -266,6 +266,8 @@ test("production business capability hints expose no administrator or native mut
     nativeMovieMonitoring: false,
     nativeEpisodeMonitoring: false,
     wantedReview: false,
+    wantedPreferences: false,
+    wantedPreferencesWrite: false,
     nativeTargetedSearch: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
@@ -300,6 +302,8 @@ test("production business capability hints expose no administrator or native mut
     nativeMovieMonitoring: false,
     nativeEpisodeMonitoring: false,
     wantedReview: true,
+    wantedPreferences: false,
+    wantedPreferencesWrite: false,
     nativeTargetedSearch: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
@@ -334,6 +338,8 @@ test("production business capability hints expose no administrator or native mut
     nativeMovieMonitoring: false,
     nativeEpisodeMonitoring: false,
     wantedReview: false,
+    wantedPreferences: false,
+    wantedPreferencesWrite: false,
     nativeTargetedSearch: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
@@ -827,4 +833,54 @@ test("production targeted singleton search requires all role permissions and ind
     nativeMovieMonitoring: false,
     nativeMovieAddition: false,
   });
+});
+
+test("wanted preference read and local write are distinct and never confer native search rights", async () => {
+  const {
+    projectProductionBusinessCapabilities,
+    customWebOptionalReadPermissions,
+  } = await import("./custom-web-action-policy.js");
+  const readRole = {
+    kind: "custom" as const,
+    roleKey: "custom:prefs",
+    roleRevision: 1,
+    assignmentRevision: 1,
+    permissions: ["library:read", "quality:read", "preferences:read"] as const,
+  };
+  const writeRole = {
+    ...readRole,
+    permissions: [...readRole.permissions, "preferences:write"] as const,
+  };
+  expect(
+    projectProductionBusinessCapabilities(readRole, true, false, false, true),
+  ).toMatchObject({
+    wantedPreferences: true,
+    wantedPreferencesWrite: false,
+    nativeTargetedSearch: false,
+  });
+  expect(
+    projectProductionBusinessCapabilities(writeRole, true, false, false, true),
+  ).toMatchObject({
+    wantedPreferences: true,
+    wantedPreferencesWrite: true,
+    nativeTargetedSearch: false,
+  });
+  expect(
+    projectProductionBusinessCapabilities(
+      { kind: "builtin", roleKey: "observer" },
+      true,
+    ),
+  ).toMatchObject({ wantedPreferences: true, wantedPreferencesWrite: false });
+  expect(
+    customWebOptionalReadPermissions(
+      { action: "preference-read" },
+      readRole.permissions,
+    ),
+  ).toEqual([]);
+  expect(
+    customWebOptionalReadPermissions(
+      { action: "preference-read" },
+      writeRole.permissions,
+    ),
+  ).toEqual(["preferences:write"]);
 });

@@ -34,6 +34,8 @@ const actions = new Set([
   "system-mcp-statistics",
   "notification-overview",
   // Account-owned preferences, not native media changes.
+  "preference-read",
+  "preference-save",
   "watch-read",
   "watch-save",
   "taste-read",

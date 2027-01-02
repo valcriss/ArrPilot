@@ -38,6 +38,8 @@ type Capabilities = {
   nativeMovieMonitoring: boolean;
   nativeEpisodeMonitoring: boolean;
   wantedReview: boolean;
+  wantedPreferences: boolean;
+  wantedPreferencesWrite: boolean;
   nativeTargetedSearch: boolean;
   nativeMovieAddition: boolean;
   nativeSeriesAddition: boolean;
@@ -96,6 +98,8 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       "nativeMovieMonitoring",
       "nativeEpisodeMonitoring",
       "wantedReview",
+      "wantedPreferences",
+      "wantedPreferencesWrite",
       "nativeTargetedSearch",
       "nativeMovieAddition",
       "nativeSeriesAddition",
@@ -124,6 +128,8 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       !capabilities.metadataSearch) ||
     (capabilities.goalsWrite && !capabilities.goals) ||
     (capabilities.nativeTargetedSearch && !capabilities.wantedReview) ||
+    (capabilities.wantedPreferences && !capabilities.wantedReview) ||
+    (capabilities.wantedPreferencesWrite && !capabilities.wantedPreferences) ||
     ((capabilities.releaseSearch ||
       capabilities.nativeMovieMonitoring ||
       capabilities.nativeEpisodeMonitoring) &&
@@ -135,6 +141,8 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.releaseSearch ||
         capabilities.nativeMovieMonitoring ||
         capabilities.nativeEpisodeMonitoring ||
+        capabilities.wantedPreferences ||
+        capabilities.wantedPreferencesWrite ||
         capabilities.wantedReview ||
         capabilities.nativeTargetedSearch ||
         capabilities.nativeMovieAddition ||
@@ -161,6 +169,8 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.releaseSearch ||
         capabilities.nativeMovieMonitoring ||
         capabilities.nativeEpisodeMonitoring ||
+        capabilities.wantedPreferences ||
+        capabilities.wantedPreferencesWrite ||
         capabilities.wantedReview ||
         capabilities.nativeTargetedSearch ||
         capabilities.nativeMovieAddition ||

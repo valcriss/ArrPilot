@@ -17,6 +17,8 @@ test("explicit production allowlist admits pinned connection lifecycle and bound
     "source-diagnostics",
     "journal",
     "source-notification-inbox",
+    "preference-read",
+    "preference-save",
     "watch-read",
     "watch-save",
     "taste-read",
