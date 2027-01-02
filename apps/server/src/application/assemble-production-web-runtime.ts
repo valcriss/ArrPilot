@@ -11,11 +11,15 @@ import {
   productionNativeAdditionRoleAllows,
   productionNativeMonitoringPermissions,
   productionNativeMonitoringRoleAllows,
+  productionTargetedSearchPermissions,
+  productionTargetedSearchRoleAllows,
 } from "./custom-web-action-policy.js";
 import {
   classifyProductionNativeAddition,
   classifyProductionNativeMonitoring,
   isSingletonProductionMonitoring,
+  classifyProductionTargetedSearch,
+  admitsSingletonProductionTargetedSearch,
   productionSourceSelectorsAdmitted,
 } from "./production-source-action-policy.js";
 import { readPrivateArrApprovalFile } from "../infrastructure/private-arr-approval-file.js";
@@ -68,6 +72,9 @@ export async function assembleProductionWebRuntime(
     >;
     connectPrivateSeriesAddition?: ReturnType<
       typeof import("../network/local-verified-sonarr-series-addition-channel.js").createLocalVerifiedSeriesAdditionChannel
+    >;
+    connectPrivateTargetedSearch?: ReturnType<
+      typeof import("../network/local-verified-arr-command-channel.js").createLocalVerifiedTargetedSearchChannel
     >;
     connectPrivateMovieMonitoring?: ReturnType<
       typeof import("../network/local-verified-radarr-movie-monitoring-channel.js").createLocalVerifiedMovieMonitoringChannel
@@ -300,6 +307,11 @@ export async function assembleProductionWebRuntime(
             productionReleaseReviews: true,
             productionNativeAdditions: config.nativeAdditionsEnabled === true,
             productionNativeMonitoring: config.nativeMonitoringEnabled === true,
+            productionTargetedSearch:
+              config.nativeTargetedSearchEnabled === true,
+            ...(dependencies.connectPrivateTargetedSearch
+              ? { commandConnect: dependencies.connectPrivateTargetedSearch }
+              : {}),
             ...(dependencies.connectPrivateMovieMonitoring
               ? {
                   movieMonitorConnect:
@@ -363,16 +375,24 @@ export async function assembleProductionWebRuntime(
               const nativeAddition = classifyProductionNativeAddition(input);
               const nativeMonitoring =
                 classifyProductionNativeMonitoring(input);
-              if (nativeAddition || nativeMonitoring) {
+              const nativeTargeted = classifyProductionTargetedSearch(input);
+              if (nativeAddition || nativeMonitoring || nativeTargeted) {
                 const source = "draftId" in input ? input.draftId : null;
                 const pin = source ? pins.find(source) : null;
                 if (
                   (nativeAddition
                     ? !config.nativeAdditionsEnabled ||
                       !productionNativeAdditionRoleAllows(identity, input)
-                    : !config.nativeMonitoringEnabled ||
-                      !productionNativeMonitoringRoleAllows(identity, input) ||
-                      !isSingletonProductionMonitoring(input)) ||
+                    : nativeMonitoring
+                      ? !config.nativeMonitoringEnabled ||
+                        !productionNativeMonitoringRoleAllows(
+                          identity,
+                          input,
+                        ) ||
+                        !isSingletonProductionMonitoring(input)
+                      : !config.nativeTargetedSearchEnabled ||
+                        !productionTargetedSearchRoleAllows(identity, input) ||
+                        !admitsSingletonProductionTargetedSearch(input)) ||
                   !pin ||
                   pin.allowPlainHttp === true ||
                   !pin.baseUrl.startsWith("https://")
@@ -386,7 +406,8 @@ export async function assembleProductionWebRuntime(
                 // checks the activation/epoch. Revocation is never delayed.
                 if (
                   (nativeAddition?.administration ||
-                    nativeMonitoring?.administration) &&
+                    nativeMonitoring?.administration ||
+                    nativeTargeted?.administration) &&
                   "enable" in input &&
                   input.enable === true
                 ) {
@@ -421,7 +442,9 @@ export async function assembleProductionWebRuntime(
                 ? productionNativeAdditionPermissions(input)
                 : nativeMonitoring
                   ? productionNativeMonitoringPermissions(input)
-                  : customWebReadPermissions(input);
+                  : nativeTargeted
+                    ? productionTargetedSearchPermissions(input)
+                    : customWebReadPermissions(input);
               const required = base
                 ? [
                     ...new Set([
@@ -831,6 +854,7 @@ export async function assembleProductionWebRuntime(
       privateSourceSetup: true,
       productionNativeAdditions: config.nativeAdditionsEnabled === true,
       productionNativeMonitoring: config.nativeMonitoringEnabled === true,
+      productionTargetedSearch: config.nativeTargetedSearchEnabled === true,
       async readBusinessCapabilities(actor, digest) {
         const identity = await lease.readWebBusinessRoleProof(actor, digest);
         return identity
@@ -839,6 +863,7 @@ export async function assembleProductionWebRuntime(
               pins !== undefined,
               config.nativeAdditionsEnabled === true,
               config.nativeMonitoringEnabled === true,
+              config.nativeTargetedSearchEnabled === true,
             )
           : null;
       },

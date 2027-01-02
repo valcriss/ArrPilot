@@ -347,3 +347,59 @@ test("monitoring production flag admits exact singleton operations only", () => 
       false,
     );
 });
+
+test("targeted search admits only opted-in exact singleton missing monitored review and confirmed execute", () => {
+  const draftId = "arr-12345678-1234-1234-1234-123456789abc";
+  const target = { kind: "film", movieId: 7, tmdbId: 77 };
+  const query = {
+    source: draftId,
+    mode: "missing",
+    monitored: true,
+    page: 1,
+    triage: true,
+    selection: [target],
+    targetedSearch: { stage: "prepare" },
+  };
+  const review = { action: "review", review: "wanted", draftId, query };
+  const allowed = (value: unknown, isReview: boolean) =>
+    admitsProductionSourceAction(value, isReview, false, false, true);
+  expect(admitsProductionSourceAction(review, true, true, true)).toBe(false);
+  expect(allowed(review, true)).toBe(true);
+  expect(allowed(review, false)).toBe(false);
+  for (const bad of [
+    { mode: "cutoff" },
+    { monitored: false },
+    { triage: undefined },
+    { selection: [target, { ...target, movieId: 8 }] },
+    { sourceTotals: true },
+  ])
+    expect(allowed({ ...review, query: { ...query, ...bad } }, true)).toBe(
+      false,
+    );
+  const execute = { action: "targeted-search-execute", draftId, query };
+  expect(allowed(execute, false)).toBe(false);
+  const confirmed = {
+    ...execute,
+    query: {
+      ...query,
+      targetedSearch: {
+        stage: "confirm",
+        preparationRef: "12345678-1234-4234-8234-123456789abc",
+      },
+    },
+  };
+  expect(allowed(confirmed, false)).toBe(true);
+  expect(admitsProductionSourceAction(confirmed, false, true, true)).toBe(
+    false,
+  );
+  expect(
+    allowed(
+      { action: "targeted-access-prepare", draftId, enable: true },
+      false,
+    ),
+  ).toBe(true);
+  expect(allowed({ action: "release-grab-execute", draftId }, false)).toBe(
+    false,
+  );
+  expect(allowed({ action: "command-reconcile", draftId }, false)).toBe(false);
+});

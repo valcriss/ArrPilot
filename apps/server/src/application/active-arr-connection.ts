@@ -2,6 +2,8 @@ import {
   classifyProductionNativeAddition,
   classifyProductionNativeMonitoring,
   isSingletonProductionMonitoring,
+  classifyProductionTargetedSearch,
+  admitsSingletonProductionTargetedSearch,
   isProductionMetadataReview,
 } from "./production-source-action-policy.js";
 import {
@@ -477,6 +479,7 @@ export const targetedSearchExecuteInput = z
   })
   .refine((v) => v.draftId === v.query.source);
 export const activeArrInput = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("targeted-access-status"), draftId }),
   z.strictObject({ action: z.literal("movie-addition-availability"), draftId }),
   z.strictObject({
     action: z.literal("series-addition-availability"),
@@ -1118,6 +1121,7 @@ export function createActiveArrConnections(
     productionReleaseReviews?: boolean;
     productionNativeAdditions?: boolean;
     productionNativeMonitoring?: boolean;
+    productionTargetedSearch?: boolean;
     monitoringQualityCutoffAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
     notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;
@@ -1477,6 +1481,21 @@ export function createActiveArrConnections(
           }
         }
 
+        // Production must never present a launchable review until the current
+        // source-specific native approval is observed. Legacy consultative
+        // previews remain available in the isolated flow.
+        if (
+          options.productionTargetedSearch === true &&
+          input.query.targetedSearch &&
+          !customEpoch &&
+          !(
+            writeAccess?.enabled &&
+            writeAccess.revision === bindingRevision &&
+            writeAccess.writeEpoch
+          )
+        )
+          return denied;
+
         const out = privateWantedOutput.safeParse(
           await activeReader.inspectWanted(actor, input.query, {
             ...scoped,
@@ -1737,6 +1756,46 @@ export function createActiveArrConnections(
       !(await permission.stillSignedIn())
     )
       return { state: "denied" } as const;
+    const targeted = classifyProductionTargetedSearch(input);
+    if (
+      targeted &&
+      (options.productionTargetedSearch === false ||
+        (options.productionTargetedSearch === true &&
+          !admitsSingletonProductionTargetedSearch(input)))
+    )
+      return { state: "denied" } as const;
+    if (input.action === "targeted-access-status") {
+      const denied = { state: "denied" } as const,
+        pin = approval.find(input.draftId);
+      if (options.productionTargetedSearch !== true || !pin) return denied;
+      const digest = Buffer.from(pin.keySha256, "hex");
+      try {
+        const access = await store.readTargetedSearchAccess(
+          actor,
+          input.draftId,
+        );
+        const binding = await store.readActiveArrBinding(
+          actor,
+          input.draftId,
+          pin.baseUrl,
+          pin.address,
+          digest,
+          options.openEnvelope,
+        );
+        return access &&
+          binding?.id === input.draftId &&
+          binding.revision === access.revision &&
+          !permission.signal.aborted &&
+          (await permission.stillSignedIn())
+          ? {
+              state: "targeted-access-status" as const,
+              enabled: access.enabled,
+            }
+          : denied;
+      } finally {
+        digest.fill(0);
+      }
+    }
     const nativeAddition = classifyProductionNativeAddition(input);
     if (nativeAddition && options.productionNativeAdditions === false)
       return { state: "denied" } as const;

@@ -15,6 +15,8 @@ const capabilities = {
   releaseSearch: false,
   nativeMovieMonitoring: false,
   nativeEpisodeMonitoring: false,
+  wantedReview: false,
+  nativeTargetedSearch: false,
   nativeMovieAddition: false,
   nativeSeriesAddition: false,
   statistics: false,
