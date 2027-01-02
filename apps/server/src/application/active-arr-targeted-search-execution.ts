@@ -1,4 +1,8 @@
-import { productionNativeCommandBinding } from "@arrpilot/database";
+import type { NativeCommandStore } from "./native-command-access.js";
+import {
+  isProductionNativeCommandAuthority,
+  productionNativeCommandBinding,
+} from "@arrpilot/database";
 import { customCommandWebProof } from "./custom-web-action-policy.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
@@ -31,7 +35,8 @@ type Store = Pick<
       | "readProductionNativeCommandKey"
       | "runProductionNativeCommandLedger"
     >
-  >;
+  > &
+  NativeCommandStore;
 type Permission = Parameters<ReturnType<typeof createPrivateRead>>[2];
 export const targetedSearchExecuteQuery = privateWantedInput.refine(
   (q) =>
@@ -82,7 +87,13 @@ export function createTargetedSearchExecution({
       !query.data.selection?.[0]
     )
       return denied;
-    const native = permission.productionCommandAuthority;
+    const candidate = permission.productionCommandAuthority;
+    if (
+      candidate !== undefined &&
+      !isProductionNativeCommandAuthority(candidate)
+    )
+      return denied;
+    const native = candidate;
     const nativeBinding = productionNativeCommandBinding(native);
     if (
       native !== undefined &&

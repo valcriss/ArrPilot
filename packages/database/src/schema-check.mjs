@@ -2365,7 +2365,7 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     const scopeMigration = manifest.get(
-      "20270102092000_oauth_native_episode_mode",
+      "20270102105000_oauth_native_targeted_batch",
     );
     requireSchema(scopeMigration, "DATABASE_SCHEMA_LAYOUT");
     const scopeObjects = scopeMigration.sql
@@ -2553,7 +2553,11 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
-    const modeObjects = scopeMigration.sql
+    const modeMigration = manifest.get(
+      "20270102092000_oauth_native_episode_mode",
+    );
+    requireSchema(modeMigration, "DATABASE_SCHEMA_LAYOUT");
+    const modeObjects = modeMigration.sql
       .split(/\n(?=CREATE |INSERT |DROP |ALTER |-- |COMMIT;)/u)
       .filter((part) =>
         /^CREATE (?:TABLE|TRIGGER) oauth_prod_native_episode_mode_intents/u.test(
@@ -2576,6 +2580,37 @@ export function assertDatabaseSchema(databasePath) {
       requireSchema(
         name &&
           storedModeObjects.some(
+            (row) =>
+              row.name === name &&
+              row.sql.trim() === statement.trim().replace(/;$/u, ""),
+          ),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    const targetedBatchObjects = scopeMigration.sql
+      .split(/\n(?=CREATE |INSERT |DROP |ALTER |-- |COMMIT;)/u)
+      .filter((part) =>
+        /^CREATE (?:TABLE|TRIGGER) oauth_prod_native_targeted_batch_intents/u.test(
+          part,
+        ),
+      );
+    const storedTargetedBatchObjects = db
+      .prepare(
+        "SELECT name,sql FROM sqlite_schema WHERE name GLOB 'oauth_prod_native_targeted_batch_intents*' AND sql IS NOT NULL",
+      )
+      .all();
+    requireSchema(
+      targetedBatchObjects.length === 5 &&
+        storedTargetedBatchObjects.length === 5,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const statement of targetedBatchObjects) {
+      const name = /^CREATE (?:TABLE|TRIGGER) ([a-z0-9_]+)/u.exec(
+        statement,
+      )?.[1];
+      requireSchema(
+        name &&
+          storedTargetedBatchObjects.some(
             (row) =>
               row.name === name &&
               row.sql.trim() === statement.trim().replace(/;$/u, ""),

@@ -1,7 +1,7 @@
 import {
-  productionNativeCommandBinding,
-  type ProductionNativeCommandAuthority,
-} from "@arrpilot/database";
+  nativeCommandAccess,
+  type NativeCommandAuthority,
+} from "./native-command-access.js";
 import { z } from "zod";
 import type { createTargetedSearchExecution } from "./active-arr-targeted-search-execution.js";
 import type { createPrivateCommandObservation } from "./private-command-observation.js";
@@ -19,7 +19,7 @@ type Options = Pick<
 };
 type Permission = {
   signal: AbortSignal;
-  productionCommandAuthority?: ProductionNativeCommandAuthority;
+  productionCommandAuthority?: NativeCommandAuthority;
   stillSignedIn: () => Promise<boolean>;
 };
 const terminalStatus = z.enum(["completed", "failed", "aborted", "cancelled"]);
@@ -50,25 +50,22 @@ export function createPrivateCommandReconciliation({
     const query = privateCommandStatusInput.safeParse(raw);
     if (!query.success || permission.signal.aborted) return denied;
     const native = permission.productionCommandAuthority,
-      proof = productionNativeCommandBinding(native);
+      access = nativeCommandAccess(store, native),
+      proof = access?.identity;
     if (
       native !== undefined &&
       (!proof ||
         proof.actor !== actor ||
         proof.source !== query.data.source ||
         proof.operation !== "targeted-search" ||
-        !store.runProductionNativeCommandLedger ||
-        !store.readProductionNativeCommandBinding)
+        !access.hasLedger ||
+        !access.hasBinding ||
+        (access.context !== null && access.context.stage !== "receipt"))
     )
       return denied;
     const call = (action: "read" | "reconcile-targeted", candidate: unknown) =>
-      native
-        ? store.runProductionNativeCommandLedger!(
-            actor,
-            action,
-            candidate,
-            native,
-          )
+      access
+        ? access.ledger(actor, action, candidate)
         : store.runArrCommandLedger(actor, action, candidate);
     const pin = approval.find(query.data.source);
     if (!pin) return denied;
@@ -78,14 +75,13 @@ export function createPrivateCommandReconciliation({
       (await permission.stillSignedIn()) &&
       !permission.signal.aborted;
     const binding = () =>
-      native
-        ? store.readProductionNativeCommandBinding!(
+      access
+        ? access.binding(
             actor,
             query.data.source,
             pin.baseUrl,
             pin.address,
             digest,
-            native,
             "targeted-search",
             openEnvelope,
           )

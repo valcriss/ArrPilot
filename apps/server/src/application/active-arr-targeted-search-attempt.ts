@@ -1,7 +1,9 @@
 import {
-  productionNativeCommandBinding,
-  type ProductionNativeCommandAuthority,
-} from "@arrpilot/database";
+  nativeCommandAccess,
+  matchesNativeBatchIntent,
+  type NativeCommandAuthority,
+  type NativeCommandStore,
+} from "./native-command-access.js";
 import { z } from "zod";
 import type {
   acquireStartupDatabase,
@@ -31,7 +33,8 @@ type Store = Pick<
       | "readProductionNativeCommandKey"
       | "runProductionNativeCommandLedger"
     >
-  >;
+  > &
+  NativeCommandStore;
 type Connect = NonNullable<
   Parameters<typeof createVerifiedTargetedSearchTransport>[0]["connect"]
 >;
@@ -50,7 +53,7 @@ const attempt = z
   .refine((q) => !q.batch || q.batch.reference !== q.operationId);
 type Authorization = Readonly<{
   customCommand?: CustomCommandWebProof;
-  productionAuthority?: ProductionNativeCommandAuthority;
+  productionAuthority?: NativeCommandAuthority;
   signal: AbortSignal;
   /** Trusted caller revalidates the explicit execution confirmation, exact
    * session/grant, source write approval epoch, and fresh target eligibility.
@@ -81,7 +84,8 @@ export function createActiveArrTargetedSearchAttempt({
     if (!q.success || !actor || !permission || permission.signal.aborted)
       return notSubmitted;
     const native = permission.productionAuthority;
-    const nativeBinding = productionNativeCommandBinding(native);
+    const access = nativeCommandAccess(store, native);
+    const nativeBinding = access?.identity;
     if (
       native !== undefined &&
       (!nativeBinding ||
@@ -91,11 +95,11 @@ export function createActiveArrTargetedSearchAttempt({
         nativeBinding.revision !== q.data.revision ||
         nativeBinding.writeEpoch !== q.data.writeEpoch ||
         q.data.channel !== "mcp" ||
-        q.data.batch ||
+        !matchesNativeBatchIntent(access.context, q.data) ||
         permission.customCommand ||
-        !store.readProductionNativeCommandBinding ||
-        !store.readProductionNativeCommandKey ||
-        !store.runProductionNativeCommandLedger)
+        !access.hasBinding ||
+        !access.hasKey ||
+        !access.hasLedger)
     )
       return notSubmitted;
     const supplied = permission.customCommand;
@@ -122,14 +126,13 @@ export function createActiveArrTargetedSearchAttempt({
     let coordinatorEntered = false;
     try {
       const current = () =>
-        native && nativeBinding
-          ? store.readProductionNativeCommandBinding!(
+        access && nativeBinding
+          ? access.binding(
               actor,
               q.data.sourceId,
               pin.baseUrl,
               pin.address,
               digest,
-              native,
               "targeted-search",
               openEnvelope,
             )
@@ -176,14 +179,13 @@ export function createActiveArrTargetedSearchAttempt({
         readKey: async (id, signal) =>
           id !== snapshot.id || signal.aborted || !(await canContinue())
             ? null
-            : native && nativeBinding
-              ? store.readProductionNativeCommandKey!(
+            : access && nativeBinding
+              ? access.key(
                   actor,
                   id,
                   pin.baseUrl,
                   pin.address,
                   digest,
-                  native,
                   "targeted-search",
                   openEnvelope,
                   nativeBinding.revision,

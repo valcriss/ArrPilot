@@ -1,5 +1,8 @@
 import {
   checkProductionNativeCommandAuthority,
+  checkProductionNativeTargetedBatchAuthority,
+  productionNativeTargetedBatchBinding,
+  isProductionNativeTargetedBatchAuthority,
   productionNativeCommandBinding,
   isProductionNativeCommandAuthority,
 } from "./production-oauth-read-grant.mjs";
@@ -7,6 +10,22 @@ import {
   attachNativeCommandLedgerCredential,
   matchesNativeCommandLedgerCredential,
 } from "./native-command-ledger-credential.mjs";
+import {
+  attachNativeTargetedBatchLedgerCredential,
+  matchesNativeTargetedBatchLedgerCredential,
+  nativeTargetedBatchActionAllowed,
+} from "./native-targeted-batch-ledger-credential.mjs";
+const isNativeLedgerCredential = (value) =>
+  isProductionNativeCommandAuthority(value) ||
+  isProductionNativeTargetedBatchAuthority(value);
+const matchesNativeLedgerCredential = (db, value, row) =>
+  isProductionNativeTargetedBatchAuthority(value)
+    ? matchesNativeTargetedBatchLedgerCredential(db, value, row)
+    : matchesNativeCommandLedgerCredential(db, value, row);
+const attachNativeLedgerCredential = (db, value, row, now) =>
+  isProductionNativeTargetedBatchAuthority(value)
+    ? attachNativeTargetedBatchLedgerCredential(db, value, row, now)
+    : attachNativeCommandLedgerCredential(db, value, row, now);
 import { readCustomCommandAuthority } from "./custom-native-authority.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -417,20 +436,33 @@ function customPermission(db, q, proof, write) {
     : null;
 }
 function nativePermission(db, q, credential, row) {
-  const binding = productionNativeCommandBinding(credential);
+  const batch = isProductionNativeTargetedBatchAuthority(credential);
+  const binding = batch
+    ? productionNativeTargetedBatchBinding(credential)
+    : productionNativeCommandBinding(credential);
   if (
     !binding ||
     binding.actor !== q.actor ||
     binding.source !== q.sourceId ||
-    (q.action === "reserve" &&
+    (batch && !nativeTargetedBatchActionAllowed(credential, q)) ||
+    (!batch &&
+      q.action === "reserve" &&
       (q.channel !== "mcp" ||
         q.batch !== undefined ||
         q.operation !== binding.operation ||
         (q.operation === "release-grab" && !q.releaseEvidence))) ||
-    (q.action === "preflight" &&
+    (!batch &&
+      q.action === "preflight" &&
       (binding.operation !== "targeted-search" || q.targets.length !== 1)) ||
     (row && row.operation !== binding.operation) ||
-    !checkProductionNativeCommandAuthority(credential, db, binding, clock())
+    !(batch
+      ? checkProductionNativeTargetedBatchAuthority(
+          credential,
+          db,
+          binding,
+          clock(),
+        )
+      : checkProductionNativeCommandAuthority(credential, db, binding, clock()))
   )
     return null;
   const permission = allowed(
@@ -673,7 +705,7 @@ function reserve(db, q, permission, nativeCredential) {
   if (existing) {
     if (
       !owns(existing, q) ||
-      !matchesNativeCommandLedgerCredential(db, nativeCredential, existing)
+      !matchesNativeLedgerCredential(db, nativeCredential, existing)
     )
       return hidden;
     if (
@@ -706,6 +738,17 @@ function reserve(db, q, permission, nativeCredential) {
   }
   const hold = gate(db);
   if (hold.write_hold !== 0) return { state: "held", reason: hold.hold_reason };
+  if (
+    q.batch &&
+    !isProductionNativeTargetedBatchAuthority(nativeCredential) &&
+    db
+      .prepare(
+        `SELECT 1 FROM arr_command_intents i JOIN oauth_prod_native_targeted_batch_intents a
+      ON a.intent_id=i.id WHERE i.creator_id=? AND i.instance_id=? AND i.batch_ref=? LIMIT 1`,
+      )
+      .get(q.actor, q.sourceId, q.batch.reference)
+  )
+    return hidden;
   if (
     q.batch &&
     db
@@ -768,7 +811,7 @@ function reserve(db, q, permission, nativeCredential) {
   );
   if (
     nativeCredential !== undefined &&
-    !attachNativeCommandLedgerCredential(
+    !attachNativeLedgerCredential(
       db,
       nativeCredential,
       get(db, q.operationId),
@@ -1027,14 +1070,16 @@ function mutate(db, q, scheduler, customProof, nativeCredential) {
     q.action === "reserve" ? null : get(db, q.operationId);
   if (
     nativeCredential !== undefined &&
-    (!isProductionNativeCommandAuthority(nativeCredential) ||
+    (!isNativeLedgerCredential(nativeCredential) ||
+      (isProductionNativeTargetedBatchAuthority(nativeCredential) &&
+        !nativeTargetedBatchActionAllowed(nativeCredential, q)) ||
       scheduler !== undefined ||
       customProof !== undefined)
   )
     return hidden;
   if (
     rowForOperation &&
-    !matchesNativeCommandLedgerCredential(db, nativeCredential, rowForOperation)
+    !matchesNativeLedgerCredential(db, nativeCredential, rowForOperation)
   )
     return hidden;
   if (
@@ -1302,7 +1347,9 @@ export function runCommandLedgerUnderLease(
   if (!request) return { state: "invalid" };
   if (
     nativeCredential !== undefined &&
-    (!isProductionNativeCommandAuthority(nativeCredential) ||
+    (!isNativeLedgerCredential(nativeCredential) ||
+      (isProductionNativeTargetedBatchAuthority(nativeCredential) &&
+        !nativeTargetedBatchActionAllowed(nativeCredential, request)) ||
       customProof !== undefined ||
       request.action === "list")
   )
@@ -1354,11 +1401,11 @@ export function runCommandLedgerUnderLease(
         return hidden;
       if (
         nativeCredential !== undefined &&
-        !matchesNativeCommandLedgerCredential(db, nativeCredential, row)
+        !matchesNativeLedgerCredential(db, nativeCredential, row)
       )
         return hidden;
       if (request.action === "read-release-evidence") {
-        if (!matchesNativeCommandLedgerCredential(db, nativeCredential, row))
+        if (!matchesNativeLedgerCredential(db, nativeCredential, row))
           return hidden;
         if (
           !owns(row, request) ||

@@ -21,6 +21,17 @@ import {
   type ProductionGroupAction,
 } from "./production-native-group-contract.js";
 import type { NativeGroupChildBinding } from "@arrpilot/database";
+import { createProductionTargetedBatchService } from "./production-targeted-batch-service.js";
+import {
+  productionTargetedBatchInput,
+  productionTargetedBatchScopes,
+} from "./production-targeted-batch-contract.js";
+import { targetedBatchChildId } from "./active-arr-targeted-batch-execution.js";
+import {
+  productionNativeTargetedBatchStamp,
+  type NativeTargetedBatchContext,
+} from "@arrpilot/database";
+import type { ProductionTargetedBatch } from "../http/production-targeted-batch-tools.js";
 import { createProductionNativeCommandService } from "./production-native-command-service.js";
 import {
   productionCommandScopes,
@@ -201,6 +212,7 @@ export async function assembleProductionOAuthRuntime({
   enableAdditionBulk = false,
   enablePolicyWrite = false,
   enableModeWrite = false,
+  enableTargetedSearchBulk = false,
   nativeTargetedConnect,
   nativeReleaseGrabConnect,
   nativeMovieAdditionConnect,
@@ -227,6 +239,7 @@ export async function assembleProductionOAuthRuntime({
   enableAdditionBulk?: boolean;
   enablePolicyWrite?: boolean;
   enableModeWrite?: boolean;
+  enableTargetedSearchBulk?: boolean;
   nativeTargetedConnect?: NonNullable<
     Parameters<
       typeof createProductionNativeCommandService
@@ -266,7 +279,8 @@ export async function assembleProductionOAuthRuntime({
   if (
     (enableMonitoringBulk && !enableMonitoringWrite) ||
     (enableAdditionBulk && !enableAdditionWrite) ||
-    (enableModeWrite && !enableMonitoringWrite)
+    (enableModeWrite && !enableMonitoringWrite) ||
+    (enableTargetedSearchBulk && !enableTargetedSearchWrite)
   )
     throw new Error("Production native grouped/mode prerequisites unavailable");
   const origin = new URL(admission.origin),
@@ -304,6 +318,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
       ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
       ...(enableModeWrite ? { enableModeWrite: true } : {}),
+      ...(enableTargetedSearchBulk ? { enableTargetedSearchBulk: true } : {}),
     });
     const consent = grants;
     const policy = createProductionOAuthProviderConfig({
@@ -319,6 +334,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
       ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
       ...(enableModeWrite ? { enableModeWrite: true } : {}),
+      ...(enableTargetedSearchBulk ? { enableTargetedSearchBulk: true } : {}),
       isKnownAccount: async (actor) => (await consent.list(actor)) !== null,
       ...(manualClient ? { manualClient } : {}),
       ...(metadata ? { metadata } : {}),
@@ -380,6 +396,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
       ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
       ...(enableModeWrite ? { enableModeWrite: true } : {}),
+      ...(enableTargetedSearchBulk ? { enableTargetedSearchBulk: true } : {}),
       async readSources(actor, sessionDigest, requestedScopes) {
         const identity = await lease.readWebBusinessRoleProof(
           actor,
@@ -556,6 +573,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
       ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
       ...(enableModeWrite ? { enableModeWrite: true } : {}),
+      ...(enableTargetedSearchBulk ? { enableTargetedSearchBulk: true } : {}),
     });
     const sourceOptions = {
       approval,
@@ -1166,6 +1184,125 @@ export async function assembleProductionOAuthRuntime({
       },
     };
 
+    const targetedBatchService =
+      enableTargetedSearchBulk && enableTargetedSearchWrite
+        ? createProductionTargetedBatchService({
+            store: lease,
+            approval,
+            openEnvelope: vault.open,
+            ...(nativeReadConnect ? { readConnect: nativeReadConnect } : {}),
+            ...(nativeTargetedConnect
+              ? { targetedConnect: nativeTargetedConnect }
+              : {}),
+          })
+        : null;
+    const exactTargetedBatchToken = async (
+      auth: AuthInfo,
+      source: string,
+      signal: AbortSignal,
+    ) => {
+      if (
+        !enableTargetedSearchBulk ||
+        !productionTargetedBatchScopes.every((s) => auth.scopes.includes(s))
+      )
+        return null;
+      const token = await exactCommandToken(
+        auth,
+        "targeted-search",
+        source,
+        signal,
+      );
+      if (!token) return null;
+      const grant = await readConsent(token.id, token.client);
+      return grant?.accountId === token.actor &&
+        grant.sources.includes(source) &&
+        !grant.customRole &&
+        grant.additionalScopes?.includes("downloads:bulk") &&
+        !signal.aborted
+        ? token
+        : null;
+    };
+    const productionTargetedBatch: ProductionTargetedBatch = async (
+      auth,
+      action,
+      input,
+      signal,
+    ) => {
+      if (!targetedBatchService) return null;
+      const q = productionTargetedBatchInput(action, input);
+      if (!q) return null;
+      const first = await exactTargetedBatchToken(auth, q.source, signal);
+      if (
+        !first ||
+        (action === "reconcile" && !admitWrite(first.actor)) ||
+        !(await productionRequests.acquire(first.actor, signal))
+      )
+        return null;
+      try {
+        const permitted = async () =>
+          !signal.aborted &&
+          !!(await exactTargetedBatchToken(auth, q.source, signal));
+        if (!(await permitted())) return null;
+        const context: NativeTargetedBatchContext =
+          "batchRef" in q
+            ? {
+                stage: "receipt",
+                batchRef: q.batchRef,
+                planDigest: q.planDigest,
+                childId: targetedBatchChildId(
+                  q.batchRef,
+                  q.source,
+                  q.position - 1,
+                  q.target,
+                ),
+                position: q.position,
+                size: q.size,
+                target: q.target,
+              }
+            : { stage: "review" };
+        const mint = (value: NativeTargetedBatchContext) =>
+          consent.nativeTargetedBatchAuthority(
+            first.client,
+            first.id,
+            first.actor,
+            q.source,
+            first.expiry,
+            signal,
+            value,
+          );
+        const authority = await mint(context);
+        if (!authority) return null;
+        const result = await targetedBatchService(
+          {
+            actor: first.actor,
+            authority,
+            signal,
+            stillAuthorized: permitted,
+            mintChild: async (c) => {
+              if (
+                action !== "execute" ||
+                c.stage !== "child" ||
+                !(await permitted()) ||
+                !admitWrite(first.actor)
+              )
+                return null;
+              return mint(c);
+            },
+          },
+          action,
+          q,
+        );
+        if (!(await permitted())) return null;
+        const final = await mint(context);
+        return final &&
+          productionNativeTargetedBatchStamp(final) ===
+            productionNativeTargetedBatchStamp(authority)
+          ? result
+          : null;
+      } finally {
+        productionRequests.delete(first.actor);
+      }
+    };
     const episodeModeService =
       enableModeWrite && enableMonitoringWrite
         ? createProductionEpisodeModeService({
@@ -2286,6 +2423,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enableMonitoringWrite ? { productionNativeMonitoring } : {}),
       ...(enablePolicyWrite ? { productionNativePolicy } : {}),
       ...(episodeModeService ? { productionEpisodeMode } : {}),
+      ...(targetedBatchService ? { productionTargetedBatch } : {}),
       ...(enableAdditionWrite ? { productionNativeAddition } : {}),
       ...(commandService ? { productionNativeCommands } : {}),
       ...(productionNativeGroup.monitoring || productionNativeGroup.addition

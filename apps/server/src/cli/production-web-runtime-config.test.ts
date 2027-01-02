@@ -566,3 +566,32 @@ test("native MCP episode mode requires explicit independent opt-in", () => {
       readProductionWebRuntimeConfig({ ...optIn, [key!]: value }),
     ).toBeNull();
 });
+test("native targeted batch requires independent opt-in and an admitted singleton targeted search", () => {
+  const base = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/approval.json",
+    ARRPILOT_PRODUCTION_MCP: "1",
+    ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1",
+    ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE: "1",
+  };
+  expect(readProductionWebRuntimeConfig(base)).not.toHaveProperty(
+    "mcpTargetedSearchBulkEnabled",
+  );
+  const both = {
+    ...base,
+    ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_BULK_WRITE: "1",
+  };
+  expect(readProductionWebRuntimeConfig(both)).toHaveProperty(
+    "mcpTargetedSearchBulkEnabled",
+    true,
+  );
+  for (const [key, value] of [
+    ["ARRPILOT_PRODUCTION_MCP", "0"],
+    ["ARRPILOT_PRODUCTION_TARGETED_SEARCH", "0"],
+    ["ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE", "0"],
+    ["ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_BULK_WRITE", "yes"],
+  ])
+    expect(
+      readProductionWebRuntimeConfig({ ...both, [key!]: value }),
+    ).toBeNull();
+});

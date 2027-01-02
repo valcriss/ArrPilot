@@ -564,3 +564,50 @@ test("monitoring mode scope is an independent opt-in qualifier, not a bulk or si
     true,
   );
 });
+
+test("targeted search bulk is explicitly qualified, never implied by singleton or release grab", () => {
+  const flags = [
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ];
+  const singleton =
+    "library:read quality:read downloads:read releases:search preferences:read downloads:write";
+  const bulk = singleton + " downloads:bulk";
+  const canonical = parseProductionOAuthGrantScopes(singleton, ...flags);
+  assert.ok(canonical);
+  assert.deepEqual(parseProductionOAuthGrantScopes(bulk, ...flags), [
+    ...canonical,
+    "downloads:bulk",
+  ]);
+  assert.equal(
+    parseProductionOAuthGrantScopes(bulk, ...flags.slice(0, -1)),
+    null,
+  );
+  assert.equal(
+    parseProductionOAuthGrantScopes(
+      "library:read releases:search release:grab downloads:bulk",
+      ...flags,
+    ),
+    null,
+  );
+  assert.equal(
+    parseProductionOAuthGrantScopes("library:read downloads:bulk", ...flags),
+    null,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(bulk, singleton, ...flags),
+    false,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(singleton, bulk, ...flags),
+    true,
+  );
+});

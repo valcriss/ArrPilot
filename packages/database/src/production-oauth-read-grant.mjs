@@ -315,6 +315,152 @@ export function productionNativeCommandBinding(value) {
 export function nativeCommandLedgerAttribution(value, exact, intentId) {
   return nativeCommandCredential(value)?.attribution(exact, intentId) ?? null;
 }
+// Targeted batches have a separate, opaque authority. A review can never
+// reserve a child; child and receipt identities bind the exact group order,
+// target and source, not a caller's arbitrary reference.
+function targetedBatchTarget(value) {
+  const number = (v, min = 1, max = 2147483647) =>
+    Number.isSafeInteger(v) && v >= min && v <= max;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(value))
+  )
+    return null;
+  if (
+    value.kind === "film" &&
+    Object.keys(value).length === 3 &&
+    ["kind", "movieId", "tmdbId"].every((k) => Object.hasOwn(value, k)) &&
+    number(value.movieId) &&
+    number(value.tmdbId)
+  )
+    return Object.freeze({
+      kind: "film",
+      movieId: value.movieId,
+      tmdbId: value.tmdbId,
+    });
+  if (
+    value.kind === "episode" &&
+    Object.keys(value).length === 5 &&
+    ["kind", "seriesId", "episodeId", "seasonNumber", "episodeNumber"].every(
+      (k) => Object.hasOwn(value, k),
+    ) &&
+    number(value.seriesId) &&
+    number(value.episodeId) &&
+    number(value.seasonNumber, 0, 9999) &&
+    number(value.episodeNumber, 1, 9999)
+  )
+    return Object.freeze({
+      kind: "episode",
+      seriesId: value.seriesId,
+      episodeId: value.episodeId,
+      seasonNumber: value.seasonNumber,
+      episodeNumber: value.episodeNumber,
+    });
+  return null;
+}
+const targetedBatchTargetKey = (target) =>
+  target.kind === "film"
+    ? JSON.stringify(["film", target.movieId, target.tmdbId])
+    : JSON.stringify([
+        "episode",
+        target.seriesId,
+        target.episodeId,
+        target.seasonNumber,
+        target.episodeNumber,
+      ]);
+function targetedBatchChild(source, ref, position, target) {
+  const b = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "arrpilot-targeted-search-batch-v1",
+        ref,
+        source,
+        position - 1,
+        targetedBatchTargetKey(target),
+      ]),
+    )
+    .digest()
+    .subarray(0, 16);
+  b[6] = (b[6] & 15) | 64;
+  b[8] = (b[8] & 63) | 128;
+  const h = b.toString("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+function captureTargetedBatchContext(source, value) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(value))
+  )
+    return null;
+  if (
+    value.stage === "review" &&
+    Object.keys(value).length === 1 &&
+    Object.hasOwn(value, "stage")
+  )
+    return Object.freeze({ stage: "review" });
+  if (
+    !["child", "receipt"].includes(value.stage) ||
+    Object.keys(value).length !== 7 ||
+    ![
+      "stage",
+      "batchRef",
+      "planDigest",
+      "childId",
+      "position",
+      "size",
+      "target",
+    ].every((k) => Object.hasOwn(value, k)) ||
+    !nativeEpoch(value.batchRef) ||
+    !reference(value.planDigest) ||
+    !nativeEpoch(value.childId) ||
+    !Number.isInteger(value.position) ||
+    !Number.isInteger(value.size) ||
+    value.size < 2 ||
+    value.size > 25 ||
+    value.position < 1 ||
+    value.position > value.size
+  )
+    return null;
+  const target = targetedBatchTarget(value.target);
+  if (
+    !target ||
+    targetedBatchChild(source, value.batchRef, value.position, target) !==
+      value.childId
+  )
+    return null;
+  return Object.freeze({
+    stage: value.stage,
+    batchRef: value.batchRef,
+    planDigest: value.planDigest,
+    childId: value.childId,
+    position: value.position,
+    size: value.size,
+    target,
+  });
+}
+const nativeTargetedBatchCredentials = new WeakMap();
+const nativeTargetedBatchCredential = (value) =>
+  value && typeof value === "object"
+    ? (nativeTargetedBatchCredentials.get(value) ?? null)
+    : null;
+export const isProductionNativeTargetedBatchAuthority = (value) =>
+  nativeTargetedBatchCredential(value) !== null;
+export const productionNativeTargetedBatchContext = (value) =>
+  nativeTargetedBatchCredential(value)?.context ?? null;
+export const productionNativeTargetedBatchStamp = (value) =>
+  nativeTargetedBatchCredential(value)?.stamp ?? null;
+export const productionNativeTargetedBatchBinding = (value) =>
+  nativeTargetedBatchCredential(value)?.binding ?? null;
+export const checkProductionNativeTargetedBatchAuthority = (
+  value,
+  db,
+  exact,
+  now,
+) => nativeTargetedBatchCredential(value)?.check(db, exact, now) === true;
+export const nativeTargetedBatchLedgerAttribution = (value, exact, entry) =>
+  nativeTargetedBatchCredential(value)?.attribution(exact, entry) ?? null;
 function clientKind(clientId) {
   if (clientId === "https://chatgpt.com/oauth/client.json")
     return "chatgpt-metadata";
@@ -403,6 +549,7 @@ export function createProductionOAuthReadGrantStore(
     enableAdditionBulk = false,
     enablePolicyWrite = false,
     enableModeWrite = false,
+    enableTargetedSearchBulk = false,
   },
 ) {
   let url;
@@ -535,6 +682,7 @@ export function createProductionOAuthReadGrantStore(
       enableAdditionBulk,
       enablePolicyWrite,
       enableModeWrite,
+      enableTargetedSearchBulk,
     );
     if (
       !scopes ||
@@ -1223,6 +1371,7 @@ export function createProductionOAuthReadGrantStore(
           enableAdditionBulk,
           enablePolicyWrite,
           enableModeWrite,
+          enableTargetedSearchBulk,
         );
       if (
         !kind ||
@@ -2506,6 +2655,227 @@ export function createProductionOAuthReadGrantStore(
         stamp,
         check,
         attribution,
+        binding: Object.freeze({
+          actor: accountId,
+          source,
+          ...admitted.binding,
+        }),
+      });
+      return authority;
+    },
+    nativeTargetedBatchAuthority(
+      clientId,
+      grantId,
+      accountId,
+      source,
+      expiresAtSeconds,
+      signal,
+      rawContext,
+    ) {
+      const operation = "targeted-search",
+        context = captureTargetedBatchContext(source, rawContext);
+      if (
+        !context ||
+        !enableTargetedSearchWrite ||
+        !enableTargetedSearchBulk ||
+        closed ||
+        !clientKind(clientId) ||
+        !identifier(grantId) ||
+        !identifier(accountId) ||
+        !sourceId(source) ||
+        !commandOperation(operation) ||
+        !Number.isSafeInteger(expiresAtSeconds) ||
+        expiresAtSeconds <= 0 ||
+        !(signal instanceof globalThis.AbortSignal) ||
+        signal.aborted
+      )
+        return null;
+      const id = grantDigest(clientId, grantId);
+      let admitted;
+      try {
+        admitted = operate((db, now) => {
+          const row = exact(db, clientId, grantId);
+          if (
+            !row ||
+            row.user_id !== accountId ||
+            row.revoked !== 0 ||
+            row.expires_at_ms <= now ||
+            Math.floor(now / 1000) >= expiresAtSeconds ||
+            readLiveGrantAssurance(db, id, accountId, now) !== "mfa"
+          )
+            return null;
+          const scopes = readScopeSet(db, row);
+          if (
+            !scopes?.includes("downloads:write") ||
+            !scopes?.includes("downloads:bulk") ||
+            liveRoleScope(db, accountId, ["library:read", ...scopes])?.kind !==
+              "builtin" ||
+            !db
+              .prepare(
+                "SELECT 1 FROM oauth_production_read_sources WHERE grant_digest=? AND user_id=? AND source_id=?",
+              )
+              .get(id, accountId, source)
+          )
+            return null;
+          const binding = readCommandBinding(db, accountId, source, operation);
+          return binding &&
+            binding.operation === operation &&
+            checkedCommandBinding(db, row, source, binding)
+            ? {
+                binding,
+                created: row.created_at_ms,
+                session: row.approval_session_id,
+                mac: commandBindingMac(row, source, binding),
+              }
+            : null;
+        });
+      } catch {
+        return null;
+      }
+      if (!admitted || signal.aborted) return null;
+      const principal = digest(
+        "native-targeted-batch-principal",
+        id,
+        accountId,
+        source,
+        operation,
+        admitted.created,
+        admitted.session,
+        admitted.mac,
+      );
+      const groupStamp =
+        context.stage === "review"
+          ? null
+          : digest(
+              "native-targeted-batch-plan",
+              principal,
+              context.batchRef,
+              context.planDigest,
+              context.size,
+            );
+      const stamp =
+        context.stage === "review"
+          ? digest("native-targeted-batch-review", principal)
+          : digest(
+              "native-targeted-batch-child",
+              groupStamp,
+              context.position,
+              context.childId,
+              targetedBatchTargetKey(context.target),
+            );
+      const exactIdentity = (binding) =>
+        !!binding &&
+        binding.actor === accountId &&
+        binding.source === source &&
+        binding.operation === operation &&
+        reference(binding.revision) &&
+        binding.revision === admitted.binding.revision &&
+        binding.activationId === admitted.binding.activationId &&
+        binding.writeEpoch === admitted.binding.writeEpoch;
+      const check = (db, binding, now) => {
+        if (
+          closed ||
+          signal.aborted ||
+          !exactIdentity(binding) ||
+          !Number.isSafeInteger(now) ||
+          now <= 0 ||
+          Math.floor(now / 1000) >= expiresAtSeconds
+        )
+          return false;
+        try {
+          const high = db
+            .prepare(
+              "SELECT high_water_ms AS t FROM oauth_production_read_clock WHERE singleton=1",
+            )
+            .get()?.t;
+          if (
+            !Number.isSafeInteger(high) ||
+            high < 0 ||
+            Math.floor(Math.max(now, high) / 1000) >= expiresAtSeconds
+          )
+            return false;
+          const time = Math.max(now, high),
+            row = exact(db, clientId, grantId);
+          if (
+            !row ||
+            row.grant_digest !== id ||
+            row.user_id !== accountId ||
+            row.revoked !== 0 ||
+            row.expires_at_ms <= time ||
+            row.created_at_ms > time ||
+            row.created_at_ms !== admitted.created ||
+            row.approval_session_id !== admitted.session ||
+            readLiveGrantAssurance(db, id, accountId, time) !== "mfa"
+          )
+            return false;
+          const scopes = readScopeSet(db, row);
+          if (
+            !scopes?.includes("downloads:write") ||
+            !scopes?.includes("downloads:bulk") ||
+            liveRoleScope(db, accountId, ["library:read", ...scopes])?.kind !==
+              "builtin" ||
+            !db
+              .prepare(
+                "SELECT 1 FROM oauth_production_read_sources WHERE grant_digest=? AND user_id=? AND source_id=?",
+              )
+              .get(id, accountId, source)
+          )
+            return false;
+          const live = readCommandBinding(db, accountId, source, operation);
+          return (
+            !!live &&
+            live.operation === operation &&
+            live.revision === binding.revision &&
+            live.activationId === binding.activationId &&
+            live.writeEpoch === binding.writeEpoch &&
+            checkedCommandBinding(db, row, source, live) &&
+            !signal.aborted
+          );
+        } catch {
+          return false;
+        }
+      };
+      // Private identity permits a conservative unknown/refused settlement after
+      // revocation, never a new write. The ledger must match this stored MAC
+      // and the already reserved intent/claim; only check() authorizes dispatch.
+      const attribution = (binding, entry) => {
+        const target = targetedBatchTarget(entry?.target);
+        if (
+          !exactIdentity(binding) ||
+          context.stage === "review" ||
+          !entry ||
+          !target ||
+          entry.intentId !== context.childId ||
+          entry.batchRef !== context.batchRef ||
+          entry.planDigest !== context.planDigest ||
+          entry.position !== context.position ||
+          entry.size !== context.size ||
+          targetedBatchTargetKey(target) !==
+            targetedBatchTargetKey(context.target)
+        )
+          return null;
+        return Object.freeze({
+          stamp,
+          groupStamp,
+          mac: digest(
+            "native-targeted-batch-intent",
+            stamp,
+            entry.intentId,
+            binding.revision,
+            binding.activationId,
+            binding.writeEpoch,
+          ),
+        });
+      };
+      const authority = Object.freeze({
+        kind: "production-native-targeted-batch",
+      });
+      nativeTargetedBatchCredentials.set(authority, {
+        stamp,
+        groupStamp,
+        check,
+        attribution,
+        context,
         binding: Object.freeze({
           actor: accountId,
           source,

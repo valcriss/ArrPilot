@@ -2842,3 +2842,337 @@ test("mode authority is a separate grant, exact source and deterministic plan/ch
   store.close();
   disabled.close();
 });
+
+test("targeted batch credentials require independent consent and exact child order/target, not singleton authority", async (t) => {
+  const f = await fixture(t);
+  t.mock.method(Date, "now", () => start);
+  const epoch = "22222222-2222-4222-8222-222222222222",
+    activation = "11111111-1111-4111-8111-111111111112";
+  f.sql((db) => {
+    db.prepare(
+      "UPDATE arr_instance_grants SET level='write' WHERE user_id='owner' AND instance_id=?",
+    ).run(sourceB);
+    db.prepare("INSERT INTO arr_targeted_search_grants VALUES(?,?,?,?,?)").run(
+      "owner",
+      sourceB,
+      activation,
+      epoch,
+      start,
+    );
+  });
+  const store = f.create({
+      enableTargetedSearchWrite: true,
+      enableTargetedSearchBulk: true,
+    }),
+    disabled = f.create({ enableTargetedSearchWrite: true });
+  const review = await store.commandConsentRevision(
+    "owner",
+    sourceB,
+    "targeted-search",
+    digestA,
+  );
+  assert.ok(review);
+  const scope =
+      "library:read quality:read downloads:read releases:search preferences:read downloads:write",
+    bulk = scope + " downloads:bulk",
+    revisions = { [sourceB]: { "targeted-search": review } };
+  const activate = (who, id, sc) =>
+    f.activate(
+      who,
+      id,
+      chatgpt,
+      [sourceB],
+      digestA,
+      "owner",
+      sc,
+      undefined,
+      undefined,
+      revisions,
+    );
+  assert.equal(await activate(disabled, "disabled-bulk", bulk), false);
+  assert.equal(await activate(store, "single", scope), true);
+  assert.equal(await activate(store, "batch", bulk), true);
+  assert.equal(await activate(store, "foreign-batch", bulk), true);
+  const {
+    isProductionNativeTargetedBatchAuthority,
+    productionNativeTargetedBatchContext,
+    productionNativeTargetedBatchBinding,
+    productionNativeTargetedBatchStamp,
+    checkProductionNativeTargetedBatchAuthority,
+    nativeTargetedBatchLedgerAttribution,
+  } = await import("../src/production-oauth-read-grant.mjs");
+  const signal = new globalThis.AbortController().signal,
+    expires = Math.floor(start / 1000) + 60;
+  const mint = (id, context) =>
+    store.nativeTargetedBatchAuthority(
+      chatgpt,
+      id,
+      "owner",
+      sourceB,
+      expires,
+      signal,
+      context,
+    );
+  assert.equal(mint("single", { stage: "review" }), null);
+  const reviewCredential = mint("batch", { stage: "review" });
+  assert.ok(reviewCredential);
+  assert.equal(
+    isProductionNativeTargetedBatchAuthority(reviewCredential),
+    true,
+  );
+  assert.equal(isProductionNativeCommandAuthority(reviewCredential), false);
+  const group = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001",
+    planDigest = "a".repeat(64),
+    target = { kind: "film", movieId: 11, tmdbId: 123 },
+    position = 1,
+    size = 2;
+  const bytes = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "arrpilot-targeted-search-batch-v1",
+        group,
+        sourceB,
+        position - 1,
+        JSON.stringify(["film", target.movieId, target.tmdbId]),
+      ]),
+    )
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const h = bytes.toString("hex"),
+    childId = `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  const context = {
+      stage: "child",
+      batchRef: group,
+      planDigest,
+      childId,
+      position,
+      size,
+      target,
+    },
+    entry = {
+      batchRef: group,
+      planDigest,
+      intentId: childId,
+      position,
+      size,
+      target,
+    };
+  const child = mint("batch", context),
+    receipt = mint("batch", { ...context, stage: "receipt" }),
+    foreign = mint("foreign-batch", { ...context, stage: "receipt" });
+  assert.ok(child && receipt && foreign);
+  assert.equal(productionNativeTargetedBatchContext(child).position, 1);
+  assert.equal(mint("batch", { ...context, childId: group }), null);
+  assert.equal(mint("batch", { ...context, position: 2 }), null);
+  assert.equal(
+    mint("batch", { ...context, target: { ...target, tmdbId: 124 } }),
+    null,
+  );
+  const binding = productionNativeTargetedBatchBinding(child);
+  assert.equal(binding.writeEpoch, epoch);
+  assert.equal(
+    productionNativeTargetedBatchStamp(child),
+    productionNativeTargetedBatchStamp(receipt),
+  );
+  assert.notEqual(
+    productionNativeTargetedBatchStamp(child),
+    productionNativeTargetedBatchStamp(foreign),
+  );
+  const attribution = nativeTargetedBatchLedgerAttribution(
+    child,
+    binding,
+    entry,
+  );
+  assert.ok(attribution);
+  assert.deepEqual(
+    nativeTargetedBatchLedgerAttribution(receipt, binding, entry),
+    attribution,
+  );
+  assert.equal(
+    nativeTargetedBatchLedgerAttribution(reviewCredential, binding, entry),
+    null,
+  );
+  for (const value of [
+    { ...entry, size: 3 },
+    { ...entry, target: { ...target, tmdbId: 999 } },
+    { ...entry, position: 2 },
+    { ...entry, planDigest: "b".repeat(64) },
+  ])
+    assert.equal(
+      nativeTargetedBatchLedgerAttribution(child, binding, value),
+      null,
+    );
+  f.sql((db) =>
+    assert.equal(
+      checkProductionNativeTargetedBatchAuthority(child, db, binding, start),
+      true,
+    ),
+  );
+  const { parseCommandLedgerRequest, runCommandLedgerUnderLease } =
+    await import("../src/arr-command-ledger.mjs");
+  const run = (action, value, authority) =>
+    runCommandLedgerUnderLease(
+      f.file,
+      parseCommandLedgerRequest(action, "owner", value),
+      undefined,
+      authority,
+    );
+  const input = {
+    sourceId: sourceB,
+    operationId: childId,
+    operation: "targeted-search",
+    channel: "mcp",
+    target,
+    batch: { reference: group, position, size },
+  };
+  const id = { sourceId: sourceB, operationId: childId };
+  const singleton = store.nativeCommandAuthority(
+    chatgpt,
+    "batch",
+    "owner",
+    sourceB,
+    "targeted-search",
+    expires,
+    signal,
+  );
+  assert.ok(singleton);
+  for (const wrong of [reviewCredential, receipt, foreign, singleton])
+    assert.equal(run("reserve", input, wrong).state, "not-visible");
+  assert.equal(
+    run(
+      "preflight",
+      {
+        sourceId: sourceB,
+        targets: [target, { kind: "film", movieId: 12, tmdbId: 124 }],
+      },
+      reviewCredential,
+    ).state,
+    "preflight",
+  );
+  assert.equal(
+    run(
+      "preflight",
+      { sourceId: sourceB, targets: [{ ...target, tmdbId: 999 }] },
+      child,
+    ).state,
+    "not-visible",
+  );
+  assert.equal(
+    run("reserve", { ...input, channel: "web" }, child).state,
+    "not-visible",
+  );
+  assert.equal(
+    run("reserve", { ...input, target: { ...target, tmdbId: 999 } }, child)
+      .state,
+    "not-visible",
+  );
+  assert.equal(run("reserve", input, child).state, "recorded");
+  assert.equal(run("read", id, receipt).state, "visible");
+  assert.equal(run("read", id).state, "visible");
+  for (const wrong of [
+    undefined,
+    singleton,
+    reviewCredential,
+    receipt,
+    foreign,
+  ])
+    assert.equal(run("claim", id, wrong).state, "not-visible");
+  const secondTarget = { kind: "film", movieId: 12, tmdbId: 124 };
+  const secondBytes = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "arrpilot-targeted-search-batch-v1",
+        group,
+        sourceB,
+        1,
+        JSON.stringify(["film", 12, 124]),
+      ]),
+    )
+    .digest()
+    .subarray(0, 16);
+  secondBytes[6] = (secondBytes[6] & 15) | 64;
+  secondBytes[8] = (secondBytes[8] & 63) | 128;
+  const h2 = secondBytes.toString("hex"),
+    secondId = `${h2.slice(0, 8)}-${h2.slice(8, 12)}-${h2.slice(12, 16)}-${h2.slice(16, 20)}-${h2.slice(20)}`;
+  const secondContext = {
+    ...context,
+    position: 2,
+    childId: secondId,
+    target: secondTarget,
+  };
+  const second = {
+    ...input,
+    operationId: secondId,
+    target: secondTarget,
+    batch: { reference: group, position: 2, size },
+  };
+  assert.equal(
+    run("reserve", { ...second, channel: "web" }).state,
+    "not-visible",
+  );
+  assert.throws(
+    () => run("reserve", second, mint("foreign-batch", secondContext)),
+    /COMMAND_LEDGER_NATIVE_ATTRIBUTION/,
+  );
+  assert.throws(
+    () =>
+      run(
+        "reserve",
+        second,
+        mint("batch", { ...secondContext, planDigest: "c".repeat(64) }),
+      ),
+    /COMMAND_LEDGER_NATIVE_ATTRIBUTION/,
+  );
+  assert.equal(
+    run("reserve", second, mint("batch", secondContext)).state,
+    "recorded",
+  );
+  const claim = run("claim", id, child);
+  assert.equal(claim.state, "claimed");
+  assert.equal(
+    run("admit-dispatch", { ...id, claimId: claim.claimId }, child).state,
+    "admitted",
+  );
+  assert.equal(await store.revokeGrant(chatgpt, "batch", "owner"), true);
+  assert.equal(
+    run(
+      "settle",
+      {
+        ...id,
+        claimId: claim.claimId,
+        outcome: "accepted",
+        nativeCommandId: 1,
+      },
+      receipt,
+    ).state,
+    "not-visible",
+  );
+  assert.equal(run("read", id).receipt.state, "dispatching");
+  assert.equal(
+    run(
+      "settle",
+      {
+        ...id,
+        claimId: claim.claimId,
+        outcome: "accepted",
+        nativeCommandId: 1,
+      },
+      child,
+    ).state,
+    "not-visible",
+  );
+  assert.equal(run("read", id).receipt.state, "outcome-unknown");
+  f.sql((db) =>
+    assert.equal(
+      checkProductionNativeTargetedBatchAuthority(child, db, binding, start),
+      false,
+    ),
+  );
+  assert.deepEqual(
+    nativeTargetedBatchLedgerAttribution(receipt, binding, entry),
+    attribution,
+  );
+  assert.equal(mint("batch", context), null);
+});

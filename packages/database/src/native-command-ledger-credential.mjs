@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
+import { hasNativeTargetedBatchAttribution } from "./native-targeted-batch-ledger-credential.mjs";
 import {
   checkProductionNativeCommandAuthority,
   isProductionNativeCommandAuthority,
@@ -73,7 +74,8 @@ export function matchesNativeCommandLedgerCredential(db, credential, row) {
       "SELECT binding_revision AS revision,grant_stamp AS stamp,intent_mac AS mac FROM oauth_prod_native_command_intents WHERE intent_id=?",
     )
     .get(row.id);
-  if (credential === undefined) return !saved;
+  if (credential === undefined)
+    return !saved && !hasNativeTargetedBatchAttribution(db, row);
   if (
     !isProductionNativeCommandAuthority(credential) ||
     !singleton(row) ||

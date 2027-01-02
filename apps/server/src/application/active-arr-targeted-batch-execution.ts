@@ -1,7 +1,12 @@
 import { customCommandWebProof } from "./custom-web-action-policy.js";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import type { CommandTarget } from "@arrpilot/database";
+import type {
+  CommandTarget,
+  NativeTargetedBatchContext,
+  ProductionNativeTargetedBatchAuthority,
+} from "@arrpilot/database";
+import { nativeCommandAccess } from "./native-command-access.js";
 import type { createTargetedSearchExecution } from "./active-arr-targeted-search-execution.js";
 import type { createPrivateRead } from "./private-arr-draft-inspection.js";
 import { createActiveArrTargetedSearchAttempt } from "./active-arr-targeted-search-attempt.js";
@@ -17,6 +22,12 @@ import { privateCommandReceipt } from "./private-command-journal.js";
 type Options = Parameters<typeof createTargetedSearchExecution>[0];
 type Permission = Parameters<ReturnType<typeof createPrivateRead>>[2];
 type Attempt = ReturnType<typeof createActiveArrTargetedSearchAttempt>;
+type NativeBatchDispatch = Readonly<{
+  mintChild: (
+    context: NativeTargetedBatchContext,
+  ) => Promise<ProductionNativeTargetedBatchAuthority | null>;
+  expectedPlanDigest: string;
+}>;
 export const targetedBatchExecuteQuery = privateWantedInput.refine(
   (q) =>
     q.mode === "missing" &&
@@ -86,6 +97,34 @@ export function targetedBatchChildId(
     h.slice(20)
   );
 }
+export function nativeTargetedBatchPlanDigest(
+  actor: string,
+  binding: { id: string; revision: string; writeEpoch: string },
+  ref: string,
+  items: readonly {
+    target: CommandTarget;
+    qualityProfileId: number | null;
+    lastSearchAt: string | null;
+  }[],
+) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        "arrpilot-native-targeted-batch-plan-v1",
+        actor,
+        binding.id,
+        binding.revision,
+        binding.writeEpoch,
+        ref,
+        items.map((x) => [
+          wantedTargetKey(x.target),
+          x.qualityProfileId,
+          x.lastSearchAt,
+        ]),
+      ]),
+    )
+    .digest("hex");
+}
 /** Internal batch composition. Each target has to pass a new singleton
  * observation before its durable reservation and again after admission.
  * No arbitrary native command or automatic resumption is possible. */
@@ -105,6 +144,7 @@ export function createTargetedSearchBatchExecution(
     raw: unknown,
     channel: "web" | "mcp",
     permission: Permission,
+    nativeBatch?: NativeBatchDispatch,
   ) => {
     const denied = { state: "not-submitted" } as const;
     const parsed = targetedBatchExecuteQuery.safeParse(raw);
@@ -118,6 +158,22 @@ export function createTargetedSearchBatchExecution(
     const query = parsed.data,
       targets = parsed.data.selection,
       ref = parsed.data.targetedSearch.preparationRef;
+    const access = nativeCommandAccess(
+      store,
+      permission.productionCommandAuthority,
+    );
+    if (permission.productionCommandAuthority !== undefined) {
+      if (
+        !nativeBatch ||
+        channel !== "mcp" ||
+        permission.customRead ||
+        !access?.hasBinding ||
+        access.context?.stage !== "review" ||
+        access.identity.actor !== actor ||
+        access.identity.source !== query.source
+      )
+        return denied;
+    } else if (nativeBatch) return denied;
     const custom = customCommandWebProof(
       permission.customRead,
       channel,
@@ -127,10 +183,16 @@ export function createTargetedSearchBatchExecution(
     const pin = approval.find(query.source);
     if (!pin) return denied;
     const digest = Buffer.from(pin.keySha256, "hex");
-    const deadline = clock() + 18000;
+    // Keep the existing interactive Web budget. Production MCP groups must
+    // also admit each child under a live OAuth credential, durable SQLite
+    // reservation and fresh TLS evidence. Use the same bounded minute-scale
+    // aggregate budget as other MCP groups, without extending any native
+    // call, per-child authorization, quota, or unconfirmed receipt boundary.
+    const budget = nativeBatch ? 60000 : 18000;
+    const deadline = clock() + budget;
     const signal = AbortSignal.any([
       permission.signal,
-      AbortSignal.timeout(18000),
+      AbortSignal.timeout(budget),
     ]);
     const entries: Entry[] = targets.map((target, index) => ({
       target,
@@ -148,15 +210,25 @@ export function createTargetedSearchBatchExecution(
     let admittedGroup = false;
     try {
       const currentBinding = () =>
-        store.readActiveArrWriteBinding(
-          actor,
-          query.source,
-          pin.baseUrl,
-          pin.address,
-          digest,
-          openEnvelope,
-          ...(custom ? ([custom] as const) : []),
-        );
+        access
+          ? access.binding(
+              actor,
+              query.source,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              "targeted-search",
+              openEnvelope,
+            )
+          : store.readActiveArrWriteBinding(
+              actor,
+              query.source,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              openEnvelope,
+              ...(custom ? ([custom] as const) : []),
+            );
       if (signal.aborted || !(await permission.stillSignedIn())) return denied;
       const binding = await currentBinding();
       if (!binding || binding.id !== query.source) return denied;
@@ -215,6 +287,14 @@ export function createTargetedSearchBatchExecution(
         !(await guard())
       )
         return denied;
+      const planDigest = nativeTargetedBatchPlanDigest(
+        actor,
+        binding,
+        ref,
+        initial.items,
+      );
+      if (nativeBatch && nativeBatch.expectedPlanDigest !== planDigest)
+        return denied;
       admittedGroup = true;
       for (let i = 0; i < entries.length; i++) {
         const e = entries[i]!,
@@ -246,6 +326,19 @@ export function createTargetedSearchBatchExecution(
         }
         // Mark uncertain before entering the durable adapter so an exception
         // or lost response can never masquerade as an unsubmitted command.
+        const child = nativeBatch
+          ? await nativeBatch.mintChild({
+              stage: "child",
+              batchRef: ref,
+              planDigest,
+              childId: e.operationId,
+              position: i + 1,
+              size: entries.length,
+              target: e.target,
+            })
+          : undefined;
+        if (nativeBatch && !child) break;
+        if (!(await guard())) break;
         e.outcome = "outcome-unknown";
         const r = await dispatchTargeted(
           actor,
@@ -262,6 +355,7 @@ export function createTargetedSearchBatchExecution(
             signal,
             stillAuthorized: guard,
             ...(custom ? { customCommand: custom } : {}),
+            ...(child ? { productionAuthority: child } : {}),
             beforeDispatch: async () => {
               if (!(await guard())) return false;
               const p = await readPlan(q),

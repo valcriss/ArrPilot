@@ -59,6 +59,7 @@ export const productionOAuthSeriesAdditionBulkScope = "series:bulk";
 export const productionOAuthSeriesPolicyScope = "series:policy";
 export const productionOAuthSeasonPolicyScope = "season:policy";
 export const productionOAuthMonitoringModeScope = "monitoring:mode";
+export const productionOAuthTargetedSearchBulkScope = "downloads:bulk";
 
 // Canonical order keeps every previously persisted scope set byte-identical.
 const productionOAuthWriteScopes = Object.freeze([
@@ -74,8 +75,9 @@ const productionOAuthWriteScopes = Object.freeze([
   productionOAuthSeriesPolicyScope,
   productionOAuthSeasonPolicyScope,
   productionOAuthMonitoringModeScope,
+  productionOAuthTargetedSearchBulkScope,
 ]);
-// Bound by the closed finite vocabulary (343 characters), not arbitrary
+// Bound by the closed finite vocabulary (358 characters), not arbitrary
 // expansion of input length. Historical read-only parser remains unchanged.
 const maxProductionGrantScopeLength = [
   ...productionOAuthReadScopes,
@@ -93,6 +95,7 @@ export function parseProductionOAuthGrantScopes(
   enableAdditionBulk = false,
   enablePolicyWrite = false,
   enableModeWrite = false,
+  enableTargetedSearchBulk = false,
 ) {
   const read = parseProductionOAuthReadScopes(value);
   if (read) return read;
@@ -115,7 +118,8 @@ export function parseProductionOAuthGrantScopes(
     seriesBulk = set.has(productionOAuthSeriesAdditionBulkScope),
     seriesPolicy = set.has(productionOAuthSeriesPolicyScope),
     seasonPolicy = set.has(productionOAuthSeasonPolicyScope),
-    monitoringMode = set.has(productionOAuthMonitoringModeScope);
+    monitoringMode = set.has(productionOAuthMonitoringModeScope),
+    targetedBulk = set.has(productionOAuthTargetedSearchBulkScope);
   if (
     set.size !== parts.length ||
     (!preference &&
@@ -129,7 +133,8 @@ export function parseProductionOAuthGrantScopes(
       !seriesBulk &&
       !seriesPolicy &&
       !seasonPolicy &&
-      !monitoringMode) ||
+      !monitoringMode &&
+      !targetedBulk) ||
     !set.has("library:read") ||
     (preference && (!enablePreferenceWrite || !set.has("preferences:read"))) ||
     (monitoring && !enableMonitoringWrite) ||
@@ -150,6 +155,8 @@ export function parseProductionOAuthGrantScopes(
     ((seriesPolicy || seasonPolicy) && !enablePolicyWrite) ||
     (monitoringMode &&
       (!enableModeWrite || !enableMonitoringWrite || !monitoring)) ||
+    (targetedBulk &&
+      (!enableTargetedSearchBulk || !enableTargetedSearchWrite || !targeted)) ||
     parts.some(
       (scope) =>
         !productionOAuthReadScopes.includes(scope) &&
@@ -182,6 +189,7 @@ export function productionOAuthGrantScopeSubset(
   enableAdditionBulk = false,
   enablePolicyWrite = false,
   enableModeWrite = false,
+  enableTargetedSearchBulk = false,
 ) {
   const r = parseProductionOAuthGrantScopes(
     requested,
@@ -194,6 +202,7 @@ export function productionOAuthGrantScopeSubset(
     enableAdditionBulk,
     enablePolicyWrite,
     enableModeWrite,
+    enableTargetedSearchBulk,
   );
   const a = parseProductionOAuthGrantScopes(
     approved,
@@ -206,6 +215,7 @@ export function productionOAuthGrantScopeSubset(
     enableAdditionBulk,
     enablePolicyWrite,
     enableModeWrite,
+    enableTargetedSearchBulk,
   );
   return !!r && !!a && r.every((scope) => a.includes(scope));
 }
