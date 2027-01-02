@@ -1814,6 +1814,52 @@ export function assertDatabaseSchema(databasePath) {
     db.prepare(
       "SELECT goal_id,selection_digest FROM library_production_quality_goal_group_consents LIMIT 0",
     );
+    const productionNamedGoalStatement = manifest
+      .get("20270102193000_production_quality_goal_named_schedule")
+      ?.sql.split(/\n(?=CREATE |COMMIT;)/u)
+      .find((part) =>
+        part.startsWith(
+          "CREATE TABLE library_production_quality_goal_named_consents ",
+        ),
+      );
+    requireSchema(
+      productionNamedGoalStatement &&
+        table.get("library_production_quality_goal_named_consents") &&
+        db
+          .prepare(
+            "SELECT sql FROM sqlite_schema WHERE name='library_production_quality_goal_named_consents' AND type='table'",
+          )
+          .get()
+          ?.sql?.trim() ===
+          productionNamedGoalStatement.trim().replace(/;$/u, ""),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT goal_id,reference_kind,selection_digest FROM library_production_quality_goal_named_consents LIMIT 0",
+    );
+    const productionAggregateGoalStatement = manifest
+      .get("20270102212000_production_quality_goal_aggregate_schedule")
+      ?.sql.split(/\n(?=CREATE |COMMIT;)/u)
+      .find((part) =>
+        part.startsWith(
+          "CREATE TABLE library_production_quality_goal_aggregate_consents ",
+        ),
+      );
+    requireSchema(
+      productionAggregateGoalStatement &&
+        table.get("library_production_quality_goal_aggregate_consents") &&
+        db
+          .prepare(
+            "SELECT sql FROM sqlite_schema WHERE name='library_production_quality_goal_aggregate_consents' AND type='table'",
+          )
+          .get()
+          ?.sql?.trim() ===
+          productionAggregateGoalStatement.trim().replace(/;$/u, ""),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT goal_id,reference_kind,selection_digest FROM library_production_quality_goal_aggregate_consents LIMIT 0",
+    );
     const qualityScheduleClaimIndex = db
       .prepare(
         "SELECT sql FROM sqlite_schema WHERE type='index' AND name='library_quality_goal_schedules_single_claim_idx' AND tbl_name='library_quality_goal_schedules'",

@@ -1,3 +1,11 @@
+import {
+  qualityGoalGroupReference,
+  isProductionSonarrSeriesSelection,
+  isProductionSonarrAggregateReference,
+  isProductionSonarrAggregateSelection,
+  isProductionRadarrNamedReference,
+  isProductionRadarrNamedSelection,
+} from "./private-quality-goal-group.js";
 import { episodeMonitoringPrepareQuery } from "./monitoring-prepare-contract.js";
 import {
   movieMonitoringBatchInput,
@@ -496,6 +504,8 @@ export function admitsProductionSourceAction(
   nativePolicyMonitoringEnabled = false,
   schedulerEnabled = false,
   qualityGoalSchedulerEnabled = false,
+  qualityGoalSeriesEnabled = false,
+  qualityGoalFilmReferencesEnabled = false,
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const value = input as Record<string, unknown>;
@@ -503,6 +513,10 @@ export function admitsProductionSourceAction(
     return !review && schedulerEnabled && nativeTargetedSearchEnabled;
   if (classifyProductionGoalSchedule(input))
     return !review && qualityGoalSchedulerEnabled;
+  if (value.action === "quality-goal-preview-group")
+    return (
+      !review && (qualityGoalSeriesEnabled || qualityGoalFilmReferencesEnabled)
+    );
   const grab = classifyProductionReleaseGrab(input);
   if (grab)
     return (
@@ -562,6 +576,9 @@ export function productionSourceSelectorsAdmitted(
   input: unknown,
   approved: (id: string) => boolean,
   qualityGoalGroupsEnabled = false,
+  qualityGoalSeriesEnabled = false,
+  qualityGoalFilmReferencesEnabled = false,
+  qualityGoalSeriesAggregatesEnabled = false,
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const root = input as Record<string, unknown>;
@@ -597,9 +614,43 @@ export function productionSourceSelectorsAdmitted(
   )
     return false;
   const query = root.query as Record<string, unknown>;
+  if (root.action === "quality-goal-preview-group") {
+    const r = qualityGoalGroupReference.safeParse(query);
+    return (
+      r.success &&
+      (r.data.kind === "sonarr-series"
+        ? qualityGoalSeriesEnabled && allowed(r.data.source)
+        : isProductionSonarrAggregateReference(r.data)
+          ? qualityGoalSeriesEnabled &&
+            qualityGoalSeriesAggregatesEnabled &&
+            allowed(r.data.source)
+          : qualityGoalFilmReferencesEnabled &&
+            isProductionRadarrNamedReference(r.data) &&
+            allowed(r.data.source))
+    );
+  }
   if (root.action === "quality-goal-create") {
+    if (Object.hasOwn(query, "group")) {
+      const r = qualityGoalGroupReference.safeParse(query.group);
+      return (
+        r.success &&
+        selectors(query) &&
+        (r.data.kind === "sonarr-series"
+          ? qualityGoalSeriesEnabled &&
+            allowed(r.data.source) &&
+            isProductionSonarrSeriesSelection(query.group, query.targets)
+          : isProductionSonarrAggregateReference(r.data)
+            ? qualityGoalSeriesEnabled &&
+              qualityGoalSeriesAggregatesEnabled &&
+              allowed(r.data.source) &&
+              isProductionSonarrAggregateSelection(query.group, query.targets)
+            : qualityGoalFilmReferencesEnabled &&
+              isProductionRadarrNamedReference(r.data) &&
+              allowed(r.data.source) &&
+              isProductionRadarrNamedSelection(query.group, query.targets))
+      );
+    }
     if (
-      Object.hasOwn(query, "group") ||
       !Array.isArray(query.targets) ||
       query.targets.length < 1 ||
       query.targets.length > (qualityGoalGroupsEnabled ? 10 : 1)

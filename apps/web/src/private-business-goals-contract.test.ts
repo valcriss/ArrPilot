@@ -6,6 +6,12 @@ import {
   parseGoalManage,
   parseGoalVisible,
   parseGoalSchedule,
+  parseSeriesGoal,
+  parseSeriesGoalPreview,
+  parseSeriesGoalList,
+  parseSeriesGoalVisible,
+  parseNamedFilmPreview,
+  parseNamedFilmCollections,
 } from "./private-business-goals-contract";
 const source = "arr-11111111-1111-4111-8111-111111111111",
   id = "44444444-4444-4444-8444-444444444444";
@@ -199,4 +205,260 @@ test("bounded explicit group parser rejects foreign groups and false progress to
       10,
     ),
   ).toBeNull();
+});
+
+test("named series preview and goal require exact source, series identity and complete distinct positions", () => {
+  const reference = {
+    kind: "sonarr-series" as const,
+    source,
+    seriesId: 7,
+    tvdbId: 42000,
+  };
+  const targets = [1, 2].map((n) => ({
+    source,
+    target: {
+      kind: "episode",
+      seriesId: 7,
+      episodeId: 90 + n,
+      seasonNumber: 1,
+      episodeNumber: n,
+    },
+  }));
+  const wrap = (result: unknown) => ({ state: "quality-goal", result });
+  const preview = { state: "observed", reference, targets, knownCount: 2 };
+  expect(parseSeriesGoalPreview(wrap(preview), reference)).toEqual({
+    reference,
+    targets,
+  });
+  for (const row of [
+    { ...preview, knownCount: 3 },
+    { ...preview, reference: { ...reference, tvdbId: 999 } },
+    { ...preview, targets: [targets[0], targets[0]] },
+    { ...preview, targets: [targets[0], { ...targets[1], source: "foreign" }] },
+    {
+      ...preview,
+      targets: [
+        targets[0],
+        { ...targets[1], target: { ...targets[1]!.target, seriesId: 8 } },
+      ],
+    },
+  ])
+    expect(parseSeriesGoalPreview(wrap(row), reference)).toBeNull();
+  const series = {
+    ...goal,
+    targets,
+    group: {
+      reference,
+      state: "reviewed",
+      checkedAtMs: Date.parse(goal.createdAt),
+    },
+  };
+  expect(parseGoal(series, source, 10)).toBeNull();
+  expect(parseSeriesGoal(series, source)).toMatchObject({ id, targets });
+  expect(
+    parseSeriesGoalVisible(
+      wrap({ state: "visible", goal: series }),
+      source,
+      id,
+      1,
+    )?.id,
+  ).toBe(id);
+  expect(
+    parseSeriesGoalList(
+      wrap({
+        state: "listed",
+        page: 1,
+        total: 1,
+        canEdit: true,
+        goals: [series],
+      }),
+      source,
+      1,
+    )?.total,
+  ).toBe(1);
+  expect(parseSeriesGoal(series, "foreign")).toBeNull();
+  expect(
+    parseSeriesGoal({ ...series, recommendation: "observed-met" }, source),
+  ).toBeNull();
+  expect(
+    parseSeriesGoal(
+      { ...series, group: { ...series.group, state: "review-required" } },
+      source,
+    ),
+  ).toBeNull();
+  expect(
+    parseSeriesGoal(
+      {
+        ...series,
+        group: { ...series.group, state: "review-required" },
+        recommendation: "review-membership",
+      },
+      source,
+    )?.recommendation,
+  ).toBe("review-membership");
+});
+
+test("named Radarr film goal parser is opt-in and rejects changed identity or duplicate membership", () => {
+  const reference = {
+      kind: "radarr-collection" as const,
+      source,
+      collectionId: 7,
+      tmdbId: 42000,
+    },
+    targets = [1, 2].map((n) => ({
+      source,
+      target: { kind: "film", movieId: n, tmdbId: n + 100 },
+    }));
+  const wrap = (result: unknown) => ({ state: "quality-goal", result });
+  const preview = { state: "observed", reference, targets, knownCount: 2 };
+  expect(parseNamedFilmPreview(wrap(preview), reference)).toEqual({
+    reference,
+    targets,
+  });
+  expect(
+    parseNamedFilmPreview(
+      wrap({ ...preview, reference: { ...reference, collectionId: 8 } }),
+      reference,
+    ),
+  ).toBeNull();
+  expect(
+    parseNamedFilmPreview(
+      wrap({ ...preview, targets: [targets[0], targets[0]] }),
+      reference,
+    ),
+  ).toBeNull();
+  const named = {
+    ...goal,
+    targets,
+    group: {
+      reference,
+      state: "reviewed",
+      checkedAtMs: Date.parse(goal.createdAt),
+    },
+  };
+  expect(parseGoal(named, source, 10)).toBeNull();
+  expect(parseGoal(named, source, 1, true)).toMatchObject({
+    group: { reference },
+    targets,
+  });
+  expect(
+    parseGoal(
+      { ...named, group: { ...named.group, state: "review-required" } },
+      source,
+      1,
+      true,
+    ),
+  ).toBeNull();
+  expect(
+    parseGoal(
+      {
+        ...named,
+        group: { ...named.group, state: "review-required" },
+        recommendation: "review-membership",
+      },
+      source,
+      1,
+      true,
+    ),
+  ).toMatchObject({ recommendation: "review-membership" });
+  const list = {
+    state: "known",
+    source,
+    observedAtMs: 1,
+    version: "7.0.3.10918",
+    catalogueScope: "known-by-this-radarr",
+    fileEvidence: "not-checked",
+    collections: [
+      {
+        nativeId: 7,
+        tmdbId: 42000,
+        title: "Fixture collection",
+        monitored: false,
+        searchOnAdd: false,
+        knownMemberCount: 2,
+        registeredCount: 2,
+        notRegisteredCount: 0,
+        excludedCount: 0,
+        metadataCompleteness: "not-established",
+      },
+    ],
+  };
+  expect(parseNamedFilmCollections(list, source)).toMatchObject([
+    { nativeId: 7, tmdbId: 42000, knownMemberCount: 2 },
+  ]);
+  expect(
+    parseNamedFilmCollections(
+      { ...list, collections: [...list.collections, ...list.collections] },
+      source,
+    ),
+  ).toBeNull();
+});
+
+test("aggregate series preview keeps exact complete manifest and distinct positions per series", () => {
+  const request = { kind: "sonarr-instance" as const, source };
+  const reference = {
+    ...request,
+    series: [
+      { seriesId: 7, tvdbId: 42000 },
+      { seriesId: 8, tvdbId: 42001 },
+      { seriesId: 9, tvdbId: 42002 },
+    ],
+  };
+  const targets = [7, 8].map((n) => ({
+    source,
+    target: {
+      kind: "episode",
+      seriesId: n,
+      episodeId: n + 90,
+      seasonNumber: 1,
+      episodeNumber: 1,
+    },
+  }));
+  const preview = { state: "observed", reference, targets, knownCount: 2 };
+  const wrap = (result: unknown) => ({ state: "quality-goal", result });
+  expect(parseSeriesGoalPreview(wrap(preview), request)).toEqual({
+    reference,
+    targets,
+  });
+  expect(
+    parseSeriesGoalPreview(wrap(preview), {
+      ...request,
+      series: [reference.series[0]!],
+    }),
+  ).toBeNull();
+  expect(
+    parseSeriesGoalPreview(
+      wrap({
+        ...preview,
+        reference: { ...reference, series: reference.series.slice().reverse() },
+      }),
+      request,
+    ),
+  ).toBeNull();
+  expect(
+    parseSeriesGoalPreview(
+      wrap({
+        ...preview,
+        targets: [
+          targets[0],
+          { ...targets[1], target: { ...targets[1]!.target, seriesId: 99 } },
+        ],
+      }),
+      request,
+    ),
+  ).toBeNull();
+  const row = {
+    ...goal,
+    targets,
+    group: {
+      reference,
+      state: "reviewed",
+      checkedAtMs: Date.parse(goal.createdAt),
+    },
+  };
+  expect(parseSeriesGoal(row, source)).toBeNull();
+  expect(parseSeriesGoal(row, source, true)).toMatchObject({
+    targets,
+    group: { reference },
+  });
 });

@@ -1059,3 +1059,172 @@ test("native series and season policy remains built-in administrator only until 
     ),
   ).not.toHaveProperty("nativePolicyMonitoring");
 });
+
+test("named schedule hints require separate type and scheduler options and built-in operator-qualified identity", () => {
+  const admin = { kind: "builtin", roleKey: "administrator" } as const;
+  const user = { kind: "builtin", roleKey: "user" } as const;
+  const observer = { kind: "builtin", roleKey: "observer" } as const;
+  const custom = {
+    kind: "custom",
+    roleKey: "custom:quality",
+    roleRevision: 1,
+    assignmentRevision: 1,
+    permissions: ["library:read", "quality:read", "preferences:write"],
+  } as const;
+  const caps = (
+    identity: Parameters<typeof projectProductionBusinessCapabilities>[0],
+    configured = true,
+    scheduler = true,
+    series = true,
+    films = false,
+    named = true,
+  ) =>
+    projectProductionBusinessCapabilities(
+      identity,
+      configured,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      scheduler,
+      false,
+      false,
+      series,
+      films,
+      named,
+    );
+  for (const identity of [admin, user]) {
+    expect(caps(identity)).toHaveProperty("qualityGoalNamedScheduler", true);
+    expect(caps(identity, true, true, false, true)).toHaveProperty(
+      "qualityGoalNamedScheduler",
+      true,
+    );
+    expect(caps(identity)).not.toHaveProperty("qualityGoalGroupScheduler");
+    expect(caps(identity, true, true, false, false)).not.toHaveProperty(
+      "qualityGoalNamedScheduler",
+    );
+    expect(caps(identity, true, false)).not.toHaveProperty(
+      "qualityGoalNamedScheduler",
+    );
+    expect(caps(identity, false)).not.toHaveProperty(
+      "qualityGoalNamedScheduler",
+    );
+    expect(caps(identity, true, true, true, false, false)).not.toHaveProperty(
+      "qualityGoalNamedScheduler",
+    );
+  }
+  expect(caps(observer)).not.toHaveProperty("qualityGoalNamedScheduler");
+  expect(caps(custom)).not.toHaveProperty("qualityGoalNamedScheduler");
+});
+
+test("aggregate series goal hints never appear for observers, custom roles or without singleton option", () => {
+  const admin = { kind: "builtin", roleKey: "administrator" } as const;
+  const user = { kind: "builtin", roleKey: "user" } as const;
+  const observer = { kind: "builtin", roleKey: "observer" } as const;
+  const custom = {
+    kind: "custom",
+    roleKey: "custom:quality",
+    roleRevision: 1,
+    assignmentRevision: 1,
+    permissions: ["library:read", "quality:read", "preferences:write"],
+  } as const;
+  const caps = (
+    role: Parameters<typeof projectProductionBusinessCapabilities>[0],
+    configured = true,
+    series = true,
+    aggregate = true,
+  ) =>
+    projectProductionBusinessCapabilities(
+      role,
+      configured,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      series,
+      false,
+      false,
+      aggregate,
+    );
+  for (const role of [admin, user]) {
+    expect(caps(role)).toHaveProperty("qualityGoalSeriesAggregates", true);
+    expect(caps(role, true, false)).not.toHaveProperty(
+      "qualityGoalSeriesAggregates",
+    );
+    expect(caps(role, true, true, false)).not.toHaveProperty(
+      "qualityGoalSeriesAggregates",
+    );
+    expect(caps(role, false)).not.toHaveProperty("qualityGoalSeriesAggregates");
+    expect(caps(role)).not.toHaveProperty("qualityGoalNamedScheduler");
+  }
+  expect(caps(observer)).not.toHaveProperty("qualityGoalSeriesAggregates");
+  expect(caps(custom)).not.toHaveProperty("qualityGoalSeriesAggregates");
+});
+
+test("aggregate schedule presentation is independently gated, and never grants observers or custom roles", () => {
+  const admin = { kind: "builtin", roleKey: "administrator" } as const;
+  const user = { kind: "builtin", roleKey: "user" } as const;
+  const observer = { kind: "builtin", roleKey: "observer" } as const;
+  const custom = {
+    kind: "custom",
+    roleKey: "custom:quality",
+    roleRevision: 1,
+    assignmentRevision: 1,
+    permissions: ["library:read", "quality:read", "preferences:write"],
+  } as const;
+  const caps = (
+    role: Parameters<typeof projectProductionBusinessCapabilities>[0],
+    manual = true,
+    named = true,
+    aggregateScheduler = true,
+  ) =>
+    projectProductionBusinessCapabilities(
+      role,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      named,
+      manual,
+      aggregateScheduler,
+    );
+  for (const role of [admin, user]) {
+    expect(caps(role)).toHaveProperty(
+      "qualityGoalSeriesAggregateScheduler",
+      true,
+    );
+    expect(caps(role, false)).not.toHaveProperty(
+      "qualityGoalSeriesAggregateScheduler",
+    );
+    expect(caps(role, true, false)).not.toHaveProperty(
+      "qualityGoalSeriesAggregateScheduler",
+    );
+    expect(caps(role, true, true, false)).not.toHaveProperty(
+      "qualityGoalSeriesAggregateScheduler",
+    );
+  }
+  expect(caps(observer)).not.toHaveProperty(
+    "qualityGoalSeriesAggregateScheduler",
+  );
+  expect(caps(custom)).not.toHaveProperty(
+    "qualityGoalSeriesAggregateScheduler",
+  );
+});

@@ -174,6 +174,8 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20270102145000_production_scheduler_consent",
           "20270102153500_production_quality_goal_schedule",
           "20270102174500_production_quality_goal_group_schedule",
+          "20270102193000_production_quality_goal_named_schedule",
+          "20270102212000_production_quality_goal_aggregate_schedule",
         ],
       );
       assert.deepEqual(readSettings(rerun), {
@@ -1799,6 +1801,165 @@ test("production group goal migration never enrolls a prior consent and enforces
       db
         .prepare(
           "SELECT count(*) AS n FROM library_production_quality_goal_group_consents",
+        )
+        .get().n,
+      0,
+    );
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("named production goal schedule migration never enrolls old schedules and enforces exact digest kind and cascade", async () => {
+  const sandbox = await mkdtemp(
+      join(tmpdir(), "arrpilot-production-named-goal-migration-"),
+    ),
+    file = join(sandbox, "fixture.db"),
+    root = new URL("../prisma/migrations/", import.meta.url),
+    name = "20270102193000_production_quality_goal_named_schedule";
+  const db = new DatabaseSync(file, { allowExtension: false });
+  try {
+    db.exec("PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL");
+    for (const n of readdirSync(root, { withFileTypes: true })
+      .filter((x) => x.isDirectory())
+      .map((x) => x.name)
+      .sort()
+      .filter((n) => n < name))
+      db.exec(readFileSync(new URL(n + "/migration.sql", root), "utf8"));
+    const goal = "00000000-0000-4000-8000-000000000001",
+      missing = "00000000-0000-4000-8000-000000000002";
+    db.exec(
+      "INSERT INTO user_accounts VALUES('fixture-owner','owner@fixture.invalid',1,'administrator',CURRENT_TIMESTAMP)",
+    );
+    db.prepare(
+      "INSERT INTO library_quality_goals VALUES(?,'fixture-owner','declared-file',NULL,'active',1,1,1)",
+    ).run(goal);
+    db.prepare(
+      "INSERT INTO library_quality_goal_schedules VALUES(?,1,1,1,'enabled','configured',86400001,NULL,NULL)",
+    ).run(goal);
+    db.prepare(
+      "INSERT INTO library_production_quality_goal_consents VALUES(?,1,1,1,'factor',1,?)",
+    ).run(goal, "a".repeat(32));
+    db.exec(readFileSync(new URL(name + "/migration.sql", root), "utf8"));
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_named_consents",
+        )
+        .get().n,
+      0,
+    );
+    const ins = db.prepare(
+      "INSERT INTO library_production_quality_goal_named_consents VALUES(?,?,?)",
+    );
+    assert.throws(
+      () => ins.run(goal, "mixed-personal-list", "b".repeat(64)),
+      /CHECK constraint failed/,
+    );
+    assert.throws(
+      () => ins.run(goal, "radarr-collection", "invalid"),
+      /CHECK constraint failed/,
+    );
+    assert.throws(
+      () => ins.run(missing, "radarr-collection", "b".repeat(64)),
+      /FOREIGN KEY constraint failed/,
+    );
+    assert.equal(ins.run(goal, "radarr-collection", "b".repeat(64)).changes, 1);
+    db.prepare(
+      "DELETE FROM library_production_quality_goal_consents WHERE goal_id=?",
+    ).run(goal);
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_named_consents",
+        )
+        .get().n,
+      0,
+    );
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("aggregate production goal schedule migration preserves named consent without enrolling existing aggregate goals", async () => {
+  const sandbox = await mkdtemp(
+      join(tmpdir(), "arrpilot-production-aggregate-goal-migration-"),
+    ),
+    file = join(sandbox, "fixture.db"),
+    root = new URL("../prisma/migrations/", import.meta.url),
+    name = "20270102212000_production_quality_goal_aggregate_schedule";
+  const db = new DatabaseSync(file, { allowExtension: false });
+  try {
+    db.exec("PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL");
+    for (const n of readdirSync(root, { withFileTypes: true })
+      .filter((x) => x.isDirectory())
+      .map((x) => x.name)
+      .sort()
+      .filter((n) => n < name))
+      db.exec(readFileSync(new URL(n + "/migration.sql", root), "utf8"));
+    const goal = "00000000-0000-4000-8000-000000000001",
+      missing = "00000000-0000-4000-8000-000000000002";
+    db.exec(
+      "INSERT INTO user_accounts VALUES('fixture-owner','owner@fixture.invalid',1,'administrator',CURRENT_TIMESTAMP)",
+    );
+    db.prepare(
+      "INSERT INTO library_quality_goals VALUES(?,'fixture-owner','declared-file',NULL,'active',1,1,1)",
+    ).run(goal);
+    db.prepare(
+      "INSERT INTO library_quality_goal_schedules VALUES(?,1,1,1,'enabled','configured',86400001,NULL,NULL)",
+    ).run(goal);
+    db.prepare(
+      "INSERT INTO library_production_quality_goal_consents VALUES(?,1,1,1,'factor',1,?)",
+    ).run(goal, "a".repeat(32));
+    db.prepare(
+      "INSERT INTO library_production_quality_goal_named_consents VALUES(?,?,?)",
+    ).run(goal, "sonarr-series", "c".repeat(64));
+    db.exec(readFileSync(new URL(name + "/migration.sql", root), "utf8"));
+    assert.deepEqual(
+      {
+        ...db
+          .prepare(
+            "SELECT reference_kind,selection_digest FROM library_production_quality_goal_named_consents WHERE goal_id=?",
+          )
+          .get(goal),
+      },
+      { reference_kind: "sonarr-series", selection_digest: "c".repeat(64) },
+    );
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_aggregate_consents",
+        )
+        .get().n,
+      0,
+    );
+    const ins = db.prepare(
+      "INSERT INTO library_production_quality_goal_aggregate_consents VALUES(?,?,?)",
+    );
+    assert.throws(
+      () => ins.run(goal, "mixed-personal-list", "b".repeat(64)),
+      /CHECK constraint failed/,
+    );
+    assert.throws(
+      () => ins.run(goal, "sonarr-instance", "invalid"),
+      /CHECK constraint failed/,
+    );
+    assert.throws(
+      () => ins.run(missing, "sonarr-instance", "b".repeat(64)),
+      /FOREIGN KEY constraint failed/,
+    );
+    assert.equal(ins.run(goal, "sonarr-instance", "b".repeat(64)).changes, 1);
+    db.prepare(
+      "DELETE FROM library_production_quality_goal_consents WHERE goal_id=?",
+    ).run(goal);
+    assert.equal(
+      db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_aggregate_consents",
         )
         .get().n,
       0,

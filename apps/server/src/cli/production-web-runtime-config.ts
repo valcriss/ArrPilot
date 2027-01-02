@@ -50,6 +50,11 @@ const supported = new Set([
   "ARRPILOT_PRODUCTION_SCHEDULER",
   "ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER",
   "ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUPS",
+  "ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES",
+  "ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES_AGGREGATES",
+  "ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES_AGGREGATE_SCHEDULER",
+  "ARRPILOT_PRODUCTION_QUALITY_GOAL_FILM_REFERENCES",
+  "ARRPILOT_PRODUCTION_QUALITY_GOAL_NAMED_SCHEDULER",
   "ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULER",
   "ARRPILOT_PRODUCTION_RELEASE_GRAB",
   "ARRPILOT_OAUTH_MANUAL_CLIENT_ID",
@@ -124,6 +129,14 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const scheduler = env.ARRPILOT_PRODUCTION_SCHEDULER;
   const goalScheduler = env.ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER;
   const goalGroups = env.ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUPS;
+  const goalSeries = env.ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES;
+  const goalSeriesAggregates =
+    env.ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES_AGGREGATES;
+  const goalSeriesAggregateScheduler =
+    env.ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES_AGGREGATE_SCHEDULER;
+  const goalFilmRefs = env.ARRPILOT_PRODUCTION_QUALITY_GOAL_FILM_REFERENCES;
+  const goalNamedScheduler =
+    env.ARRPILOT_PRODUCTION_QUALITY_GOAL_NAMED_SCHEDULER;
   const goalGroupScheduler =
     env.ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULER;
   const nativeReleaseGrab = env.ARRPILOT_PRODUCTION_RELEASE_GRAB;
@@ -215,6 +228,28 @@ export function readProductionWebRuntimeConfig(env: Env) {
     (goalScheduler === "1" && !approvalPath) ||
     (goalGroups !== undefined && goalGroups !== "0" && goalGroups !== "1") ||
     (goalGroups === "1" && !approvalPath) ||
+    (goalSeries !== undefined && goalSeries !== "0" && goalSeries !== "1") ||
+    (goalSeries === "1" && !approvalPath) ||
+    (goalSeriesAggregates !== undefined &&
+      goalSeriesAggregates !== "0" &&
+      goalSeriesAggregates !== "1") ||
+    (goalSeriesAggregates === "1" && (goalSeries !== "1" || !approvalPath)) ||
+    (goalFilmRefs !== undefined &&
+      goalFilmRefs !== "0" &&
+      goalFilmRefs !== "1") ||
+    (goalFilmRefs === "1" && !approvalPath) ||
+    (goalNamedScheduler !== undefined &&
+      goalNamedScheduler !== "0" &&
+      goalNamedScheduler !== "1") ||
+    (goalNamedScheduler === "1" &&
+      (goalScheduler !== "1" ||
+        !approvalPath ||
+        (goalSeries !== "1" && goalFilmRefs !== "1"))) ||
+    (goalSeriesAggregateScheduler !== undefined &&
+      goalSeriesAggregateScheduler !== "0" &&
+      goalSeriesAggregateScheduler !== "1") ||
+    (goalSeriesAggregateScheduler === "1" &&
+      (goalSeriesAggregates !== "1" || goalNamedScheduler !== "1")) ||
     (goalGroupScheduler !== undefined &&
       goalGroupScheduler !== "0" &&
       goalGroupScheduler !== "1") ||
@@ -328,6 +363,19 @@ export function readProductionWebRuntimeConfig(env: Env) {
       ? { qualityGoalGroupSchedulerEnabled: true as const }
       : {}),
     ...(goalGroups === "1" ? { qualityGoalGroupsEnabled: true as const } : {}),
+    ...(goalSeries === "1" ? { qualityGoalSeriesEnabled: true as const } : {}),
+    ...(goalSeriesAggregates === "1"
+      ? { qualityGoalSeriesAggregatesEnabled: true as const }
+      : {}),
+    ...(goalSeriesAggregateScheduler === "1"
+      ? { qualityGoalSeriesAggregateSchedulerEnabled: true as const }
+      : {}),
+    ...(goalNamedScheduler === "1"
+      ? { qualityGoalNamedSchedulerEnabled: true as const }
+      : {}),
+    ...(goalFilmRefs === "1"
+      ? { qualityGoalFilmReferencesEnabled: true as const }
+      : {}),
     ...(goalScheduler === "1"
       ? { qualityGoalSchedulerEnabled: true as const }
       : {}),

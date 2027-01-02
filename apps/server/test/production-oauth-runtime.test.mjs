@@ -97,9 +97,14 @@ const targetedBatchQualification =
 const targetedBatchLostResponse =
   targetedBatchQualification &&
   process.env.ARRPILOT_PRODUCTION_TARGETED_BATCH_LOST_RESPONSE === "1";
-const goalGroupScheduleQualification =
+const explicitGoalGroupScheduleQualification =
   process.env.ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULE_QUALIFICATION ===
   "1";
+const namedGoalScheduleQualification =
+  process.env.ARRPILOT_PRODUCTION_QUALITY_GOAL_NAMED_SCHEDULE_QUALIFICATION ===
+  "1";
+const goalGroupScheduleQualification =
+  explicitGoalGroupScheduleQualification || namedGoalScheduleQualification;
 const goalGroupQualification =
   goalGroupScheduleQualification ||
   process.env.ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_QUALIFICATION === "1";
@@ -276,6 +281,7 @@ test(
     const batchCommands = new Map();
     let commandAt = 0;
     let goalFilePresent = false;
+    let namedMembershipChanged = false;
     const addedMovies = new Map();
     let secondMovieMonitored = true;
     let movieMonitored = true,
@@ -500,6 +506,44 @@ test(
           );
         if (req.url === "/private/api/v3/rootfolder")
           return res.end(JSON.stringify([{ id: 21, path: "/synthetic/root" }]));
+        if (
+          namedGoalScheduleQualification &&
+          [
+            "/private/api/v3/collection",
+            "/private/api/v3/collection?tmdbId=777",
+          ].includes(req.url)
+        )
+          return res.end(
+            JSON.stringify([
+              {
+                id: 3,
+                tmdbId: 777,
+                title: "Synthetic collection",
+                monitored: false,
+                searchOnAdd: false,
+                movies: [
+                  {
+                    tmdbId: 12345,
+                    title: "Synthetic private HTTP title",
+                    year: 2025,
+                    isExisting: true,
+                    isExcluded: false,
+                  },
+                  ...(!namedMembershipChanged
+                    ? [
+                        {
+                          tmdbId: 12348,
+                          title: "Second synthetic title",
+                          year: 2025,
+                          isExisting: true,
+                          isExcluded: false,
+                        },
+                      ]
+                    : []),
+                ],
+              },
+            ]),
+          );
         if (req.url === "/private/api/v3/collection")
           return res.end(JSON.stringify([]));
         if (req.url === "/private/api/v3/movie/lookup?term=tmdb%3A12345")
@@ -557,7 +601,9 @@ test(
         )
           return res.end(JSON.stringify([]));
         if (
-          (nativeMonitoringGroupQualification || targetedBatchQualification) &&
+          (nativeMonitoringGroupQualification ||
+            targetedBatchQualification ||
+            namedGoalScheduleQualification) &&
           req.url === "/private/api/v3/movie?tmdbId=12348"
         )
           return res.end(
@@ -586,7 +632,8 @@ test(
                 title: "Synthetic private HTTP title",
                 year: 2025,
                 monitored: movieMonitored,
-                ...(nativeMonitoringQualification
+                ...(nativeMonitoringQualification ||
+                namedGoalScheduleQualification
                   ? {
                       qualityProfileId: 11,
                       minimumAvailability: "released",
@@ -1179,13 +1226,27 @@ test(
             nativeAdditionTls ||
             nativeCommandQualification) &&
           body?.method === "tools/call";
-        req.setTimeout(nativeOperation ? 100000 : 8000, () =>
-          req.destroy(
-            new Error(
-              "fixture deadline: " +
-                (nativeOperation ? body.params?.name : path.split("?")[0]),
+        // Named membership checks observe the complete reference before and
+        // after its individually bounded registrations. Only this fixture's
+        // outer Web client deadline is widened; runtime limits are unchanged.
+        const namedGoalOperation =
+          namedGoalScheduleQualification &&
+          path === "/api/v1/local/active-arr-connections" &&
+          typeof body?.action === "string" &&
+          body.action.startsWith("quality-goal-");
+        req.setTimeout(
+          nativeOperation ? 100000 : namedGoalOperation ? 60000 : 8000,
+          () =>
+            req.destroy(
+              new Error(
+                "fixture deadline: " +
+                  (nativeOperation
+                    ? body.params?.name
+                    : namedGoalOperation
+                      ? body.action
+                      : path.split("?")[0]),
+              ),
             ),
-          ),
         );
         req.on("error", reject);
         req.end(payload);
@@ -1207,11 +1268,17 @@ test(
       ...(goalScheduleQualification || goalGroupScheduleQualification
         ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER: "1" }
         : {}),
-      ...(goalGroupQualification
+      ...(goalGroupQualification && !namedGoalScheduleQualification
         ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUPS: "1" }
         : {}),
-      ...(goalGroupScheduleQualification
+      ...(explicitGoalGroupScheduleQualification
         ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULER: "1" }
+        : {}),
+      ...(namedGoalScheduleQualification
+        ? {
+            ARRPILOT_PRODUCTION_QUALITY_GOAL_FILM_REFERENCES: "1",
+            ARRPILOT_PRODUCTION_QUALITY_GOAL_NAMED_SCHEDULER: "1",
+          }
         : {}),
       ...(targetedQualification
         ? {
@@ -1432,14 +1499,21 @@ test(
         const context = await send(path);
         assert.equal(context.status, 200);
         const info = JSON.parse(context.body);
-        assert.equal(info.capabilities.qualityGoalGroups, true);
+        assert.equal(
+          info.capabilities.qualityGoalGroups,
+          namedGoalScheduleQualification ? undefined : true,
+        );
+        assert.equal(
+          info.capabilities.qualityGoalNamedScheduler,
+          namedGoalScheduleQualification ? true : undefined,
+        );
         assert.equal(
           info.capabilities.qualityGoalScheduler,
           goalGroupScheduleQualification ? true : undefined,
         );
         assert.equal(
           info.capabilities.qualityGoalGroupScheduler,
-          goalGroupScheduleQualification ? true : undefined,
+          explicitGoalGroupScheduleQualification ? true : undefined,
         );
         const goal = async (action, query) => {
           const response = await send(path, {
@@ -1454,26 +1528,53 @@ test(
           target: { kind: "film", movieId, tmdbId },
         });
         const targets = [target(42, 12345), target(43, 12348)];
+        const group = {
+          kind: "radarr-collection",
+          source,
+          collectionId: 3,
+          tmdbId: 777,
+        };
+        if (namedGoalScheduleQualification) {
+          const preview = (await goal("preview-group", group)).result;
+          assert.equal(preview.state, "observed", JSON.stringify(preview));
+          assert.deepEqual(preview.targets, targets);
+        }
         const draft = {
+          ...(namedGoalScheduleQualification ? { group } : {}),
           criterion: "declared-file",
           dueOn: null,
           targets,
           confirmedByUser: true,
         };
         const before = nativeHits.length;
-        const foreignResult = await goal("create", {
-          ...draft,
-          targets: [targets[0], target(43, 12348, foreign)],
+        const foreignResult = await send(path, {
+          body: {
+            action: "quality-goal-create",
+            query: {
+              ...draft,
+              targets: [targets[0], target(43, 12348, foreign)],
+            },
+          },
+          headers: { "X-ArrPilot-Csrf": info.csrf },
         });
-        assert.ok(
-          foreignResult.state === "not-approved" ||
-            foreignResult.state === "denied",
-          JSON.stringify(foreignResult),
-        );
+        if (foreignResult.status === 200) {
+          const denied = JSON.parse(foreignResult.body);
+          assert.ok(
+            denied.state === "not-approved" || denied.state === "denied",
+            foreignResult.body,
+          );
+        } else {
+          assert.equal(
+            namedGoalScheduleQualification,
+            true,
+            foreignResult.body,
+          );
+          assert.equal(foreignResult.status, 400, foreignResult.body);
+        }
         assert.equal(nativeHits.length, before);
-        const created = (await goal("create", draft)).result;
+        let created = (await goal("create", draft)).result;
         assert.equal(created?.state, "created", JSON.stringify(created));
-        const query = { goalId: created.goalId, sources: [source] };
+        let query = { goalId: created.goalId, sources: [source] };
         const opened = (await goal("read", query)).result;
         assert.deepEqual(opened.goal.targets, targets);
         const evaluated = (
@@ -1497,6 +1598,9 @@ test(
           ),
         );
         if (goalGroupScheduleQualification) {
+          const consentTable = namedGoalScheduleQualification
+            ? "library_production_quality_goal_named_consents"
+            : "library_production_quality_goal_group_consents";
           const pref = (await goal("notice-preference", query)).result;
           const notice = (
             await goal("set-notice-preference", {
@@ -1566,7 +1670,9 @@ test(
               assert.match(
                 check
                   .prepare(
-                    "SELECT selection_digest FROM library_production_quality_goal_group_consents WHERE goal_id=?",
+                    "SELECT selection_digest FROM " +
+                      consentTable +
+                      " WHERE goal_id=?",
                   )
                   .get(created.goalId).selection_digest,
                 /^[a-f0-9]{64}$/,
@@ -1588,54 +1694,103 @@ test(
               after,
               "no repeated evaluation in the daily interval",
             );
-            const revoke = new DatabaseSync(file);
-            try {
-              revoke
-                .prepare(
-                  "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
-                )
-                .run(seed.adminId, source);
-              revoke
-                .prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')")
-                .run(seed.adminId, source);
-            } finally {
-              revoke.close();
-            }
-            now += 86400000;
-            await goalCycle();
-            assert.equal(
-              nativeHits.length,
-              after,
-              "restored grant cannot silently resume",
-            );
-            const final = new DatabaseSync(file, {
-              readOnly: true,
-              allowExtension: false,
-            });
-            try {
-              assert.equal(
-                final
-                  .prepare(
-                    "SELECT status FROM library_quality_goal_schedules WHERE goal_id=?",
-                  )
-                  .get(created.goalId).status,
-                "suspended",
+            if (namedGoalScheduleQualification) {
+              namedMembershipChanged = true;
+              now += 86400000;
+              await goalCycle();
+              const driftHits = nativeHits.slice(after);
+              assert.ok(
+                driftHits.length > 0 &&
+                  driftHits.every((hit) => hit.method === "GET"),
               );
-            } finally {
-              final.close();
+              const changed = new DatabaseSync(file, {
+                readOnly: true,
+                allowExtension: false,
+              });
+              try {
+                assert.equal(
+                  changed
+                    .prepare(
+                      "SELECT status FROM library_quality_goal_schedules WHERE goal_id=?",
+                    )
+                    .get(created.goalId).status,
+                  "suspended",
+                );
+                assert.equal(
+                  changed
+                    .prepare(
+                      "SELECT state FROM library_quality_goal_groups WHERE goal_id=?",
+                    )
+                    .get(created.goalId).state,
+                  "review-required",
+                );
+                assert.equal(
+                  changed
+                    .prepare(
+                      "SELECT count(*) AS n FROM library_quality_goal_notices WHERE goal_id=? AND code='group-changed'",
+                    )
+                    .get(created.goalId).n,
+                  1,
+                );
+              } finally {
+                changed.close();
+              }
+              namedMembershipChanged = false;
+            } else {
+              const revoke = new DatabaseSync(file);
+              try {
+                revoke
+                  .prepare(
+                    "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+                  )
+                  .run(seed.adminId, source);
+                revoke
+                  .prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')")
+                  .run(seed.adminId, source);
+              } finally {
+                revoke.close();
+              }
+              now += 86400000;
+              await goalCycle();
+              assert.equal(
+                nativeHits.length,
+                after,
+                "restored grant cannot silently resume",
+              );
+              const final = new DatabaseSync(file, {
+                readOnly: true,
+                allowExtension: false,
+              });
+              try {
+                assert.equal(
+                  final
+                    .prepare(
+                      "SELECT status FROM library_quality_goal_schedules WHERE goal_id=?",
+                    )
+                    .get(created.goalId).status,
+                  "suspended",
+                );
+              } finally {
+                final.close();
+              }
             }
           } finally {
             globalThis.Date = RealDate;
           }
           // A real operator restart with group scheduling disabled revokes
           // an independently re-authorized active group without waking Arr.
+          if (namedGoalScheduleQualification) {
+            created = (await goal("create", draft)).result;
+            assert.equal(created.state, "created", JSON.stringify(created));
+            query = { goalId: created.goalId, sources: [source] };
+          }
           const current = (await goal("schedule", query)).result;
           const reenabled = (
             await goal("configure-schedule", {
               ...query,
               mode: "weekly",
               expectedDefinitionVersion: 1,
-              expectedScheduleVersion: current.schedule.version,
+              expectedScheduleVersion: current.schedule?.version ?? 0,
               confirmedByUser: true,
             })
           ).result;
@@ -1663,7 +1818,12 @@ test(
               : {}),
           };
           runtime = await assembleProductionWebRuntime(
-            { ...env, ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULER: "0" },
+            {
+              ...env,
+              [namedGoalScheduleQualification
+                ? "ARRPILOT_PRODUCTION_QUALITY_GOAL_NAMED_SCHEDULER"
+                : "ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULER"]: "0",
+            },
             undefined,
             groupRuntimeDependencies,
           );
@@ -1674,9 +1834,7 @@ test(
           try {
             assert.equal(
               disabled
-                .prepare(
-                  "SELECT count(*) AS n FROM library_production_quality_goal_group_consents",
-                )
+                .prepare("SELECT count(*) AS n FROM " + consentTable)
                 .get().n,
               0,
             );
@@ -1704,7 +1862,9 @@ test(
             "operator re-enable must not recreate group authority",
           );
           globalThis.console.log(
-            "Verified separately consented scheduled two-film selection through production Web TLS, exact GET-only group observation and no repeat/revival.",
+            namedGoalScheduleQualification
+              ? "Verified named collection schedule through production Web TLS, GET-only observation, membership drift notice and no revival."
+              : "Verified separately consented scheduled two-film selection through production Web TLS, exact GET-only group observation and no repeat/revival.",
           );
           return;
         }

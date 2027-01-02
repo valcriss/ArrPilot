@@ -828,3 +828,149 @@ test("production selected group schedule requires all three independent declarat
     releaseReady: false,
   });
 });
+
+test("named Sonarr series goal is separate, off by default and requires explicit source approval", () => {
+  expect(readProductionWebRuntimeConfig(env)).not.toHaveProperty(
+    "qualityGoalSeriesEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES: "1",
+    }),
+  ).toBeNull();
+  const pin = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/arrpilot-approvals/sources.json",
+  };
+  expect(
+    readProductionWebRuntimeConfig({
+      ...pin,
+      ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES: "yes",
+    }),
+  ).toBeNull();
+  const configured = readProductionWebRuntimeConfig({
+    ...pin,
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES: "1",
+  });
+  expect(configured).toMatchObject({
+    qualityGoalSeriesEnabled: true,
+    releaseReady: false,
+  });
+  expect(configured).not.toHaveProperty("qualityGoalGroupsEnabled");
+  expect(configured).not.toHaveProperty("qualityGoalSchedulerEnabled");
+});
+
+test("named Radarr reference goals separately default off and require approved sources", () => {
+  expect(readProductionWebRuntimeConfig(env)).not.toHaveProperty(
+    "qualityGoalFilmReferencesEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_PRODUCTION_QUALITY_GOAL_FILM_REFERENCES: "1",
+    }),
+  ).toBeNull();
+  const pinned = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/arrpilot-approvals/sources.json",
+  };
+  expect(
+    readProductionWebRuntimeConfig({
+      ...pinned,
+      ARRPILOT_PRODUCTION_QUALITY_GOAL_FILM_REFERENCES: "yes",
+    }),
+  ).toBeNull();
+  const configured = readProductionWebRuntimeConfig({
+    ...pinned,
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_FILM_REFERENCES: "1",
+  });
+  expect(configured).toMatchObject({ qualityGoalFilmReferencesEnabled: true });
+  expect(configured).not.toHaveProperty("qualityGoalSeriesEnabled");
+  expect(configured).not.toHaveProperty("qualityGoalGroupsEnabled");
+  expect(configured).not.toHaveProperty("qualityGoalSchedulerEnabled");
+});
+
+test("named schedule is independent and requires scheduler, pinned sources and at least one named reference flag", () => {
+  const pin = {
+      ...env,
+      ARRPILOT_SOURCE_APPROVAL_FILE: "/run/arrpilot-approvals/sources.json",
+    },
+    named = { ARRPILOT_PRODUCTION_QUALITY_GOAL_NAMED_SCHEDULER: "1" },
+    series = { ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES: "1" },
+    scheduler = { ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER: "1" };
+  expect(readProductionWebRuntimeConfig(pin)).not.toHaveProperty(
+    "qualityGoalNamedSchedulerEnabled",
+  );
+  for (const values of [
+    { ...pin, ...named },
+    { ...pin, ...named, ...series },
+    { ...pin, ...named, ...scheduler },
+    { ...env, ...named, ...series, ...scheduler },
+  ])
+    expect(readProductionWebRuntimeConfig(values)).toBeNull();
+  const config = readProductionWebRuntimeConfig({
+    ...pin,
+    ...named,
+    ...series,
+    ...scheduler,
+  });
+  expect(config).toMatchObject({
+    qualityGoalNamedSchedulerEnabled: true,
+    qualityGoalSchedulerEnabled: true,
+    qualityGoalSeriesEnabled: true,
+  });
+  expect(config).not.toHaveProperty("qualityGoalGroupSchedulerEnabled");
+  expect(config).not.toHaveProperty("qualityGoalFilmReferencesEnabled");
+});
+
+test("Sonarr aggregate goal option is separate and depends on exact-series approval", () => {
+  const pin = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/arrpilot-approvals/sources.json",
+  };
+  const flag = { ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES_AGGREGATES: "1" };
+  expect(readProductionWebRuntimeConfig({ ...pin, ...flag })).toBeNull();
+  const series = { ...pin, ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES: "1" };
+  expect(readProductionWebRuntimeConfig(series)).not.toHaveProperty(
+    "qualityGoalSeriesAggregatesEnabled",
+  );
+  expect(readProductionWebRuntimeConfig({ ...series, ...flag })).toMatchObject({
+    qualityGoalSeriesAggregatesEnabled: true,
+    qualityGoalSeriesEnabled: true,
+  });
+  expect(
+    readProductionWebRuntimeConfig({
+      ...series,
+      ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES_AGGREGATES: "yes",
+    }),
+  ).toBeNull();
+});
+
+test("aggregate schedule option requires manual aggregates and independently enabled named scheduler", () => {
+  const pin = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/arrpilot-approvals/sources.json",
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES: "1",
+  };
+  const aggregate = { ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES_AGGREGATES: "1" };
+  const named = {
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER: "1",
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_NAMED_SCHEDULER: "1",
+  };
+  const flag = {
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES_AGGREGATE_SCHEDULER: "1",
+  };
+  expect(
+    readProductionWebRuntimeConfig({ ...pin, ...aggregate, ...flag }),
+  ).toBeNull();
+  expect(
+    readProductionWebRuntimeConfig({ ...pin, ...named, ...flag }),
+  ).toBeNull();
+  expect(
+    readProductionWebRuntimeConfig({ ...pin, ...aggregate, ...named }),
+  ).not.toHaveProperty("qualityGoalSeriesAggregateSchedulerEnabled");
+  expect(
+    readProductionWebRuntimeConfig({ ...pin, ...aggregate, ...named, ...flag }),
+  ).toMatchObject({ qualityGoalSeriesAggregateSchedulerEnabled: true });
+});

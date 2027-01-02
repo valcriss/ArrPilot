@@ -9,6 +9,11 @@ import {
   groupTargetsMatch,
   confirmedQualityGoalGroupReference,
   matchesQualityGoalGroupReference,
+  isProductionSonarrSeriesSelection,
+  isProductionSonarrAggregateReference,
+  isProductionSonarrAggregateSelection,
+  isProductionRadarrNamedReference,
+  isProductionRadarrNamedSelection,
 } from "./private-quality-goal-group.js";
 import { observeMixedQualityGoalList } from "./private-quality-goal-mixed-list.js";
 import { z } from "zod";
@@ -362,6 +367,11 @@ export function createPrivateLibraryQualityGoals(
     qualityGoalSchedulerAvailable?: () => boolean;
     productionSingleFilmGoals?: boolean;
     productionMultiFilmGoals?: boolean;
+    productionSeriesAggregateGoalSchedules?: boolean;
+    productionSeriesAggregateGoals?: boolean;
+    productionSeriesGoals?: boolean;
+    productionNamedFilmGoals?: boolean;
+    productionNamedGoalSchedules?: boolean;
     productionMultiFilmGoalSchedules?: boolean;
   },
 ) {
@@ -381,6 +391,62 @@ export function createPrivateLibraryQualityGoals(
       ? 10
       : 1;
   };
+  const admitsSeriesSource = (p: Permission, source: string | undefined) => {
+    if (
+      !options.productionSeriesGoals ||
+      p.productionSeriesGoals !== true ||
+      p.customRead ||
+      !source
+    )
+      return false;
+    const pin = options.approval.find(source);
+    return (
+      !!pin && pin.allowPlainHttp !== true && pin.baseUrl.startsWith("https://")
+    );
+  };
+  const admitsNamedFilmSource = (p: Permission, source: string | undefined) => {
+    if (
+      !options.productionNamedFilmGoals ||
+      p.productionNamedFilmGoals !== true ||
+      p.customRead ||
+      !source
+    )
+      return false;
+    const pin = options.approval.find(source);
+    return (
+      !!pin && pin.allowPlainHttp !== true && pin.baseUrl.startsWith("https://")
+    );
+  };
+  const admitsNamedReference = (
+    p: Permission,
+    ref: z.infer<typeof qualityGoalGroupReference>,
+  ) =>
+    ref.kind === "sonarr-series"
+      ? admitsSeriesSource(p, ref.source)
+      : isProductionSonarrAggregateReference(ref)
+        ? options.productionSeriesAggregateGoals === true &&
+          p.productionSeriesAggregateGoals === true &&
+          admitsSeriesSource(p, ref.source)
+        : isProductionRadarrNamedReference(ref) &&
+          admitsNamedFilmSource(p, ref.source);
+  const namedSelection = (
+    p: Permission,
+    ref: z.infer<typeof qualityGoalGroupReference>,
+    targets: unknown,
+  ) =>
+    admitsNamedReference(p, ref) &&
+    (ref.kind === "sonarr-series"
+      ? isProductionSonarrSeriesSelection(ref, targets)
+      : isProductionSonarrAggregateReference(ref)
+        ? isProductionSonarrAggregateSelection(ref, targets)
+        : isProductionRadarrNamedSelection(ref, targets));
+  const namedGoal = (d: Pick<Definition, "targets" | "group">, p: Permission) =>
+    !!d.group &&
+    namedSelection(
+      p,
+      d.group.reference,
+      d.targets.map(({ source, target }) => ({ source, target })),
+    );
   const distinctExplicitFilms = (
     targets: readonly {
       source: string;
@@ -409,7 +475,8 @@ export function createPrivateLibraryQualityGoals(
     (!d.group &&
       d.targets.length >= 1 &&
       d.targets.length <= groupLimit(p, d.targets[0]?.source) &&
-      distinctExplicitFilms(d.targets));
+      distinctExplicitFilms(d.targets)) ||
+    namedGoal(d, p);
   const schedulePermitted = (
     d: Pick<Definition, "targets" | "group">,
     p: Permission,
@@ -417,8 +484,16 @@ export function createPrivateLibraryQualityGoals(
     permitted(d, p) &&
     (!options.productionSingleFilmGoals ||
       singleFilm(d) ||
-      (options.productionMultiFilmGoalSchedules === true &&
-        p.productionGroupGoals === true));
+      (!d.group &&
+        options.productionMultiFilmGoalSchedules === true &&
+        p.productionGroupGoals === true) ||
+      (options.productionNamedGoalSchedules === true &&
+        p.productionNamedGoalSchedules === true &&
+        !!d.group &&
+        (!isProductionSonarrAggregateReference(d.group.reference) ||
+          (options.productionSeriesAggregateGoalSchedules === true &&
+            p.productionSeriesAggregateGoalSchedules === true)) &&
+        namedGoal(d, p)));
   type Entry = z.infer<typeof privateQualityGoalSelection>["targets"][number];
   async function observe(actor: string, entry: Entry, permission: Permission) {
     const value = await active(
@@ -583,6 +658,13 @@ export function createPrivateLibraryQualityGoals(
           ? { preview, revisions: { [reference.source]: revision } }
           : null;
       },
+      // A complete aggregate has two membership checks and one exact sample
+      // per series. Use the existing bounded preparation class, while the
+      // outer operation still has its 25-second absolute deadline.
+      reference.kind === "sonarr-instance" ||
+        reference.kind === "sonarr-personal-list"
+        ? "interactive-preparation"
+        : "standard",
     );
     return value.state === "available" ? value.value : null;
   }
@@ -598,7 +680,13 @@ export function createPrivateLibraryQualityGoals(
       guard?: (actor: string, source: string, revision: string) => boolean,
     ) {
       const q = qualityGoalGroupReference.safeParse(raw);
-      if (!q.success || activeGoalObservation || !(await live(p)))
+      if (
+        !q.success ||
+        activeGoalObservation ||
+        (options.productionSingleFilmGoals &&
+          !admitsNamedReference(p, q.data)) ||
+        !(await live(p))
+      )
         return unavailable;
       activeGoalObservation = true;
       try {
@@ -844,9 +932,11 @@ export function createPrivateLibraryQualityGoals(
       if (
         !q.success ||
         (options.productionSingleFilmGoals &&
-          (q.data.group ||
-            q.data.targets.length > groupLimit(p, q.data.targets[0]?.source) ||
-            !distinctExplicitFilms(q.data.targets))) ||
+          (q.data.group
+            ? !namedSelection(p, q.data.group, q.data.targets)
+            : q.data.targets.length >
+                groupLimit(p, q.data.targets[0]?.source) ||
+              !distinctExplicitFilms(q.data.targets))) ||
         activeGoalObservation ||
         !(await live(p))
       )
@@ -991,6 +1081,14 @@ export function createPrivateLibraryQualityGoals(
       const authority = p.customRead
         ? { ...authorization, customRead: p.customRead }
         : authorization;
+      const selectedSource =
+        q.data.sources.length === 1 ? q.data.sources[0] : undefined;
+      const includeSeries = admitsSeriesSource(p, selectedSource),
+        includeFilmRefs = admitsNamedFilmSource(p, selectedSource),
+        includeSeriesAggregates =
+          includeSeries &&
+          options.productionSeriesAggregateGoals === true &&
+          p.productionSeriesAggregateGoals === true;
       const value = options.productionSingleFilmGoals
         ? await options.store.listLibraryQualityGoals(
             actor,
@@ -998,6 +1096,13 @@ export function createPrivateLibraryQualityGoals(
             authority,
             true,
             max,
+            ...(includeSeriesAggregates
+              ? ([includeSeries, includeFilmRefs, true] as const)
+              : includeFilmRefs
+                ? ([includeSeries, true] as const)
+                : includeSeries
+                  ? ([true] as const)
+                  : []),
           )
         : await options.store.listLibraryQualityGoals(actor, q.data, authority);
       if (

@@ -817,3 +817,282 @@ test("selected production film goal group requires the separate bounded exact so
     ),
   ).toBe(false);
 });
+
+test("named Sonarr series admits only a pinned exact bounded membership under its independent flag", () => {
+  const source = "arr-11111111-1111-4111-8111-111111111111",
+    foreign = "arr-22222222-2222-4222-8222-222222222222",
+    approved = (s: string) => s === source || s === foreign;
+  const group = { kind: "sonarr-series", source, seriesId: 7, tvdbId: 42000 };
+  const target = (episodeId: number, episodeNumber: number) => ({
+    source,
+    target: {
+      kind: "episode",
+      seriesId: 7,
+      episodeId,
+      seasonNumber: 1,
+      episodeNumber,
+    },
+  });
+  const preview = { action: "quality-goal-preview-group", query: group };
+  const create = (targets: unknown[], groupRef: unknown = group) => ({
+    action: "quality-goal-create",
+    query: {
+      group: groupRef,
+      targets,
+      criterion: "declared-file",
+      dueOn: null,
+      confirmedByUser: true,
+    },
+  });
+  expect(admitsProductionSourceAction(preview, false)).toBe(false);
+  expect(
+    admitsProductionSourceAction(
+      preview,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toBe(true);
+  expect(
+    admitsProductionSourceAction(
+      preview,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toBe(false);
+  expect(
+    productionSourceSelectorsAdmitted(preview, approved, true, false),
+  ).toBe(false);
+  expect(
+    productionSourceSelectorsAdmitted(preview, approved, false, true),
+  ).toBe(true);
+  expect(
+    productionSourceSelectorsAdmitted(
+      create([target(91, 1), target(92, 2)]),
+      approved,
+      false,
+      true,
+    ),
+  ).toBe(true);
+  expect(
+    productionSourceSelectorsAdmitted(
+      create([target(91, 1), target(92, 2)]),
+      approved,
+      true,
+      false,
+    ),
+  ).toBe(false);
+  for (const rows of [
+    [target(91, 1), target(91, 2)],
+    [target(91, 1), target(92, 1)],
+    [target(91, 1), { ...target(92, 2), source: foreign }],
+    [
+      target(91, 1),
+      { ...target(92, 2), target: { ...target(92, 2).target, seriesId: 8 } },
+    ],
+    Array.from({ length: 26 }, (_, i) => target(i + 1, i + 1)),
+    [],
+  ])
+    expect(
+      productionSourceSelectorsAdmitted(create(rows), approved, false, true),
+    ).toBe(false);
+  expect(
+    productionSourceSelectorsAdmitted(
+      create([target(91, 1)], { kind: "sonarr-instance", source }),
+      approved,
+      true,
+      true,
+    ),
+  ).toBe(false);
+  expect(
+    productionSourceSelectorsAdmitted(
+      {
+        action: preview.action,
+        query: { ...group, source: "arr-33333333-3333-4333-8333-333333333333" },
+      },
+      approved,
+      false,
+      true,
+    ),
+  ).toBe(false);
+});
+
+test("Radarr named film references require independent opt-in and exact homogeneous pinned selection", () => {
+  const source = "arr-11111111-1111-4111-8111-111111111111",
+    foreign = "arr-22222222-2222-4222-8222-222222222222",
+    approved = (s: string) => s === source || s === foreign;
+  const targets = [1, 2].map((n) => ({
+    source,
+    target: { kind: "film", movieId: n, tmdbId: n + 100 },
+  }));
+  const refs = [
+    { kind: "radarr-instance", source },
+    { kind: "radarr-collection", source, collectionId: 7, tmdbId: 42000 },
+    {
+      kind: "radarr-personal-list",
+      source,
+      listId: "11111111-1111-4111-8111-111111111111",
+    },
+  ];
+  const create = (group: unknown, rows: unknown[] = targets) => ({
+    action: "quality-goal-create",
+    query: {
+      group,
+      targets: rows,
+      criterion: "declared-file",
+      dueOn: null,
+      confirmedByUser: true,
+    },
+  });
+  for (const ref of refs) {
+    const preview = { action: "quality-goal-preview-group", query: ref };
+    expect(
+      productionSourceSelectorsAdmitted(preview, approved, true, true, false),
+    ).toBe(false);
+    expect(
+      productionSourceSelectorsAdmitted(preview, approved, false, false, true),
+    ).toBe(true);
+    expect(
+      productionSourceSelectorsAdmitted(
+        create(ref),
+        approved,
+        false,
+        false,
+        true,
+      ),
+    ).toBe(true);
+    expect(
+      productionSourceSelectorsAdmitted(
+        create(ref, [targets[0], { ...targets[1], source: foreign }]),
+        approved,
+        true,
+        true,
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      productionSourceSelectorsAdmitted(
+        create(ref, [targets[0], targets[0]]),
+        approved,
+        true,
+        true,
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      productionSourceSelectorsAdmitted(
+        create(
+          ref,
+          Array.from({ length: 26 }, (_, i) => ({
+            source,
+            target: { kind: "film", movieId: i + 1, tmdbId: 100 + i },
+          })),
+        ),
+        approved,
+        true,
+        true,
+        true,
+      ),
+    ).toBe(false);
+  }
+  for (const ref of [
+    {
+      kind: "mixed-personal-list",
+      filmSource: source,
+      seriesSource: foreign,
+      listId: refs[2]!.listId,
+    },
+    { kind: "sonarr-instance", source },
+    { kind: "sonarr-personal-list", source, listId: refs[2]!.listId },
+  ])
+    expect(
+      productionSourceSelectorsAdmitted(
+        create(ref),
+        approved,
+        true,
+        true,
+        true,
+      ),
+    ).toBe(false);
+});
+
+test("Sonarr aggregate references separately require enabled manifest, exact known positions and one approved source", () => {
+  const source = "arr-11111111-1111-4111-8111-111111111111",
+    foreign = "arr-22222222-2222-4222-8222-222222222222";
+  const approved = (s: string) => s === source || s === foreign;
+  const request = { kind: "sonarr-instance", source };
+  const group = {
+    ...request,
+    series: [
+      { seriesId: 7, tvdbId: 42000 },
+      { seriesId: 8, tvdbId: 42001 },
+    ],
+  };
+  const targets = [7, 8].map((n) => ({
+    source,
+    target: {
+      kind: "episode",
+      seriesId: n,
+      episodeId: n + 90,
+      seasonNumber: 1,
+      episodeNumber: 1,
+    },
+  }));
+  const preview = { action: "quality-goal-preview-group", query: request };
+  const create = (g: unknown, rows: unknown[] = targets) => ({
+    action: "quality-goal-create",
+    query: {
+      group: g,
+      targets: rows,
+      criterion: "declared-file",
+      dueOn: null,
+      confirmedByUser: true,
+    },
+  });
+  const allowed = (input: unknown) =>
+    productionSourceSelectorsAdmitted(
+      input,
+      approved,
+      false,
+      true,
+      false,
+      true,
+    );
+  expect(
+    productionSourceSelectorsAdmitted(preview, approved, false, true, false),
+  ).toBe(false);
+  expect(allowed(preview)).toBe(true);
+  expect(allowed(create(group))).toBe(true);
+  expect(allowed(create(request))).toBe(false);
+  expect(
+    allowed(create(group, [targets[0], { ...targets[1], source: foreign }])),
+  ).toBe(false);
+  expect(allowed(create({ ...group, series: [group.series[0]] }))).toBe(false);
+  expect(allowed(create(group, [targets[0], targets[0]]))).toBe(false);
+  expect(
+    allowed({
+      action: "quality-goal-preview-group",
+      query: {
+        kind: "mixed-personal-list",
+        listId: "11111111-1111-4111-8111-111111111111",
+        filmSource: foreign,
+        seriesSource: source,
+      },
+    }),
+  ).toBe(false);
+});
