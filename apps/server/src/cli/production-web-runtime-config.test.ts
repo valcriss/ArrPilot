@@ -315,6 +315,72 @@ test("production personal preference write requires independent opt-in, MCP and 
     expect(readProductionWebRuntimeConfig(invalid)).toBeNull();
 });
 
+test("production MCP goal writes require independent opt-in, MCP and pinned approval", () => {
+  const withMcp = {
+    ...env,
+    ARRPILOT_PRODUCTION_MCP: "1",
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/sources.json",
+  };
+  expect(readProductionWebRuntimeConfig(withMcp)).not.toHaveProperty(
+    "mcpGoalWriteEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...withMcp,
+      ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE: "1",
+    }),
+  ).not.toHaveProperty("mcpGoalWriteEnabled");
+  const enabled = readProductionWebRuntimeConfig({
+    ...withMcp,
+    ARRPILOT_PRODUCTION_MCP_QUALITY_GOAL_WRITE: "1",
+  });
+  expect(enabled).toHaveProperty("mcpGoalWriteEnabled", true);
+  expect(enabled).not.toHaveProperty("mcpPreferenceWriteEnabled");
+  for (const invalid of [
+    { ...env, ARRPILOT_PRODUCTION_MCP_QUALITY_GOAL_WRITE: "1" },
+    {
+      ...withMcp,
+      ARRPILOT_PRODUCTION_MCP: "0",
+      ARRPILOT_PRODUCTION_MCP_QUALITY_GOAL_WRITE: "1",
+    },
+    { ...withMcp, ARRPILOT_PRODUCTION_MCP_QUALITY_GOAL_WRITE: "true" },
+  ])
+    expect(readProductionWebRuntimeConfig(invalid)).toBeNull();
+});
+
+test("production MCP upgrade drafts need their own flag, MCP and native targeted eligibility", () => {
+  const base = {
+    ...env,
+    ARRPILOT_PRODUCTION_MCP: "1",
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/sources.json",
+    ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1",
+  };
+  expect(readProductionWebRuntimeConfig(base)).not.toHaveProperty(
+    "mcpUpgradeDraftEnabled",
+  );
+  const valid = readProductionWebRuntimeConfig({
+    ...base,
+    ARRPILOT_PRODUCTION_MCP_QUALITY_UPGRADE_DRAFT: "1",
+  });
+  expect(valid).toHaveProperty("mcpUpgradeDraftEnabled", true);
+  expect(valid).not.toHaveProperty("mcpTargetedSearchWriteEnabled");
+  for (const bad of [
+    { ...env, ARRPILOT_PRODUCTION_MCP_QUALITY_UPGRADE_DRAFT: "1" },
+    {
+      ...base,
+      ARRPILOT_PRODUCTION_MCP: "0",
+      ARRPILOT_PRODUCTION_MCP_QUALITY_UPGRADE_DRAFT: "1",
+    },
+    {
+      ...base,
+      ARRPILOT_PRODUCTION_TARGETED_SEARCH: "0",
+      ARRPILOT_PRODUCTION_MCP_QUALITY_UPGRADE_DRAFT: "1",
+    },
+    { ...base, ARRPILOT_PRODUCTION_MCP_QUALITY_UPGRADE_DRAFT: "true" },
+  ])
+    expect(readProductionWebRuntimeConfig(bad)).toBeNull();
+});
+
 test("explicit Sonarr series/future/season policy is independently off by default and requires qualified monitoring and source approval", () => {
   const configured = {
     ...env,

@@ -769,7 +769,9 @@ export function acquireStartupDatabase(
       readonly loadLibraryQualityGoal: (
         actor: unknown,
         id: unknown,
-        authorization: import("./library-quality-goals-types.js").LibraryQualityGoalReadAuthorization,
+        authorization:
+          | import("./library-quality-goals-types.js").LibraryQualityGoalReadAuthorization
+          | import("./library-quality-goals-types.js").ProductionGoalWriteAuth,
       ) => Promise<
         import("./library-quality-goals-types.js").LibraryQualityGoalLoadedResult
       >;
@@ -1919,6 +1921,35 @@ export function acquireStartupDatabase(
         request: import("./scheduled-search-runtime-types.js").WorkerRequest,
         observation?: import("./scheduled-search-runtime-types.js").SchedulerObservation,
       ) => Promise<CommandLedgerResult>;
+      readonly readProductionQualityUpgradeDraftBinding: (
+        actor: string,
+        source: string,
+        authority: import("./production-oauth-read-grant.mjs").ProductionUpgradeDraftAuthority,
+      ) => Promise<
+        import("./scheduled-search-draft.js").ScheduledSearchDraftBinding | null
+      >;
+      readonly createProductionQualityUpgradeDraft: (
+        actor: string,
+        input: unknown,
+        authority: import("./production-oauth-read-grant.mjs").ProductionUpgradeDraftAuthority,
+      ) => Promise<
+        import("./scheduled-search-draft.js").ScheduledSearchDraft | null
+      >;
+      readonly readProductionQualityUpgradeDraft: (
+        actor: string,
+        source: string,
+        id: string,
+        authority: import("./production-oauth-read-grant.mjs").ProductionUpgradeDraftAuthority,
+      ) => Promise<
+        import("./scheduled-search-draft.js").ScheduledSearchDraft | null
+      >;
+      readonly listProductionQualityUpgradeDrafts: (
+        actor: string,
+        source: string,
+        authority: import("./production-oauth-read-grant.mjs").ProductionUpgradeDraftAuthority,
+      ) => Promise<
+        import("./scheduled-search-draft.js").ScheduledSearchDraftList | null
+      >;
       readonly readScheduledSearchDraftBinding: (
         actor: string,
         id: string,

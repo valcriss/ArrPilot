@@ -24,6 +24,8 @@ export type ProductionOAuthReadGrantOptions = Readonly<{
   enableReleaseGrabBulk?: boolean;
   enableGlobalSupervision?: boolean;
   enableMcpStatistics?: boolean;
+  enableGoalWrite?: boolean;
+  enableUpgradeDraft?: boolean;
 }>;
 export type ProductionReadGrant = Readonly<{
   id: string;
@@ -34,6 +36,8 @@ export type ProductionReadGrant = Readonly<{
     | ProductionOAuthAdditionalReadScope
     | "supervision:global"
     | "supervision:statistics"
+    | "quality:goals:write"
+    | "quality:rules:write"
     | "preferences:write"
     | "monitoring:write"
     | "media:add"
@@ -68,6 +72,7 @@ export type ProductionReadGrantList = Readonly<{
       | ProductionOAuthAdditionalReadScope
       | "supervision:global"
       | "supervision:statistics"
+      | "quality:goals:write"
       | "preferences:write"
       | "monitoring:write"
       | "media:add"
@@ -97,6 +102,28 @@ export type ProductionPreferenceWriteAuthority = (
   revision: string,
   now: number,
 ) => boolean;
+export type ProductionUpgradeDraftBinding = Readonly<{
+  sourceId: string;
+  kind: "radarr";
+  activationId: string;
+  writeEpoch: string;
+  revision: string;
+  epoch: string;
+  stamp: string;
+}>;
+export type ProductionUpgradeDraftAuthority = (
+  db: DatabaseSync,
+  actor: string,
+  source: string,
+  now: number,
+) => ProductionUpgradeDraftBinding | null;
+export type ProductionGoalWriteAuthority = (
+  db: DatabaseSync,
+  actor: string,
+  source: string,
+  revision: string,
+  now: number,
+) => Uint8Array | null;
 export type NativeGroupChildBinding = Readonly<{
   batchRef: string;
   planDigest: string;
@@ -493,6 +520,32 @@ export interface ProductionOAuthReadGrantStore {
     expiresAtSeconds: number,
     signal: AbortSignal,
   ): ProductionNativeCommandAuthority | null;
+  qualityUpgradeDraftConsentRevision(
+    actor: string,
+    source: string,
+    sessionDigest: Uint8Array,
+  ): Promise<string | null>;
+  qualityUpgradeDraftAuthority(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+    source: string,
+    expiresAtSeconds: number,
+    signal: AbortSignal,
+  ): ProductionUpgradeDraftAuthority | null;
+  qualityGoalConsentRevision(
+    actor: string,
+    source: string,
+    sessionDigest: Uint8Array,
+  ): Promise<string | null>;
+  qualityGoalWriteAuthority(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+    source: string,
+    expiresAtSeconds: number,
+    signal: AbortSignal,
+  ): ProductionGoalWriteAuthority | null;
   preferenceWriteAuthority(
     clientId: string,
     grantId: string,

@@ -812,3 +812,88 @@ test("production statistics consent is separate from historical and global healt
   assert.equal(productionOAuthGrantScopeSubset(global, full, ...flags), false);
   assert.equal(productionOAuthGrantScopeSubset(base, full, ...flags), true);
 });
+
+test("owner quality-goal write is an exclusive opt-in, never inherited from other write grants", () => {
+  const grant =
+    "library:read preferences:read quality:read quality:goals:write";
+  const flags = [...Array(13).fill(false), true];
+  assert.equal(parseProductionOAuthGrantScopes(grant), null);
+  assert.deepEqual(
+    parseProductionOAuthGrantScopes(grant, ...flags),
+    grant.split(" "),
+  );
+  assert.equal(
+    parseProductionOAuthGrantScopes(
+      "quality:goals:write library:read quality:read preferences:read",
+      ...flags,
+    )?.join(" "),
+    grant,
+  );
+  for (const scope of [
+    "library:read quality:goals:write",
+    "library:read preferences:read quality:goals:write",
+    grant + " preferences:write",
+    grant + " monitoring:write",
+    grant + " supervision:global",
+    grant + " quality:goals:write",
+  ]) {
+    assert.equal(
+      parseProductionOAuthGrantScopes(scope, ...Array(14).fill(true)),
+      null,
+    );
+  }
+  assert.equal(
+    productionOAuthGrantScopeSubset(
+      grant,
+      "library:read preferences:read quality:read",
+      ...flags,
+    ),
+    false,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(
+      "library:read preferences:read quality:read",
+      grant,
+      ...flags,
+    ),
+    true,
+  );
+});
+
+test("disabled quality upgrade draft has its own exclusive, default-off scope and no immediate command authority", () => {
+  const draft =
+    "library:read quality:read supervision:read quality:rules:write";
+  const flags = [...Array(14).fill(false), true];
+  assert.equal(parseProductionOAuthGrantScopes(draft), null);
+  assert.deepEqual(
+    parseProductionOAuthGrantScopes(draft, ...flags),
+    draft.split(" "),
+  );
+  for (const scope of [
+    draft + " quality:goals:write",
+    draft + " downloads:write",
+    draft + " preferences:write",
+    draft + " release:grab",
+    "library:read quality:read quality:rules:write",
+  ])
+    assert.equal(
+      parseProductionOAuthGrantScopes(scope, ...Array(15).fill(true)),
+      null,
+    );
+  assert.equal(
+    productionOAuthGrantScopeSubset(
+      draft,
+      "library:read quality:read supervision:read",
+      ...flags,
+    ),
+    false,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(
+      "library:read quality:read supervision:read",
+      draft,
+      ...flags,
+    ),
+    true,
+  );
+});

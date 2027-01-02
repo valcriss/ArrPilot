@@ -68,6 +68,10 @@ const supported =
   process.platform === "linux" && (process.geteuid?.() ?? 0) > 0;
 const nativeHttp = process.env.ARRPILOT_NATIVE_HTTP_QUALIFICATION === "1";
 const nativeAddress = "192.168.249.17";
+const upgradeDraftQualification =
+  process.env.ARRPILOT_PRODUCTION_MCP_UPGRADE_DRAFT_QUALIFICATION === "1";
+const goalWriteQualification =
+  process.env.ARRPILOT_PRODUCTION_MCP_GOAL_WRITE_QUALIFICATION === "1";
 const nativePreferenceTls =
   process.env.ARRPILOT_PRODUCTION_PREFERENCE_WRITE_QUALIFICATION === "1";
 const nativeMonitoringLoopback =
@@ -130,6 +134,8 @@ const releaseGrabQualification =
 const nativeCommandQualification =
   targetedQualification || releaseGrabQualification;
 const nativeTls =
+  upgradeDraftQualification ||
+  goalWriteQualification ||
   nativePreferenceTls ||
   nativeMonitoringTls ||
   nativeAdditionTls ||
@@ -145,6 +151,7 @@ const extraScope =
 const calendarScope =
   extraScope || process.env.ARRPILOT_PRODUCTION_CALENDAR_QUALIFICATION === "1";
 const preferencesScope =
+  goalWriteQualification ||
   preferenceWriteQualification ||
   extraScope ||
   process.env.ARRPILOT_PRODUCTION_PREFERENCES_QUALIFICATION === "1";
@@ -157,6 +164,7 @@ const globalSupervisionScope =
 const mcpStatisticsScope =
   process.env.ARRPILOT_PRODUCTION_MCP_STATISTICS_QUALIFICATION === "1";
 const supervisionScope =
+  upgradeDraftQualification ||
   mcpStatisticsScope ||
   globalSupervisionScope ||
   extraScope ||
@@ -165,7 +173,10 @@ const releaseOnly =
   process.env.ARRPILOT_PRODUCTION_RELEASE_SEARCH_QUALIFICATION === "1";
 const releaseSearchScope = extraScope || releaseOnly;
 const qualityScope =
-  extraScope || process.env.ARRPILOT_PRODUCTION_QUALITY_QUALIFICATION === "1";
+  upgradeDraftQualification ||
+  goalWriteQualification ||
+  extraScope ||
+  process.env.ARRPILOT_PRODUCTION_QUALITY_QUALIFICATION === "1";
 const extraScopes = [
   "calendar:read",
   "statistics:read",
@@ -207,6 +218,8 @@ const requestedScope = [
   ...(globalSupervisionScope ? ["supervision:global"] : []),
   ...(mcpStatisticsScope ? ["supervision:statistics"] : []),
   ...(preferenceWriteQualification ? ["preferences:write"] : []),
+  ...(goalWriteQualification ? ["quality:goals:write"] : []),
+  ...(upgradeDraftQualification ? ["quality:rules:write"] : []),
   ...(nativeMonitoringQualification ? ["monitoring:write"] : []),
   ...(nativeMonitoringGroupQualification ? ["monitoring:bulk"] : []),
   ...(nativeAdditionQualification ? ["media:add"] : []),
@@ -222,6 +235,8 @@ const advertisedScopes = [
   "supervision:global",
   "supervision:statistics",
   ...(preferenceWriteQualification ? ["preferences:write"] : []),
+  ...(goalWriteQualification ? ["quality:goals:write"] : []),
+  ...(upgradeDraftQualification ? ["quality:rules:write"] : []),
   ...(nativeMonitoringQualification ? ["monitoring:write"] : []),
   ...(nativeMonitoringGroupQualification ? ["monitoring:bulk"] : []),
   ...(nativeAdditionQualification ? ["media:add", "series:add"] : []),
@@ -237,7 +252,9 @@ test(
       nativeAdditionTls ||
       nativeCommandQualification ||
       goalScheduleQualification ||
-      goalGroupQualification
+      goalGroupQualification ||
+      goalWriteQualification ||
+      upgradeDraftQualification
         ? 250000
         : 60000,
   },
@@ -280,7 +297,7 @@ test(
     const nativeCommandWrites = [];
     const batchCommands = new Map();
     let commandAt = 0;
-    let goalFilePresent = false;
+    let goalFilePresent = upgradeDraftQualification;
     let namedMembershipChanged = false;
     const addedMovies = new Map();
     let secondMovieMonitored = true;
@@ -498,7 +515,7 @@ test(
                   },
                 ],
                 minFormatScore: 0,
-                cutoffFormatScore: 0,
+                cutoffFormatScore: upgradeDraftQualification ? 10 : 0,
                 minUpgradeFormatScore: 0,
                 formatItems: [],
               },
@@ -756,7 +773,9 @@ test(
             }),
           );
         if (
-          (goalScheduleQualification || goalGroupScheduleQualification) &&
+          (upgradeDraftQualification ||
+            goalScheduleQualification ||
+            goalGroupScheduleQualification) &&
           (req.url === "/private/api/v3/moviefile/700" ||
             (goalGroupScheduleQualification &&
               req.url === "/private/api/v3/moviefile/701"))
@@ -781,10 +800,14 @@ test(
               title: "Synthetic private HTTP title",
               tmdbId: 12345,
               hasFile:
-                (goalScheduleQualification || goalGroupScheduleQualification) &&
+                (upgradeDraftQualification ||
+                  goalScheduleQualification ||
+                  goalGroupScheduleQualification) &&
                 goalFilePresent,
               movieFileId:
-                (goalScheduleQualification || goalGroupScheduleQualification) &&
+                (upgradeDraftQualification ||
+                  goalScheduleQualification ||
+                  goalGroupScheduleQualification) &&
                 goalFilePresent
                   ? 700
                   : 0,
@@ -971,7 +994,9 @@ test(
         db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,?)").run(
           seed.adminId,
           id,
-          targetedQualification && id === source ? "write" : "read",
+          (targetedQualification || upgradeDraftQualification) && id === source
+            ? "write"
+            : "read",
         );
         const activatedAt = Date.now(),
           activationId = id.slice(4);
@@ -986,7 +1011,10 @@ test(
           activatedAt,
           activationId,
         );
-        if (targetedQualification && id === source)
+        if (
+          (targetedQualification || upgradeDraftQualification) &&
+          id === source
+        )
           db.prepare(
             "INSERT INTO arr_targeted_search_grants VALUES(?,?,?,?,?)",
           ).run(
@@ -1224,7 +1252,8 @@ test(
         const nativeOperation =
           (nativeMonitoringTls ||
             nativeAdditionTls ||
-            nativeCommandQualification) &&
+            nativeCommandQualification ||
+            upgradeDraftQualification) &&
           body?.method === "tools/call";
         // Named membership checks observe the complete reference before and
         // after its individually bounded registrations. Only this fixture's
@@ -1300,6 +1329,16 @@ test(
         : {}),
       ...(preferenceWriteQualification
         ? { ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE: "1" }
+        : {}),
+      ...(goalWriteQualification
+        ? { ARRPILOT_PRODUCTION_MCP_QUALITY_GOAL_WRITE: "1" }
+        : {}),
+      ...(upgradeDraftQualification
+        ? {
+            ARRPILOT_PRODUCTION_NATIVE_MONITORING: "0",
+            ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1",
+            ARRPILOT_PRODUCTION_MCP_QUALITY_UPGRADE_DRAFT: "1",
+          }
         : {}),
       ...(nativeMonitoringGroupQualification
         ? { ARRPILOT_PRODUCTION_MCP_MONITORING_BULK_WRITE: "1" }
@@ -2370,6 +2409,16 @@ test(
         mcpStatisticsScope,
       );
       if (mcpStatisticsScope) assert.match(page.body, /pseudonymisés/);
+      if (upgradeDraftQualification) {
+        assert.ok(page.body.includes("quality:rules:write"));
+        assert.match(page.body, /brouillon désactivé/);
+        assert.ok(!page.body.includes("downloads:write"));
+      }
+      if (goalWriteQualification) {
+        assert.ok(page.body.includes("quality:goals:write"));
+        assert.match(page.body, /non planifiés pour un seul film/);
+        assert.ok(!page.body.includes("preferences:write"));
+      }
       if (preferenceWriteQualification) {
         assert.ok(page.body.includes("preferences:write"));
         assert.ok(page.body.includes("lecture et écriture locale limitée"));
@@ -2577,6 +2626,426 @@ test(
               ),
             );
           };
+          if (upgradeDraftQualification) {
+            for (const name of [
+              "prepare_quality_upgrade_rule",
+              "create_quality_upgrade_rule",
+              "get_quality_upgrade_rule_drafts",
+              "get_quality_upgrade_rule_draft",
+            ])
+              assert.ok(tools.body.includes(`"name":"${name}"`), name);
+            for (const name of [
+              "launch_targeted_search",
+              "execute_targeted_search",
+              "grab_exact_release",
+              "create_quality_goal",
+              "configure_quality_goal_schedule",
+              "activate_quality_upgrade_rule",
+              "write_local_arr_personal_preference",
+            ])
+              assert.ok(!tools.body.includes(`"name":"${name}"`), name);
+            const rpc = async (name, args, token = access.access_token) => {
+              const res = await send("/mcp", {
+                authorization: token,
+                body: {
+                  jsonrpc: "2.0",
+                  id: 203,
+                  method: "tools/call",
+                  params: { name, arguments: args },
+                },
+                headers: {
+                  Accept: "application/json, text/event-stream",
+                  "MCP-Protocol-Version": "2025-11-25",
+                },
+              });
+              assert.equal(res.status, 200, res.body);
+              const line = res.body
+                .split("\n")
+                .find((x) => x.startsWith("data: "));
+              return JSON.parse(line ? line.slice(6) : res.body);
+            };
+            const input = {
+              source,
+              target: { kind: "film", movieId: 42, tmdbId: 12345 },
+              priority: 50,
+              intervalDays: 1,
+              cooldownDays: 1,
+            };
+            const before = nativeHits.length;
+            const initialLedger = new DatabaseSync(file, { readOnly: true });
+            let previousIntents;
+            try {
+              previousIntents = initialLedger
+                .prepare("SELECT * FROM arr_command_intents ORDER BY id")
+                .all();
+            } finally {
+              initialLedger.close();
+            }
+
+            const foreignDraft = await rpc("prepare_quality_upgrade_rule", {
+              ...input,
+              source: foreign,
+            });
+            assert.equal(
+              foreignDraft.result?.isError,
+              true,
+              JSON.stringify(foreignDraft),
+            );
+            assert.equal(nativeHits.length, before);
+            const preview = (await rpc("prepare_quality_upgrade_rule", input))
+              .result?.structuredContent;
+            assert.equal(preview?.state, "preview", JSON.stringify(preview));
+            assert.equal(preview.effect, "save-disabled-draft-only");
+            assert.equal(preview.execution, "not-attempted");
+            assert.equal(preview.perRun, 1);
+            assert.equal(preview.perDay, 1);
+            const confirm = {
+              source,
+              proof: preview.proof,
+              planDigest: preview.planDigest,
+              confirmedByUser: true,
+            };
+            for (const args of [
+              { ...confirm, confirmedByUser: false },
+              { ...confirm, planDigest: "0".repeat(64) },
+              { ...confirm, activate: true },
+            ]) {
+              const bad = await rpc("create_quality_upgrade_rule", args);
+              assert.ok(bad.error || bad.result?.isError, JSON.stringify(bad));
+            }
+            const noDraft = await rpc("get_quality_upgrade_rule_drafts", {
+              source,
+            });
+            assert.deepEqual(noDraft.result?.structuredContent?.rules, []);
+            const saved = await rpc("create_quality_upgrade_rule", confirm);
+            assert.equal(
+              saved.result?.structuredContent?.state,
+              "saved",
+              JSON.stringify(saved),
+            );
+            const ruleId = saved.result.structuredContent.ruleId;
+            assert.equal(saved.result.structuredContent.status, "draft");
+            assert.equal(
+              saved.result.structuredContent.execution,
+              "not-attempted",
+            );
+            const replay = await rpc("create_quality_upgrade_rule", confirm);
+            assert.equal(replay.result?.isError, true, JSON.stringify(replay));
+            const read = await rpc("get_quality_upgrade_rule_draft", {
+              source,
+              ruleId,
+            });
+            assert.equal(
+              read.result?.structuredContent?.state,
+              "draft",
+              JSON.stringify(read),
+            );
+            const after = await rpc("get_quality_upgrade_rule_drafts", {
+              source,
+            });
+            assert.equal(
+              after.result?.structuredContent?.rules?.length,
+              1,
+              JSON.stringify(after),
+            );
+            const deniedRead = await rpc("get_quality_upgrade_rule_draft", {
+              source: foreign,
+              ruleId,
+            });
+            assert.equal(
+              deniedRead.result?.isError,
+              true,
+              JSON.stringify(deniedRead),
+            );
+            await finishGrant(async (token) => {
+              const fresh = await rpc(
+                "get_quality_upgrade_rule_draft",
+                { source, ruleId },
+                token,
+              );
+              assert.equal(
+                fresh.result?.structuredContent?.ruleId,
+                ruleId,
+                JSON.stringify(fresh),
+              );
+            });
+            assert.ok(nativeHits.length > before);
+            assert.ok(
+              nativeHits
+                .slice(before)
+                .every((hit) => hit.method === "GET" && hit.key === apiKey),
+              JSON.stringify(nativeHits),
+            );
+            const check = new DatabaseSync(file, { readOnly: true });
+            try {
+              assert.equal(
+                check
+                  .prepare(
+                    "SELECT status FROM arr_scheduled_search_drafts WHERE id=?",
+                  )
+                  .get(ruleId).status,
+                "draft",
+              );
+              assert.equal(
+                check
+                  .prepare(
+                    "SELECT count(*) AS n FROM arr_scheduled_search_rules",
+                  )
+                  .get().n,
+                0,
+              );
+              assert.deepEqual(
+                check
+                  .prepare("SELECT * FROM arr_command_intents ORDER BY id")
+                  .all(),
+                previousIntents,
+              );
+            } finally {
+              check.close();
+            }
+            globalThis.console.log(
+              "Verified dedicated production MCP quality upgrade draft preview and explicit save, inactive persistence, no native write or activation, refresh and revocation.",
+            );
+            return;
+          }
+          if (goalWriteQualification) {
+            for (const name of [
+              "create_quality_goal",
+              "evaluate_quality_goal",
+              "manage_quality_goal",
+              "get_quality_goal",
+              "get_quality_goals",
+            ])
+              assert.ok(tools.body.includes(`"name":"${name}"`), name);
+            for (const name of [
+              "configure_quality_goal_schedule",
+              "set_quality_goal_notification_preference",
+              "mark_quality_goal_notification_read",
+              "write_local_arr_personal_preference",
+              "update_personal_list",
+              "set_watch_status",
+              "launch_targeted_search",
+            ])
+              assert.ok(!tools.body.includes(`"name":"${name}"`), name);
+            const rpc = async (name, args, token = access.access_token) => {
+              const res = await send("/mcp", {
+                authorization: token,
+                body: {
+                  jsonrpc: "2.0",
+                  id: 202,
+                  method: "tools/call",
+                  params: { name, arguments: args },
+                },
+                headers: {
+                  Accept: "application/json, text/event-stream",
+                  "MCP-Protocol-Version": "2025-11-25",
+                },
+              });
+              assert.equal(res.status, 200, res.body);
+              const line = res.body
+                .split("\n")
+                .find((x) => x.startsWith("data: "));
+              return JSON.parse(line ? line.slice(6) : res.body);
+            };
+            const query = { sources: [source], goalId: ownGoal };
+            // Existing even-disabled schedules are outside the dedicated grant.
+            const local = new DatabaseSync(file);
+            try {
+              local
+                .prepare(
+                  "INSERT INTO library_quality_goal_schedules VALUES(?,1,1,1,'disabled','disabled',NULL,NULL,NULL)",
+                )
+                .run(ownGoal);
+            } finally {
+              local.close();
+            }
+            const before = nativeHits.length;
+            const scheduled = await rpc("get_quality_goal", query);
+            assert.equal(
+              scheduled.result?.structuredContent?.goal?.canEdit,
+              false,
+              JSON.stringify(scheduled),
+            );
+            const pauseScheduled = await rpc("manage_quality_goal", {
+              ...query,
+              action: "pause",
+              expectedVersion: 1,
+              confirmedByUser: true,
+            });
+            assert.equal(
+              pauseScheduled.result?.isError,
+              true,
+              JSON.stringify(pauseScheduled),
+            );
+            for (const goalId of [otherGoal, foreignGoal]) {
+              const denied = await rpc("manage_quality_goal", {
+                sources: [source],
+                goalId,
+                action: "delete",
+                expectedVersion: 1,
+                confirmedByUser: true,
+              });
+              assert.equal(
+                denied.result?.isError,
+                true,
+                JSON.stringify(denied),
+              );
+            }
+            const target = {
+              source,
+              target: { kind: "film", movieId: 42, tmdbId: 12345 },
+            };
+            const draft = {
+              criterion: "declared-file",
+              dueOn: null,
+              targets: [target],
+              confirmedByUser: true,
+            };
+            for (const wrong of [
+              { ...draft, confirmedByUser: false },
+              {
+                ...draft,
+                targets: [
+                  target,
+                  {
+                    ...target,
+                    target: { kind: "film", movieId: 43, tmdbId: 12348 },
+                  },
+                ],
+              },
+              { ...draft, targets: [{ ...target, source: foreign }] },
+            ]) {
+              const denied = await rpc("create_quality_goal", wrong);
+              assert.ok(
+                denied.error || denied.result?.isError,
+                JSON.stringify(denied),
+              );
+            }
+            assert.equal(
+              nativeHits.length,
+              before,
+              "denied goals make no native requests",
+            );
+            const created = (await rpc("create_quality_goal", draft)).result
+              ?.structuredContent;
+            assert.equal(created?.state, "created", JSON.stringify(created));
+            const exact = { sources: [source], goalId: created.goalId };
+            const list = (
+              await rpc("get_quality_goals", { sources: [source], page: 1 })
+            ).result?.structuredContent;
+            assert.equal(
+              list?.goals.find((g) => g.id === created.goalId)?.canEdit,
+              true,
+              JSON.stringify(list),
+            );
+            assert.equal(
+              list?.goals.find((g) => g.id === ownGoal)?.canEdit,
+              false,
+              JSON.stringify(list),
+            );
+            const observation = await rpc("evaluate_quality_goal", {
+              ...exact,
+              expectedVersion: 1,
+              confirmedByUser: true,
+            });
+            assert.equal(
+              observation.result?.structuredContent?.goal?.progress?.total,
+              1,
+              JSON.stringify(observation),
+            );
+            const pause = await rpc("manage_quality_goal", {
+              ...exact,
+              action: "pause",
+              expectedVersion: 1,
+              confirmedByUser: true,
+            });
+            assert.equal(
+              pause.result?.structuredContent?.version,
+              2,
+              JSON.stringify(pause),
+            );
+            const stale = await rpc("manage_quality_goal", {
+              ...exact,
+              action: "resume",
+              expectedVersion: 1,
+              confirmedByUser: true,
+            });
+            assert.equal(stale.result?.isError, true, JSON.stringify(stale));
+            const resume = await rpc("manage_quality_goal", {
+              ...exact,
+              action: "resume",
+              expectedVersion: 2,
+              confirmedByUser: true,
+            });
+            assert.equal(
+              resume.result?.structuredContent?.version,
+              3,
+              JSON.stringify(resume),
+            );
+            const current = await rpc("get_quality_goal", exact);
+            assert.equal(
+              current.result?.structuredContent?.goal?.canEdit,
+              true,
+              JSON.stringify(current),
+            );
+            await finishGrant(async (token) => {
+              const deleted = await rpc(
+                "manage_quality_goal",
+                {
+                  ...exact,
+                  action: "delete",
+                  expectedVersion: 3,
+                  confirmedByUser: true,
+                },
+                token,
+              );
+              assert.equal(
+                deleted.result?.structuredContent?.state,
+                "deleted",
+                JSON.stringify(deleted),
+              );
+            });
+            assert.ok(nativeHits.length > before);
+            assert.ok(
+              nativeHits
+                .slice(before)
+                .every((hit) => hit.method === "GET" && hit.key === apiKey),
+              JSON.stringify(nativeHits),
+            );
+            const check = new DatabaseSync(file, { readOnly: true });
+            try {
+              assert.equal(
+                check
+                  .prepare(
+                    "SELECT count(*) AS n FROM library_quality_goals WHERE id=?",
+                  )
+                  .get(created.goalId).n,
+                0,
+              );
+              assert.equal(
+                check
+                  .prepare(
+                    "SELECT status FROM library_quality_goals WHERE id=?",
+                  )
+                  .get(ownGoal).status,
+                "active",
+              );
+              assert.equal(
+                check
+                  .prepare(
+                    "SELECT count(*) AS n FROM library_quality_goal_schedules",
+                  )
+                  .get().n,
+                1,
+              );
+            } finally {
+              check.close();
+            }
+            globalThis.console.log(
+              "Verified dedicated production MCP singleton quality goal writes, exact scope and source, explicit confirmation, stale and scheduled denial, GET-only, refresh and revocation.",
+            );
+            return;
+          }
           const globalNames = [
             "get_system_health",
             "get_arrpilot_health",

@@ -683,6 +683,14 @@ export async function acquireStartupDatabase(
             scope.run(() => state.nativeReleaseGroupAuthority(...args)),
           nativeCommandAuthority: (...args) =>
             scope.run(() => state.nativeCommandAuthority(...args)),
+          qualityUpgradeDraftConsentRevision: (...args) =>
+            scope.run(() => state.qualityUpgradeDraftConsentRevision(...args)),
+          qualityUpgradeDraftAuthority: (...args) =>
+            state.qualityUpgradeDraftAuthority(...args),
+          qualityGoalConsentRevision: (...args) =>
+            scope.run(() => state.qualityGoalConsentRevision(...args)),
+          qualityGoalWriteAuthority: (...args) =>
+            state.qualityGoalWriteAuthority(...args),
           preferenceWriteAuthority: (...args) =>
             state.preferenceWriteAuthority(...args),
           preferenceWriteAllowed: (...args) =>
@@ -3823,6 +3831,59 @@ export async function acquireStartupDatabase(
             );
           })
           .catch(() => ({ state: "unavailable" })),
+      readProductionQualityUpgradeDraftBinding: (actor, id, authority) =>
+        scope
+          .run(async () => {
+            const { readProductionQualityUpgradeDraftBindingUnderLease } =
+              await import("./arr-active-connection.js");
+            return readProductionQualityUpgradeDraftBindingUnderLease(
+              lease.database,
+              actor,
+              id,
+              authority,
+            );
+          })
+          .catch(() => null),
+      createProductionQualityUpgradeDraft: (actor, input, authority) =>
+        scope
+          .run(async () => {
+            const { createProductionQualityUpgradeDraftUnderLease } =
+              await import("./arr-active-connection.js");
+            return createProductionQualityUpgradeDraftUnderLease(
+              lease.database,
+              actor,
+              input,
+              authority,
+            );
+          })
+          .catch(() => null),
+      readProductionQualityUpgradeDraft: (actor, source, id, authority) =>
+        scope
+          .run(async () => {
+            const { readProductionQualityUpgradeDraftUnderLease } =
+              await import("./arr-active-connection.js");
+            return readProductionQualityUpgradeDraftUnderLease(
+              lease.database,
+              actor,
+              source,
+              id,
+              authority,
+            );
+          })
+          .catch(() => null),
+      listProductionQualityUpgradeDrafts: (actor, source, authority) =>
+        scope
+          .run(async () => {
+            const { listProductionQualityUpgradeDraftsUnderLease } =
+              await import("./arr-active-connection.js");
+            return listProductionQualityUpgradeDraftsUnderLease(
+              lease.database,
+              actor,
+              source,
+              authority,
+            );
+          })
+          .catch(() => null),
       readScheduledSearchDraftBinding: (actor, id, digest) =>
         scope
           .run(async () => {

@@ -20,6 +20,7 @@ import type {
   LibraryQualityGoalDraft,
   LibraryQualityGoalAuthorization,
   LibraryQualityGoalMutationAuthorization,
+  ProductionGoalWriteAuth,
   LibraryQualityGoalReadAuthorization,
   LibraryQualityGoalProgress,
   LibraryQualityGoalDefinition,
@@ -115,10 +116,20 @@ function isCustomGoalWriteAuth(a: unknown): a is CustomGoalWriteAuth {
     )
   );
 }
+function isProductionGoalWriteAuth(a: unknown): a is ProductionGoalWriteAuth {
+  return (
+    exact(a, ["productionGoalWrite"]) &&
+    typeof a.productionGoalWrite === "function"
+  );
+}
 function validMutationAuthorization(
   a: unknown,
 ): a is LibraryQualityGoalMutationAuthorization {
-  return validAuthorization(a) || isCustomGoalWriteAuth(a);
+  return (
+    validAuthorization(a) ||
+    isCustomGoalWriteAuth(a) ||
+    isProductionGoalWriteAuth(a)
+  );
 }
 const denied = { state: "not-visible" as const },
   invalid = { state: "invalid" as const },
@@ -591,6 +602,12 @@ function authorizeAll(
   previous?: Uint8Array,
 ) {
   let first: Uint8Array | null = null;
+  const production = isProductionGoalWriteAuth(auth);
+  if (
+    production &&
+    (targets.length !== 1 || targets[0]?.target.kind !== "film")
+  )
+    return null;
   try {
     for (const row of targets) {
       if (
@@ -608,12 +625,20 @@ function authorizeAll(
           return null;
         continue;
       }
-      const token = auth.authorize(actor, row.source, row.sourceRevision);
+      const token = production
+        ? auth.productionGoalWrite(
+            db,
+            actor,
+            row.source,
+            row.sourceRevision,
+            Date.now(),
+          )
+        : auth.authorize(actor, row.source, row.sourceRevision);
       try {
         if (
           !(token instanceof Uint8Array) ||
           token.length !== 32 ||
-          !validSession(db, actor, token, Date.now()) ||
+          (!production && !validSession(db, actor, token, Date.now())) ||
           (first && !timingSafeEqual(first, token)) ||
           (previous && !timingSafeEqual(previous, token))
         )
@@ -641,7 +666,15 @@ export function createLibraryQualityGoalUnderLease(
   auth: unknown,
 ): LibraryQualityGoalCreatedResult {
   const draft = parseDraft(raw, Date.now());
-  if (!draft || !validActor(actor) || !validMutationAuthorization(auth))
+  if (
+    !draft ||
+    !validActor(actor) ||
+    !validMutationAuthorization(auth) ||
+    (isProductionGoalWriteAuth(auth) &&
+      (draft.group ||
+        draft.targets.length !== 1 ||
+        draft.targets[0]?.target.kind !== "film"))
+  )
     return invalid;
   let db: DatabaseSync | null = null;
   let first: Uint8Array | null = null;
@@ -947,6 +980,20 @@ function verifyCustomGoalRead(
 /** INTERNAL load: includes private binding revisions for the trusted evaluator.
  * Do not expose this object directly in Web/MCP. Every source must still be
  * readable; a stale, revoked, foreign or orphaned selection returns no fields. */
+/** Production MCP may touch only the user's unscheduled single-film goals. */
+function productionGoalEditable(
+  db: DatabaseSync,
+  value: LibraryQualityGoalDefinition,
+) {
+  return (
+    !value.group &&
+    value.targets.length === 1 &&
+    value.targets[0]?.target.kind === "film" &&
+    !db
+      .prepare("SELECT 1 FROM library_quality_goal_schedules WHERE goal_id=?")
+      .get(value.id)
+  );
+}
 export function loadLibraryQualityGoalUnderLease(
   canonical: string,
   actor: unknown,
@@ -958,6 +1005,7 @@ export function loadLibraryQualityGoalUnderLease(
     !text(id, uuid) ||
     (!validAuthorization(auth) &&
       !isReadAuthorization(auth) &&
+      !isProductionGoalWriteAuth(auth) &&
       !isCustomGoalReadAuth(auth))
   )
     return invalid;
@@ -980,7 +1028,11 @@ export function loadLibraryQualityGoalUnderLease(
       Date.now(),
       custom?.customRead,
     );
-    if (!value) return denied;
+    if (
+      !value ||
+      (isProductionGoalWriteAuth(auth) && !productionGoalEditable(db, value))
+    )
+      return denied;
     if (custom) {
       if (
         !verifyCustomGoalRead(db, actor, value.targets, custom) ||
@@ -995,7 +1047,7 @@ export function loadLibraryQualityGoalUnderLease(
             auth.authorizeRead(actor, row.source, row.sourceRevision) === true,
         );
       if (!verified() || !verified()) return denied;
-    } else if (validAuthorization(auth)) {
+    } else if (validAuthorization(auth) || isProductionGoalWriteAuth(auth)) {
       first = authorizeAll(db, actor, value.targets, auth, false);
       if (!first) return denied;
       const last = authorizeAll(db, actor, value.targets, auth, false, first);
@@ -1100,7 +1152,12 @@ export function recordLibraryQualityGoalProgressUnderLease(
       now,
       isCustomGoalWriteAuth(auth) ? auth.customRead : undefined,
     );
-    if (!value || value.status !== "active") return denied;
+    if (
+      !value ||
+      value.status !== "active" ||
+      (isProductionGoalWriteAuth(auth) && !productionGoalEditable(db, value))
+    )
+      return denied;
     first = authorizeAll(db, actor, value.targets, auth, true);
     if (!first) return denied;
     const grouped = !!value.group;
@@ -1449,7 +1506,11 @@ export function manageLibraryQualityGoalUnderLease(
     const custom = isCustomGoalWriteAuth(auth) ? auth.customRead : undefined;
     if (!role && !custom) return denied;
     const value = readOwnedDefinition(db, actor, id, now, custom);
-    if (!value) return denied;
+    if (
+      !value ||
+      (isProductionGoalWriteAuth(auth) && !productionGoalEditable(db, value))
+    )
+      return denied;
     const mustBind =
       !!custom || action === "resume" || !("sessionDigest" in auth);
     if (mustBind) {

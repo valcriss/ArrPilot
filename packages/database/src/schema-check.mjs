@@ -2564,6 +2564,68 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
+    const goalWriteBindingMigration = manifest.get(
+      "20270102220500_oauth_quality_goal_write_bindings",
+    );
+    requireSchema(goalWriteBindingMigration, "DATABASE_SCHEMA_LAYOUT");
+    const goalWriteBindingObjects = goalWriteBindingMigration.sql
+      .split(/\n(?=CREATE |COMMIT;)/u)
+      .filter((part) => part.startsWith("CREATE "));
+    const storedGoalWriteBindingObjects = db
+      .prepare(
+        "SELECT name,sql FROM sqlite_schema WHERE name GLOB 'oauth_prod_goal_write_bindings*' AND sql IS NOT NULL",
+      )
+      .all();
+    requireSchema(
+      goalWriteBindingObjects.length === 2 &&
+        storedGoalWriteBindingObjects.length === 2,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const statement of goalWriteBindingObjects) {
+      const name = /^CREATE (?:TABLE|TRIGGER) ([a-z0-9_]+)/u.exec(
+        statement,
+      )?.[1];
+      requireSchema(
+        name &&
+          storedGoalWriteBindingObjects.some(
+            (row) =>
+              row.name === name &&
+              row.sql.trim() === statement.trim().replace(/;$/u, ""),
+          ),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    const upgradeDraftBindingMigration = manifest.get(
+      "20270102231500_oauth_quality_upgrade_draft_bindings",
+    );
+    requireSchema(upgradeDraftBindingMigration, "DATABASE_SCHEMA_LAYOUT");
+    const upgradeDraftBindingObjects = upgradeDraftBindingMigration.sql
+      .split(/\n(?=CREATE |COMMIT;)/u)
+      .filter((part) => part.startsWith("CREATE "));
+    const storedUpgradeDraftBindingObjects = db
+      .prepare(
+        "SELECT name,sql FROM sqlite_schema WHERE name GLOB 'oauth_prod_upgrade_draft_bindings*' AND sql IS NOT NULL",
+      )
+      .all();
+    requireSchema(
+      upgradeDraftBindingObjects.length === 2 &&
+        storedUpgradeDraftBindingObjects.length === 2,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const statement of upgradeDraftBindingObjects) {
+      const name = /^CREATE (?:TABLE|TRIGGER) ([a-z0-9_]+)/u.exec(
+        statement,
+      )?.[1];
+      requireSchema(
+        name &&
+          storedUpgradeDraftBindingObjects.some(
+            (row) =>
+              row.name === name &&
+              row.sql.trim() === statement.trim().replace(/;$/u, ""),
+          ),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
     const nativeMonitoringMigration = manifest.get(
       "20270102033500_oauth_native_monitoring_bindings",
     );

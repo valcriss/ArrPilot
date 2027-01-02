@@ -53,7 +53,7 @@ type Store = Pick<
 >;
 type ReadOptions = Parameters<typeof createPrivateRead>[0];
 type Permission = Parameters<ReturnType<typeof createPrivateRead>>[2];
-type ReadAuth = Parameters<Store["loadLibraryQualityGoal"]>[2];
+type ReadAuth = Parameters<Store["listLibraryQualityGoals"]>[2];
 type WriteAuth = Parameters<Store["configureLibraryQualityGoalSchedule"]>[2];
 type MutationAuth = Parameters<Store["createLibraryQualityGoal"]>[2];
 type Definition = Extract<
@@ -119,6 +119,22 @@ export const qualityGoalManageInput = qualityGoalReadInput.extend({
   action: z.enum(["pause", "resume", "delete"]),
   expectedVersion: version,
   confirmedByUser: z.literal(true),
+});
+/** Dedicated production MCP input vocabulary: only one exact film, one
+ * source, and independent explicit confirmation on each local mutation. */
+export const productionQualityGoalCreateInput = z.strictObject({
+  criterion: privateQualityGoalSelection.shape.criterion,
+  dueOn: privateQualityGoalSelection.shape.dueOn,
+  targets: z
+    .array(z.strictObject({ source, target: isolatedReleaseTarget.options[1] }))
+    .length(1),
+  confirmedByUser: z.literal(true),
+});
+export const productionQualityGoalRefreshInput = qualityGoalRefreshInput.extend(
+  { sources: z.array(source).length(1) },
+);
+export const productionQualityGoalManageInput = qualityGoalManageInput.extend({
+  sources: z.array(source).length(1),
 });
 export const qualityGoalScheduleInput = qualityGoalReadInput.extend({
   expectedDefinitionVersion: z.int().min(1).max(2147483647),

@@ -71,6 +71,8 @@ export function createProductionOAuthProviderConfig({
   enableReleaseGrabBulk = false,
   enableGlobalSupervision = false,
   enableMcpStatistics = false,
+  enableGoalWrite = false,
+  enableUpgradeDraft = false,
   now = Date.now,
 }: Readonly<{
   issuer: string;
@@ -92,6 +94,8 @@ export function createProductionOAuthProviderConfig({
   enableReleaseGrabBulk?: boolean;
   enableGlobalSupervision?: boolean;
   enableMcpStatistics?: boolean;
+  enableGoalWrite?: boolean;
+  enableUpgradeDraft?: boolean;
   now?: () => number;
 }>) {
   const origin = readProductionOrigin(issuer);
@@ -122,6 +126,8 @@ export function createProductionOAuthProviderConfig({
     enableReleaseGrabBulk,
     enableGlobalSupervision,
     enableMcpStatistics,
+    enableGoalWrite,
+    enableUpgradeDraft,
   );
   async function callbackFor(value: unknown): Promise<string | null> {
     if (manualClient && value === manualClient.id)
@@ -182,6 +188,8 @@ export function createProductionOAuthProviderConfig({
           enableReleaseGrabBulk,
           enableGlobalSupervision,
           enableMcpStatistics,
+          enableGoalWrite,
+          enableUpgradeDraft,
         ) !== null &&
         productionOAuthGrantScopeSubset(
           value.scope ?? localPrivateOAuthScope,
@@ -199,6 +207,8 @@ export function createProductionOAuthProviderConfig({
           enableReleaseGrabBulk,
           enableGlobalSupervision,
           enableMcpStatistics,
+          enableGoalWrite,
+          enableUpgradeDraft,
         ) &&
         (await isKnownAccount(value.accountId))
       );
@@ -356,6 +366,8 @@ export function createProductionOAuthProviderConfig({
         enableReleaseGrabBulk,
         enableGlobalSupervision,
         enableMcpStatistics,
+        enableGoalWrite,
+        enableUpgradeDraft,
       ),
     ],
     pkce: { required: () => true },
@@ -464,6 +476,8 @@ export function createProductionOAuthProviderConfig({
               enableReleaseGrabBulk,
               enableGlobalSupervision,
               enableMcpStatistics,
+              enableGoalWrite,
+              enableUpgradeDraft,
             ).join(" "),
             audience: resource.href,
             accessTokenFormat: "opaque",

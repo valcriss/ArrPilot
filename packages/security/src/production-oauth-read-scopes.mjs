@@ -60,6 +60,49 @@ export function parseProductionOAuthMcpStatisticsScopes(value) {
     : null;
 }
 
+/** Dedicated owner-local quality goal mutations. This exact scope set is
+ * never inferred from ordinary preference writes or other native commands. */
+export const productionOAuthGoalWriteScopes = Object.freeze([
+  "library:read",
+  "preferences:read",
+  "quality:read",
+  "quality:goals:write",
+]);
+export function parseProductionOAuthGoalWriteScopes(value) {
+  if (
+    typeof value !== "string" ||
+    value.length !== productionOAuthGoalWriteScopes.join(" ").length ||
+    !/^[a-z:]+(?: [a-z:]+)*$/u.test(value)
+  )
+    return null;
+  const parts = value.split(" ");
+  return parts.length === productionOAuthGoalWriteScopes.length &&
+    productionOAuthGoalWriteScopes.every((s) => parts.includes(s))
+    ? productionOAuthGoalWriteScopes
+    : null;
+}
+/** Dedicated local disabled upgrade-rule draft. Not a permission to execute
+ * a native command or enable a scheduled search. Never combined with a goal,
+ * preference or immediate native publication scope. */
+export const productionOAuthUpgradeDraftScopes = Object.freeze([
+  "library:read",
+  "quality:read",
+  "supervision:read",
+  "quality:rules:write",
+]);
+export function parseProductionOAuthUpgradeDraftScopes(value) {
+  if (
+    typeof value !== "string" ||
+    value.length !== productionOAuthUpgradeDraftScopes.join(" ").length ||
+    !/^[a-z:]+(?: [a-z:]+)*$/u.test(value)
+  )
+    return null;
+  const parts = value.split(" ");
+  return parts.length === productionOAuthUpgradeDraftScopes.length &&
+    productionOAuthUpgradeDraftScopes.every((scope) => parts.includes(scope))
+    ? productionOAuthUpgradeDraftScopes
+    : null;
+}
 export function parseProductionOAuthReadScopes(value) {
   if (
     typeof value !== "string" ||
@@ -146,6 +189,8 @@ export function parseProductionOAuthGrantScopes(
   enableReleaseGrabBulk = false,
   enableGlobalSupervision = false,
   enableMcpStatistics = false,
+  enableGoalWrite = false,
+  enableUpgradeDraft = false,
 ) {
   if (enableGlobalSupervision === true) {
     const global = parseProductionOAuthGlobalSupervisionScopes(value);
@@ -154,6 +199,14 @@ export function parseProductionOAuthGrantScopes(
   if (enableMcpStatistics === true) {
     const stats = parseProductionOAuthMcpStatisticsScopes(value);
     if (stats) return stats;
+  }
+  if (enableGoalWrite === true) {
+    const goal = parseProductionOAuthGoalWriteScopes(value);
+    if (goal) return goal;
+  }
+  if (enableUpgradeDraft === true) {
+    const rule = parseProductionOAuthUpgradeDraftScopes(value);
+    if (rule) return rule;
   }
   const read = parseProductionOAuthReadScopes(value);
   if (read) return read;
@@ -255,6 +308,8 @@ export function productionOAuthGrantScopeSubset(
   enableReleaseGrabBulk = false,
   enableGlobalSupervision = false,
   enableMcpStatistics = false,
+  enableGoalWrite = false,
+  enableUpgradeDraft = false,
 ) {
   const r = parseProductionOAuthGrantScopes(
     requested,
@@ -271,6 +326,8 @@ export function productionOAuthGrantScopeSubset(
     enableReleaseGrabBulk,
     enableGlobalSupervision,
     enableMcpStatistics,
+    enableGoalWrite,
+    enableUpgradeDraft,
   );
   const a = parseProductionOAuthGrantScopes(
     approved,
@@ -287,6 +344,8 @@ export function productionOAuthGrantScopeSubset(
     enableReleaseGrabBulk,
     enableGlobalSupervision,
     enableMcpStatistics,
+    enableGoalWrite,
+    enableUpgradeDraft,
   );
   return !!r && !!a && r.every((scope) => a.includes(scope));
 }

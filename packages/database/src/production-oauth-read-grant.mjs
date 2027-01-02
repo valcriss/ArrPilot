@@ -636,6 +636,14 @@ function liveRoleScope(db, actor, scopes) {
     )
     .get(actor);
   if (!row) return null;
+  if (scopes.includes("quality:rules:write"))
+    return row.builtin === 1 && row.roleKey === "administrator"
+      ? { kind: "builtin" }
+      : null;
+  if (scopes.includes("quality:goals:write"))
+    return row.builtin === 1 && ["administrator", "user"].includes(row.roleKey)
+      ? { kind: "builtin" }
+      : null;
   if (
     scopes.includes("supervision:global") ||
     scopes.includes("supervision:statistics")
@@ -712,6 +720,8 @@ export function createProductionOAuthReadGrantStore(
     enableReleaseGrabBulk = false,
     enableGlobalSupervision = false,
     enableMcpStatistics = false,
+    enableGoalWrite = false,
+    enableUpgradeDraft = false,
   },
 ) {
   let url;
@@ -842,6 +852,8 @@ export function createProductionOAuthReadGrantStore(
       enableReleaseGrabBulk,
       enableGlobalSupervision,
       enableMcpStatistics,
+      enableGoalWrite,
+      enableUpgradeDraft,
     );
   }
   function readScopeSet(db, row) {
@@ -895,6 +907,88 @@ export function createProductionOAuthReadGrantStore(
         Buffer.from(saved.mac, "hex"),
       )
     );
+  }
+  const goalWriteMac = (row, source, revision, epoch) =>
+    digest(
+      "quality-goal-write-binding",
+      row.grant_digest,
+      row.user_id,
+      row.client_digest,
+      row.approval_session_id,
+      source,
+      revision,
+      epoch,
+    );
+  const grantEpoch = (db, actor, source) => {
+    const value = db
+      .prepare(
+        "SELECT revision FROM custom_source_grant_revisions WHERE user_id=? AND instance_id=?",
+      )
+      .get(actor, source)?.revision;
+    return typeof value === "string" && /^[0-9a-f]{32}$/u.test(value)
+      ? value
+      : null;
+  };
+  const goalConsentStamp = (actor, session, source, revision, epoch) =>
+    digest(
+      "quality-goal-write-consent",
+      actor,
+      session,
+      source,
+      revision,
+      epoch,
+    );
+  function readGoalWriteBinding(db, actor, source) {
+    const row = db
+      .prepare(
+        `SELECT source.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.address,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId FROM arr_instance_grants grant_row JOIN arr_instances source ON source.id=grant_row.instance_id JOIN arr_instance_connections c ON c.instance_id=source.id WHERE grant_row.user_id=? AND grant_row.instance_id=? AND ${currentSource}`,
+      )
+      .get(actor, source);
+    const epoch = grantEpoch(db, actor, source);
+    if (
+      !row ||
+      row.kind !== "radarr" ||
+      typeof row.baseUrl !== "string" ||
+      !row.baseUrl.startsWith("https://") ||
+      !epoch
+    )
+      return null;
+    const revision = createHash("sha256")
+      .update(
+        JSON.stringify([
+          source,
+          row.kind,
+          row.baseUrl,
+          row.envelope,
+          row.address,
+          String(row.activated),
+          row.version,
+          row.activationId,
+        ]),
+      )
+      .digest("hex");
+    return { revision, epoch };
+  }
+  function checkedGoalWriteBinding(db, row, source, revision, epoch) {
+    const saved = db
+      .prepare(
+        "SELECT binding_revision AS revision,source_grant_revision AS epoch,binding_mac AS mac FROM oauth_prod_goal_write_bindings WHERE grant_digest=? AND source_id=?",
+      )
+      .get(row.grant_digest, source);
+    return saved &&
+      saved.revision === revision &&
+      saved.epoch === epoch &&
+      reference(saved.revision) &&
+      reference(saved.mac) &&
+      timingSafeEqual(
+        Buffer.from(
+          goalWriteMac(row, source, saved.revision, saved.epoch),
+          "hex",
+        ),
+        Buffer.from(saved.mac, "hex"),
+      )
+      ? saved.mac
+      : null;
   }
   // The exact approved epoch, compatible native version and source revision are
   // captured inside the same transaction as the consent and each native write.
@@ -1151,6 +1245,67 @@ export function createProductionOAuthReadGrantStore(
         operation === "targeted-search" ? row.targetedEpoch : row.releaseEpoch,
     };
   }
+  // Deliberately separate MAC domain and proof from native-command authority.
+  // The write epoch is an eligibility fence, not a credential for execution.
+  function readUpgradeDraftBinding(db, actor, source) {
+    const row = db
+      .prepare("SELECT kind FROM arr_instances WHERE id=?")
+      .get(source);
+    if (row?.kind !== "radarr") return null;
+    const native = readCommandBinding(db, actor, source, "targeted-search");
+    const epoch = grantEpoch(db, actor, source);
+    return native && epoch
+      ? {
+          revision: native.revision,
+          activationId: native.activationId,
+          writeEpoch: native.writeEpoch,
+          epoch,
+        }
+      : null;
+  }
+  const upgradeDraftConsentStamp = (actor, session, source, binding) =>
+    digest(
+      "quality-upgrade-draft-consent",
+      actor,
+      session,
+      source,
+      binding.revision,
+      binding.activationId,
+      binding.writeEpoch,
+      binding.epoch,
+    );
+  const upgradeDraftMac = (row, source, b) =>
+    digest(
+      "quality-upgrade-draft-binding",
+      row.grant_digest,
+      row.user_id,
+      row.client_digest,
+      row.approval_session_id,
+      source,
+      b.revision,
+      b.activationId,
+      b.writeEpoch,
+      b.epoch,
+    );
+  function checkedUpgradeDraftBinding(db, row, source, binding) {
+    const saved = db
+      .prepare(
+        "SELECT binding_revision AS revision,activation_id AS activationId,write_epoch AS writeEpoch,source_grant_revision AS epoch,binding_mac AS mac FROM oauth_prod_upgrade_draft_bindings WHERE grant_digest=? AND source_id=?",
+      )
+      .get(row.grant_digest, source);
+    return saved &&
+      saved.revision === binding.revision &&
+      saved.activationId === binding.activationId &&
+      saved.writeEpoch === binding.writeEpoch &&
+      saved.epoch === binding.epoch &&
+      reference(saved.mac) &&
+      timingSafeEqual(
+        Buffer.from(upgradeDraftMac(row, source, binding), "hex"),
+        Buffer.from(saved.mac, "hex"),
+      )
+      ? saved.mac
+      : null;
+  }
   const commandConsentRevision = (actor, sessionId, source, binding) =>
     digest(
       "native-command-consent-review",
@@ -1314,7 +1469,9 @@ export function createProductionOAuthReadGrantStore(
     if (
       !present ||
       !assurance ||
-      ((additionalScopes.includes("supervision:global") ||
+      ((additionalScopes.includes("quality:rules:write") ||
+        additionalScopes.includes("quality:goals:write") ||
+        additionalScopes.includes("supervision:global") ||
         additionalScopes.includes("supervision:statistics")) &&
         assurance !== "mfa") ||
       !liveRoleScope(db, row.user_id, ["library:read", ...additionalScopes])
@@ -1348,6 +1505,50 @@ export function createProductionOAuthReadGrantStore(
     ) {
       revoke(db, row.grant_digest);
       return null;
+    }
+    // The dedicated goal writer must never revive an old approval when an
+    // instance is disconnected, reactivated or its source grant is restored.
+    // Revalidate all selected epochs before issuing any fresh token admission.
+    if (additionalScopes.includes("quality:goals:write")) {
+      const bound = db
+        .prepare(
+          "SELECT source_id AS id FROM oauth_prod_goal_write_bindings WHERE grant_digest=? ORDER BY source_id",
+        )
+        .all(row.grant_digest)
+        .map((r) => r.id);
+      if (
+        bound.length !== sources.length ||
+        sources.some((source, i) => {
+          if (bound[i] !== source) return true;
+          const live = readGoalWriteBinding(db, row.user_id, source);
+          return (
+            !live ||
+            !checkedGoalWriteBinding(db, row, source, live.revision, live.epoch)
+          );
+        })
+      ) {
+        revoke(db, row.grant_digest);
+        return null;
+      }
+    }
+    if (additionalScopes.includes("quality:rules:write")) {
+      const bound = db
+        .prepare(
+          "SELECT source_id AS id FROM oauth_prod_upgrade_draft_bindings WHERE grant_digest=? ORDER BY source_id",
+        )
+        .all(row.grant_digest)
+        .map((r) => r.id);
+      if (
+        bound.length !== sources.length ||
+        sources.some((source, i) => {
+          if (bound[i] !== source) return true;
+          const live = readUpgradeDraftBinding(db, row.user_id, source);
+          return !live || !checkedUpgradeDraftBinding(db, row, source, live);
+        })
+      ) {
+        revoke(db, row.grant_digest);
+        return null;
+      }
     }
     const keep = new Set(sources);
     for (const { id } of db
@@ -1523,6 +1724,76 @@ export function createProductionOAuthReadGrantStore(
         secret.fill(0);
       }
     },
+    async qualityGoalConsentRevision(actor, source, sessionDigest) {
+      if (
+        !enableGoalWrite ||
+        !identifier(actor) ||
+        !sourceId(source) ||
+        !(sessionDigest instanceof Uint8Array) ||
+        sessionDigest.length !== 32
+      )
+        return null;
+      const secret = Buffer.from(sessionDigest);
+      try {
+        return operate((db, now) => {
+          const session = db
+            .prepare(
+              `SELECT session.id AS id FROM web_sessions session JOIN user_accounts account ON account.id=session.user_id JOIN roles role ON role.key=account.role_key WHERE session.user_id=? AND session.token_digest=? AND ${currentSession}`,
+            )
+            .get(actor, secret, now, now, now);
+          if (
+            !session ||
+            readLiveSessionAssurance(db, session.id, actor, now) !== "mfa" ||
+            !liveRoleScope(db, actor, ["library:read", "quality:goals:write"])
+          )
+            return null;
+          const binding = readGoalWriteBinding(db, actor, source);
+          return binding
+            ? goalConsentStamp(
+                actor,
+                session.id,
+                source,
+                binding.revision,
+                binding.epoch,
+              )
+            : null;
+        });
+      } finally {
+        secret.fill(0);
+      }
+    },
+    async qualityUpgradeDraftConsentRevision(actor, source, sessionDigest) {
+      if (
+        !enableUpgradeDraft ||
+        !identifier(actor) ||
+        !sourceId(source) ||
+        !(sessionDigest instanceof Uint8Array) ||
+        sessionDigest.length !== 32
+      )
+        return null;
+      const secret = Buffer.from(sessionDigest);
+      try {
+        return operate((db, now) => {
+          const session = db
+            .prepare(
+              `SELECT session.id AS id FROM web_sessions session JOIN user_accounts account ON account.id=session.user_id JOIN roles role ON role.key=account.role_key WHERE session.user_id=? AND session.token_digest=? AND ${currentSession}`,
+            )
+            .get(actor, secret, now, now, now);
+          if (
+            !session ||
+            readLiveSessionAssurance(db, session.id, actor, now) !== "mfa" ||
+            !liveRoleScope(db, actor, ["library:read", "quality:rules:write"])
+          )
+            return null;
+          const b = readUpgradeDraftBinding(db, actor, source);
+          return b
+            ? upgradeDraftConsentStamp(actor, session.id, source, b)
+            : null;
+        });
+      } finally {
+        secret.fill(0);
+      }
+    },
     async activate({
       clientId,
       grantId,
@@ -1548,6 +1819,7 @@ export function createProductionOAuthReadGrantStore(
         !Array.isArray(sources) ||
         sources.length < 1 ||
         sources.length > maxSources ||
+        (scopes.includes("quality:rules:write") && sources.length !== 1) ||
         new Set(sources).size !== sources.length ||
         !sources.every(sourceId) ||
         !revisions ||
@@ -1638,12 +1910,16 @@ export function createProductionOAuthReadGrantStore(
             return false;
           const role = liveRoleScope(db, accountId, scopes);
           if (!role) return false;
+          const goalBindings = new Map();
+          const upgradeDraftBindings = new Map();
           const nativeBindings = new Map();
           const additionBindings = new Map();
           const commandBindings = [];
           const policyBindings = [];
           if (
-            (scopes.includes("monitoring:write") ||
+            (scopes.includes("quality:rules:write") ||
+              scopes.includes("quality:goals:write") ||
+              scopes.includes("monitoring:write") ||
               scopes.includes("supervision:global") ||
               scopes.includes("supervision:statistics") ||
               includesAddition(scopes) ||
@@ -1671,7 +1947,9 @@ export function createProductionOAuthReadGrantStore(
               (scopes.includes("monitoring:mode") &&
                 (row.kind !== "sonarr" || row.version !== "4.0.20.3014")) ||
               (role.kind === "custom" && !authority) ||
-              (scopes.includes("preferences:write") &&
+              ((scopes.includes("preferences:write") ||
+                scopes.includes("quality:goals:write") ||
+                scopes.includes("quality:rules:write")) &&
                 (typeof row.baseUrl !== "string" ||
                   !row.baseUrl.startsWith("https://")))
             )
@@ -1698,7 +1976,34 @@ export function createProductionOAuthReadGrantStore(
                 ]),
               )
               .digest("hex");
-            if (revision !== revisions[source]) return false;
+            if (scopes.includes("quality:rules:write")) {
+              const b = readUpgradeDraftBinding(db, accountId, source);
+              if (
+                !b ||
+                b.revision !== revision ||
+                role.kind !== "builtin" ||
+                upgradeDraftConsentStamp(accountId, session.id, source, b) !==
+                  revisions[source]
+              )
+                return false;
+              upgradeDraftBindings.set(source, b);
+            } else if (scopes.includes("quality:goals:write")) {
+              const binding = readGoalWriteBinding(db, accountId, source);
+              if (
+                !binding ||
+                binding.revision !== revision ||
+                role.kind !== "builtin" ||
+                goalConsentStamp(
+                  accountId,
+                  session.id,
+                  source,
+                  binding.revision,
+                  binding.epoch,
+                ) !== revisions[source]
+              )
+                return false;
+              goalBindings.set(source, binding);
+            } else if (revision !== revisions[source]) return false;
             if (scopes.includes("monitoring:write")) {
               const binding = readMonitoringBinding(db, accountId, source);
               if (
@@ -1832,6 +2137,57 @@ export function createProductionOAuthReadGrantStore(
             "INSERT INTO oauth_production_read_sources VALUES(?,?,?)",
           );
           for (const source of sources) insert.run(id, accountId, source);
+          if (scopes.includes("quality:rules:write")) {
+            if (
+              role.kind !== "builtin" ||
+              upgradeDraftBindings.size !== sources.length
+            )
+              return false;
+            const row = {
+              grant_digest: id,
+              user_id: accountId,
+              client_digest: clientDigest(clientId),
+              approval_session_id: session.id,
+            };
+            const insert = db.prepare(
+              "INSERT INTO oauth_prod_upgrade_draft_bindings VALUES(?,?,?,?,?,?,?)",
+            );
+            for (const source of sources) {
+              const b = upgradeDraftBindings.get(source);
+              insert.run(
+                id,
+                source,
+                b.revision,
+                b.epoch,
+                b.activationId,
+                b.writeEpoch,
+                upgradeDraftMac(row, source, b),
+              );
+            }
+          }
+          if (scopes.includes("quality:goals:write")) {
+            if (role.kind !== "builtin" || goalBindings.size !== sources.length)
+              throw unavailable();
+            const row = {
+              grant_digest: id,
+              user_id: accountId,
+              client_digest: clientDigest(clientId),
+              approval_session_id: session.id,
+            };
+            const bind = db.prepare(
+              "INSERT INTO oauth_prod_goal_write_bindings VALUES(?,?,?,?,?)",
+            );
+            for (const source of sources) {
+              const binding = goalBindings.get(source);
+              bind.run(
+                id,
+                source,
+                binding.revision,
+                binding.epoch,
+                goalWriteMac(row, source, binding.revision, binding.epoch),
+              );
+            }
+          }
           if (scopes.includes("preferences:write")) {
             if (role.kind !== "builtin") throw unavailable();
             const row = {
@@ -1942,6 +2298,193 @@ export function createProductionOAuthReadGrantStore(
       } finally {
         secret.fill(0);
       }
+    },
+    qualityUpgradeDraftAuthority(
+      clientId,
+      grantId,
+      accountId,
+      source,
+      expiresAtSeconds,
+      signal,
+    ) {
+      if (
+        !enableUpgradeDraft ||
+        closed ||
+        !clientKind(clientId) ||
+        !identifier(grantId) ||
+        !identifier(accountId) ||
+        !sourceId(source) ||
+        !Number.isSafeInteger(expiresAtSeconds) ||
+        expiresAtSeconds <= 0 ||
+        !(signal instanceof globalThis.AbortSignal) ||
+        signal.aborted
+      )
+        return null;
+      const id = grantDigest(clientId, grantId);
+      // This closure is never a native-command credential. It may be used
+      // solely inside a local draft transaction and its read-only preflight.
+      return (db, actor, selectedSource, now) => {
+        if (
+          closed ||
+          signal.aborted ||
+          actor !== accountId ||
+          selectedSource !== source ||
+          !Number.isSafeInteger(now) ||
+          now <= 0 ||
+          Math.floor(now / 1000) >= expiresAtSeconds
+        )
+          return null;
+        try {
+          const high = db
+            .prepare(
+              "SELECT high_water_ms AS t FROM oauth_production_read_clock WHERE singleton=1",
+            )
+            .get()?.t;
+          if (
+            !Number.isSafeInteger(high) ||
+            high < 0 ||
+            Math.floor(Math.max(now, high) / 1000) >= expiresAtSeconds
+          )
+            return null;
+          const time = Math.max(now, high),
+            row = exact(db, clientId, grantId);
+          if (
+            !row ||
+            row.grant_digest !== id ||
+            row.user_id !== actor ||
+            row.revoked !== 0 ||
+            row.expires_at_ms <= time ||
+            row.created_at_ms > time ||
+            readLiveGrantAssurance(db, id, actor, time) !== "mfa"
+          )
+            return null;
+          const scopes = readScopeSet(db, row);
+          if (
+            !scopes?.includes("quality:rules:write") ||
+            liveRoleScope(db, actor, ["library:read", ...scopes])?.kind !==
+              "builtin"
+          )
+            return null;
+          const binding = readUpgradeDraftBinding(db, actor, source);
+          const stamp =
+            binding && checkedUpgradeDraftBinding(db, row, source, binding);
+          return stamp && binding && !signal.aborted
+            ? Object.freeze({
+                sourceId: source,
+                kind: "radarr",
+                activationId: binding.activationId,
+                writeEpoch: binding.writeEpoch,
+                revision: binding.revision,
+                epoch: binding.epoch,
+                stamp,
+              })
+            : null;
+        } catch {
+          return null;
+        }
+      };
+    },
+    qualityGoalWriteAuthority(
+      clientId,
+      grantId,
+      accountId,
+      source,
+      expiresAtSeconds,
+      signal,
+    ) {
+      if (
+        !enableGoalWrite ||
+        closed ||
+        !clientKind(clientId) ||
+        !identifier(grantId) ||
+        !identifier(accountId) ||
+        !sourceId(source) ||
+        !Number.isSafeInteger(expiresAtSeconds) ||
+        expiresAtSeconds <= 0 ||
+        !(signal instanceof globalThis.AbortSignal) ||
+        signal.aborted
+      )
+        return null;
+      const id = grantDigest(clientId, grantId);
+      return (db, actor, selectedSource, revision, now) => {
+        if (
+          closed ||
+          signal.aborted ||
+          actor !== accountId ||
+          selectedSource !== source ||
+          !reference(revision) ||
+          !Number.isSafeInteger(now) ||
+          now <= 0 ||
+          Math.floor(now / 1000) >= expiresAtSeconds
+        )
+          return null;
+        try {
+          const high = db
+            .prepare(
+              "SELECT high_water_ms AS t FROM oauth_production_read_clock WHERE singleton=1",
+            )
+            .get()?.t;
+          if (
+            !Number.isSafeInteger(high) ||
+            high < 0 ||
+            Math.floor(Math.max(now, high) / 1000) >= expiresAtSeconds
+          )
+            return null;
+          const time = Math.max(now, high),
+            row = exact(db, clientId, grantId);
+          if (
+            !row ||
+            row.grant_digest !== id ||
+            row.user_id !== actor ||
+            row.revoked !== 0 ||
+            row.expires_at_ms <= time ||
+            row.created_at_ms > time ||
+            readLiveGrantAssurance(db, id, actor, time) !== "mfa"
+          )
+            return null;
+          const scopes = readScopeSet(db, row);
+          if (
+            !scopes?.includes("quality:goals:write") ||
+            !scopes.includes("quality:read") ||
+            !scopes.includes("preferences:read") ||
+            liveRoleScope(db, actor, ["library:read", ...scopes])?.kind !==
+              "builtin"
+          )
+            return null;
+          const epoch = grantEpoch(db, actor, source);
+          const stamp =
+            epoch && checkedGoalWriteBinding(db, row, source, revision, epoch);
+          if (!stamp) return null;
+          const current = db
+            .prepare(
+              `SELECT source.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.address,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId FROM oauth_production_read_sources selected JOIN arr_instance_grants grant_row ON grant_row.user_id=selected.user_id AND grant_row.instance_id=selected.source_id JOIN arr_instances source ON source.id=selected.source_id JOIN arr_instance_connections c ON c.instance_id=source.id WHERE selected.grant_digest=? AND selected.user_id=? AND selected.source_id=? AND ${currentSource}`,
+            )
+            .get(id, actor, source);
+          return !!current &&
+            current.kind === "radarr" &&
+            typeof current.baseUrl === "string" &&
+            current.baseUrl.startsWith("https://") &&
+            createHash("sha256")
+              .update(
+                JSON.stringify([
+                  source,
+                  current.kind,
+                  current.baseUrl,
+                  current.envelope,
+                  current.address,
+                  String(current.activated),
+                  current.version,
+                  current.activationId,
+                ]),
+              )
+              .digest("hex") === revision &&
+            !signal.aborted
+            ? Buffer.from(stamp, "hex")
+            : null;
+        } catch {
+          return null;
+        }
+      };
     },
     preferenceWriteAuthority(
       clientId,

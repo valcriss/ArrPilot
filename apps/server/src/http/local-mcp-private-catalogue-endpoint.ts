@@ -128,7 +128,20 @@ import {
   matchesQualityGoalGroupReference,
 } from "../application/private-quality-goal-group.js";
 import {
+  productionUpgradeDraftPrepareInput,
+  productionUpgradeDraftSaveInput,
+  productionUpgradeDraftListInput,
+  productionUpgradeDraftReadInput,
+  productionUpgradeDraftPreviewOutput,
+  productionUpgradeDraftSavedOutput,
+  productionUpgradeDraftListedOutput,
+  productionUpgradeDraftReadOutput,
+} from "../application/production-quality-upgrade-draft.js";
+import {
   qualityGoalCreateInput,
+  productionQualityGoalCreateInput,
+  productionQualityGoalRefreshInput,
+  productionQualityGoalManageInput,
   qualityGoalListInput,
   qualityGoalReadInput,
   qualityGoalRefreshInput,
@@ -871,6 +884,14 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   > &
     Partial<Pick<ReturnType<typeof createLocalMcpLibraryWatch>, "save">>;
   libraryQualityGoals?: ReturnType<typeof createLocalMcpLibraryQualityGoals>;
+  productionUpgradeDrafts?: Record<
+    "prepare" | "save" | "list" | "read",
+    (auth: AuthInfo, input: unknown, signal: AbortSignal) => Promise<unknown>
+  >;
+  productionGoalWrites?: Pick<
+    ReturnType<typeof createLocalMcpLibraryQualityGoals>,
+    "create" | "refresh" | "manage"
+  >;
   libraryQualityGoalReads?: Pick<
     ReturnType<typeof createLocalMcpLibraryQualityGoals>,
     | "previewGroup"
@@ -1603,6 +1624,20 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         }
       }
       const qualityGoalWriter = options.libraryQualityGoals;
+      const dedicatedGoalWriter =
+        options.productionScopeGating &&
+        authInfo?.scopes.length === 4 &&
+        [
+          "library:read",
+          "preferences:read",
+          "quality:read",
+          "quality:goals:write",
+        ].every((s) => authInfo.scopes.includes(s))
+          ? options.productionGoalWrites
+          : undefined;
+      const goalMutationWriter =
+        dedicatedGoalWriter ??
+        (legacyPreferenceWrite() ? qualityGoalWriter : undefined);
       const qualityGoals = qualityGoalWriter ?? options.libraryQualityGoalReads;
       if (qualityGoals && authInfo?.scopes.includes("preferences:read")) {
         const denied = () => ({
@@ -1691,10 +1726,14 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 return denied();
               return answer({
                 ...out.data,
-                canEdit: out.data.canEdit && legacyPreferenceWrite(),
+                canEdit:
+                  out.data.canEdit &&
+                  (legacyPreferenceWrite() || !!dedicatedGoalWriter),
                 goals: out.data.goals.map((g) => ({
                   ...g,
-                  canEdit: g.canEdit && legacyPreferenceWrite(),
+                  canEdit:
+                    g.canEdit &&
+                    (legacyPreferenceWrite() || !!dedicatedGoalWriter),
                 })),
               });
             } catch {
@@ -1731,7 +1770,9 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 ...out.data,
                 goal: {
                   ...out.data.goal,
-                  canEdit: out.data.goal.canEdit && legacyPreferenceWrite(),
+                  canEdit:
+                    out.data.goal.canEdit &&
+                    (legacyPreferenceWrite() || !!dedicatedGoalWriter),
                 },
               });
             } catch {
@@ -1973,23 +2014,31 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               }
             },
           );
+        }
+        if (goalMutationWriter) {
           server.registerTool(
             "create_quality_goal",
             {
-              description:
-                "After explicit confirmation, create a private consultative goal for exact selected film/episode identities or a complete reviewed native group, declared file or configured quality/format cutoff. For a mixed list, include the exact preview reference and all targets across both explicitly approved sources, including the series manifest. Reads native declarations to pin the current profile, but never changes Arr or triggers searches or downloads. Requires preferences:write. Do not retry an uncertain create without listing existing goals.",
-              inputSchema: qualityGoalCreateInput,
+              description: dedicatedGoalWriter
+                ? "With explicit confirmation, create one private unscheduled Radarr film goal at the approved HTTPS source. No native Arr change, search, download, schedule or notices. Requires quality:goals:write. Do not retry an uncertain create without listing goals."
+                : "After explicit confirmation, create a private consultative goal for exact selected film/episode identities or a complete reviewed native group, declared file or configured quality/format cutoff. For a mixed list, include the exact preview reference and all targets across both explicitly approved sources, including the series manifest. Reads native declarations to pin the current profile, but never changes Arr or triggers searches or downloads. Requires preferences:write. Do not retry an uncertain create without listing existing goals.",
+              inputSchema: dedicatedGoalWriter
+                ? productionQualityGoalCreateInput
+                : qualityGoalCreateInput,
               outputSchema: qualityGoalCreatedOutput,
               annotations: writeHints,
             },
-            async (input, ctx) => {
+            async (
+              input: z.infer<typeof qualityGoalCreateInput>,
+              ctx: ServerContext,
+            ) => {
               const signal = AbortSignal.any([
                 AbortSignal.timeout(30000),
                 ctx.mcpReq.signal,
               ]);
               try {
                 const out = qualityGoalCreatedOutput.safeParse(
-                  await qualityGoalWriter.create(authInfo, input, signal),
+                  await goalMutationWriter.create(authInfo, input, signal),
                 );
                 if (!out.success || signal.aborted) return denied();
                 return answer(out.data);
@@ -2001,9 +2050,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           server.registerTool(
             "evaluate_quality_goal",
             {
-              description:
-                "Explicitly evaluate and record fresh declared progress for your exact goal version. No Arr write, search, download or physical evidence. If a profile or group membership changed, review is required. Requires preferences:write.",
-              inputSchema: qualityGoalRefreshInput,
+              description: dedicatedGoalWriter
+                ? "With explicit confirmation, evaluate and record fresh declared progress for your exact unscheduled film goal version. No Arr mutation. Requires quality:goals:write."
+                : "Explicitly evaluate and record fresh declared progress for your exact goal version. No Arr write, search, download or physical evidence. If a profile or group membership changed, review is required. Requires preferences:write.",
+              inputSchema: dedicatedGoalWriter
+                ? productionQualityGoalRefreshInput
+                : qualityGoalRefreshInput,
               outputSchema: qualityGoalVisibleOutput,
               annotations: writeHints,
             },
@@ -2014,7 +2066,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               ]);
               try {
                 const out = qualityGoalVisibleOutput.safeParse(
-                  await qualityGoalWriter.refresh(authInfo, input, signal),
+                  await goalMutationWriter.refresh(authInfo, input, signal),
                 );
                 if (
                   !out.success ||
@@ -2033,9 +2085,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           server.registerTool(
             "manage_quality_goal",
             {
-              description:
-                "With explicit confirmation, pause, resume or delete only your local quality goal at the exact version. Deleting a goal never deletes Arr media or files. Resume requires unchanged current source grants. Requires preferences:write.",
-              inputSchema: qualityGoalManageInput,
+              description: dedicatedGoalWriter
+                ? "With explicit confirmation, pause, resume or delete your unscheduled singleton film goal at its exact version. No Arr media or files are changed. Requires quality:goals:write."
+                : "With explicit confirmation, pause, resume or delete only your local quality goal at the exact version. Deleting a goal never deletes Arr media or files. Resume requires unchanged current source grants. Requires preferences:write.",
+              inputSchema: dedicatedGoalWriter
+                ? productionQualityGoalManageInput
+                : qualityGoalManageInput,
               outputSchema: qualityGoalManagedOutput,
               annotations: { ...writeHints, destructiveHint: true },
             },
@@ -2046,7 +2101,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               ]);
               try {
                 const out = qualityGoalManagedOutput.safeParse(
-                  await qualityGoalWriter.manage(authInfo, input, signal),
+                  await goalMutationWriter.manage(authInfo, input, signal),
                 );
                 if (
                   !out.success ||
@@ -2065,6 +2120,165 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             },
           );
         }
+      }
+      const upgradeDraftWriter =
+        options.productionScopeGating &&
+        authInfo?.scopes.length === 4 &&
+        [
+          "library:read",
+          "quality:read",
+          "supervision:read",
+          "quality:rules:write",
+        ].every((s) => authInfo.scopes.includes(s))
+          ? options.productionUpgradeDrafts
+          : undefined;
+      if (upgradeDraftWriter && authInfo) {
+        const denied = () => ({
+          isError: true,
+          content: [
+            {
+              type: "text" as const,
+              text: "Quality upgrade draft not visible or unavailable. Read the draft list before repeating an uncertain save.",
+            },
+          ],
+        });
+        const answer = (value: object) => ({
+          content: [{ type: "text" as const, text: JSON.stringify(value) }],
+          structuredContent: value as Record<string, unknown>,
+        });
+        server.registerTool(
+          "prepare_quality_upgrade_rule",
+          {
+            description:
+              "Read exact current Radarr film/profile evidence and preview an inactive quality upgrade draft only. No native command, schedule or activation. Present the exact preview to the user before saving.",
+            inputSchema: productionUpgradeDraftPrepareInput,
+            outputSchema: productionUpgradeDraftPreviewOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(25000),
+            ]);
+            try {
+              const r = productionUpgradeDraftPreviewOutput.safeParse(
+                await upgradeDraftWriter.prepare(authInfo, input, signal),
+              );
+              if (
+                !r.success ||
+                signal.aborted ||
+                r.data.source !== input.source ||
+                JSON.stringify(r.data.target) !==
+                  JSON.stringify(input.target) ||
+                r.data.intervalDays !== input.intervalDays ||
+                r.data.cooldownDays !== input.cooldownDays ||
+                r.data.priority !== input.priority
+              )
+                return denied();
+              return answer(r.data);
+            } catch {
+              return denied();
+            }
+          },
+        );
+        server.registerTool(
+          "create_quality_upgrade_rule",
+          {
+            description:
+              "After explicit informed confirmation of the exact 2-minute preview, save a disabled local single-film upgrade-rule draft. This NEVER activates a scheduled rule, performs a search or writes Arr. Activation requires a separate authorized Web decision; read drafts before retrying an uncertain save.",
+            inputSchema: productionUpgradeDraftSaveInput,
+            outputSchema: productionUpgradeDraftSavedOutput,
+            annotations: {
+              readOnlyHint: false,
+              destructiveHint: false,
+              openWorldHint: false,
+              idempotentHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(25000),
+            ]);
+            try {
+              const r = productionUpgradeDraftSavedOutput.safeParse(
+                await upgradeDraftWriter.save(authInfo, input, signal),
+              );
+              return r.success && !signal.aborted ? answer(r.data) : denied();
+            } catch {
+              return denied();
+            }
+          },
+        );
+        server.registerTool(
+          "get_quality_upgrade_rule_drafts",
+          {
+            description:
+              "List your current inactive single-film upgrade drafts at the exact approved source. No native read or execution.",
+            inputSchema: productionUpgradeDraftListInput,
+            outputSchema: productionUpgradeDraftListedOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(6000),
+            ]);
+            try {
+              const r = productionUpgradeDraftListedOutput.safeParse(
+                await upgradeDraftWriter.list(authInfo, input, signal),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.source === input.source
+                ? answer(r.data)
+                : denied();
+            } catch {
+              return denied();
+            }
+          },
+        );
+        server.registerTool(
+          "get_quality_upgrade_rule_draft",
+          {
+            description:
+              "Read one of your current inactive single-film upgrade drafts. It has not been activated and no native execution is implied.",
+            inputSchema: productionUpgradeDraftReadInput,
+            outputSchema: productionUpgradeDraftReadOutput,
+            annotations: {
+              readOnlyHint: true,
+              destructiveHint: false,
+              openWorldHint: false,
+            },
+          },
+          async (input, ctx) => {
+            const signal = AbortSignal.any([
+              ctx.mcpReq.signal,
+              AbortSignal.timeout(6000),
+            ]);
+            try {
+              const r = productionUpgradeDraftReadOutput.safeParse(
+                await upgradeDraftWriter.read(authInfo, input, signal),
+              );
+              return r.success &&
+                !signal.aborted &&
+                r.data.source === input.source &&
+                r.data.ruleId === input.ruleId
+                ? answer(r.data)
+                : denied();
+            } catch {
+              return denied();
+            }
+          },
+        );
       }
       const watch = options.libraryWatch;
       if (watch && authInfo?.scopes.includes("preferences:read")) {
@@ -8020,6 +8234,12 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       enableMcpStatistics:
         options.productionScopeGating === true &&
         options.readMcpStatistics !== undefined,
+      enableGoalWrite:
+        options.productionScopeGating === true &&
+        options.productionGoalWrites !== undefined,
+      enableUpgradeDraft:
+        options.productionScopeGating === true &&
+        options.productionUpgradeDrafts !== undefined,
       enableMediaSearch:
         options.readRadarrLookup !== undefined ||
         options.readSonarrLookup !== undefined,

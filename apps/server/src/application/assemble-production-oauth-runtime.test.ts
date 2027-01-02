@@ -20,6 +20,9 @@ const mock = vi.hoisted(() => ({
   preferenceTaste: vi.fn(),
   preferenceRead: vi.fn(),
   preferenceWriteService: vi.fn(),
+  goalWriteService: vi.fn(),
+  goalReads: vi.fn(),
+  upgradeDraftService: vi.fn(),
   groupedCalendar: vi.fn(),
   watchCalendar: vi.fn(),
   personalCalendar: vi.fn(),
@@ -89,6 +92,26 @@ vi.mock("./private-personal-media-preference.js", async (original) => ({
   >()),
   createPrivatePersonalMediaPreference: mock.preferenceWriteService,
 }));
+vi.mock("./private-library-quality-goals.js", async (original) => {
+  const source =
+    await original<typeof import("./private-library-quality-goals.js")>();
+  return {
+    ...source,
+    createPrivateLibraryQualityGoals: (
+      options: Parameters<typeof source.createPrivateLibraryQualityGoals>[0],
+    ) =>
+      options.productionSingleFilmGoals
+        ? mock.goalWriteService(options)
+        : source.createPrivateLibraryQualityGoals(options),
+  };
+});
+vi.mock("./production-quality-goal-read.js", () => ({
+  createProductionQualityGoalReads: mock.goalReads,
+}));
+vi.mock("./production-quality-upgrade-draft.js", async (original) => ({
+  ...(await original<typeof import("./production-quality-upgrade-draft.js")>()),
+  createProductionQualityUpgradeDraftReview: mock.upgradeDraftService,
+}));
 vi.mock("../http/local-mcp-private-catalogue-endpoint.js", () => ({
   createLocalMcpPrivateCatalogueEndpoint: mock.endpoint,
 }));
@@ -157,6 +180,8 @@ async function exerciseProductionOAuth(
   enablePolicy = false,
   enableGlobal = false,
   enableStatistics = false,
+  enableGoals = false,
+  enableUpgradeDraft = false,
 ) {
   vi.clearAllMocks();
   const key = createSecretKey(Buffer.alloc(32, 8));
@@ -170,6 +195,10 @@ async function exerciseProductionOAuth(
       revokeReference: vi.fn(async () => true),
       preferenceWriteAuthority: vi.fn(),
       preferenceWriteAllowed: vi.fn(async () => true),
+      qualityGoalWriteAuthority: vi.fn(),
+      qualityUpgradeDraftAuthority: vi.fn(),
+      qualityGoalConsentRevision: vi.fn(),
+      qualityUpgradeDraftConsentRevision: vi.fn(),
       nativeAdditionAuthority: vi.fn(),
       nativeMonitoringAuthority: vi.fn(),
       monitoringConsentRevision: vi.fn(),
@@ -190,6 +219,7 @@ async function exerciseProductionOAuth(
     listActiveArrSources: vi.fn(),
     readActiveArrBinding: vi.fn(),
     readWebBusinessRoleProof: vi.fn(),
+    loadLibraryQualityGoal: vi.fn(),
   };
   const session = vi.fn(async () => ({ userId: "owner" }));
   const browser = {
@@ -277,6 +307,39 @@ async function exerciseProductionOAuth(
   mock.preferenceWriteService.mockReturnValue({
     writeProductionOAuth: write,
   });
+  const fakeGoalId = "550e8400-e29b-41d4-a716-446655440002";
+  const goalService = {
+    create: vi.fn(async () => ({
+      state: "created",
+      goalId: fakeGoalId,
+      version: 1,
+    })),
+    refresh: vi.fn(async () => null),
+    manage: vi.fn(async () => ({
+      state: "updated",
+      id: fakeGoalId,
+      version: 2,
+    })),
+  };
+  const qualityRead = {
+    previewGroup: vi.fn(async () => null),
+    list: vi.fn(),
+    read: vi.fn(),
+    schedule: vi.fn(async () => null),
+    noticePreference: vi.fn(async () => null),
+    notices: vi.fn(async () => null),
+    notificationOverview: vi.fn(async () => null),
+  };
+  mock.goalReads.mockReturnValue(qualityRead);
+  const upgradeService = {
+    prepare: vi.fn(async () => ({ state: "preview" })),
+    save: vi.fn(async () => ({ state: "saved" })),
+    list: vi.fn(async () => ({ state: "listed" })),
+    read: vi.fn(async () => ({ state: "draft" })),
+    close: vi.fn(),
+  };
+  mock.goalWriteService.mockReturnValue(goalService);
+  mock.upgradeDraftService.mockReturnValue(upgradeService);
   const execution = {
     prepare: vi.fn(async () => ({ state: "not-submitted" })),
     execute: vi.fn<(...args: unknown[]) => Promise<{ state: string }>>(
@@ -378,6 +441,8 @@ async function exerciseProductionOAuth(
     enableTargetedSearchWrite: enableCommands,
     enableReleaseGrabWrite: enableCommands,
     enablePreferenceWrite,
+    enableGoalWrite: enableGoals,
+    enableUpgradeDraft,
     enableAdditionWrite,
     enableMonitoringWrite: enableGroups,
     enableMonitoringBulk: enableGroups,
@@ -441,6 +506,279 @@ async function exerciseProductionOAuth(
       scopes: ["library:read"],
       extra: { accountId: "owner", consentId: "grant" },
     };
+    if (enableGoals || enableUpgradeDraft) {
+      const source = "arr-11111111-1111-4111-8111-111111111111",
+        foreign = "arr-22222222-2222-4222-8222-222222222222";
+      const goalAuth = {
+        ...actor,
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+        scopes: [
+          "library:read",
+          "preferences:read",
+          "quality:read",
+          "quality:goals:write",
+        ],
+      };
+      const ruleAuth = {
+        ...goalAuth,
+        scopes: [
+          "library:read",
+          "quality:read",
+          "supervision:read",
+          "quality:rules:write",
+        ],
+      };
+      const grant = {
+        id: "grant",
+        accountId: "owner",
+        clientId: actor.clientId,
+        scope: "library:read",
+        sources: [source],
+        additionalScopes: goalAuth.scopes.slice(1),
+        expiresAtMs: Date.now() + 60_000,
+      };
+      const target = { kind: "film", movieId: 42, tmdbId: 12345 };
+      const draft = {
+        criterion: "declared-file",
+        dueOn: null,
+        targets: [{ source, target }],
+        confirmedByUser: true,
+      };
+      const permit = new AbortController().signal;
+      const guard = vi.fn();
+      const httpsPin = {
+        baseUrl: "https://fixture.invalid/",
+        keySha256: "a".repeat(64),
+        address: "192.168.10.2",
+      };
+      if (enableGoals) {
+        expect(surface.productionGoalWrites.create).toBeTypeOf("function");
+        pin.mockReturnValue(httpsPin);
+        readToken.mockResolvedValue(goalAuth);
+        consent.read.mockResolvedValue(grant);
+        consent.qualityGoalWriteAuthority.mockReturnValue(guard);
+        for (const denied of [
+          { ...goalAuth, scopes: ruleAuth.scopes },
+          { ...goalAuth, extra: { ...goalAuth.extra, customRole: {} } },
+          { ...goalAuth, scopes: [...goalAuth.scopes, "preferences:write"] },
+        ])
+          expect(
+            await surface.productionGoalWrites.create(denied, draft, permit),
+          ).toBeNull();
+        expect(
+          await surface.productionGoalWrites.create(
+            goalAuth,
+            { ...draft, confirmedByUser: false },
+            permit,
+          ),
+        ).toBeNull();
+        expect(
+          await surface.productionGoalWrites.create(
+            goalAuth,
+            { ...draft, targets: [{ source: foreign, target }] },
+            permit,
+          ),
+        ).toBeNull();
+        readToken.mockResolvedValue({ ...goalAuth, clientId: "foreign" });
+        expect(
+          await surface.productionGoalWrites.create(goalAuth, draft, permit),
+        ).toBeNull();
+        readToken.mockResolvedValue(goalAuth);
+        pin.mockReturnValue({
+          ...httpsPin,
+          baseUrl: "http://fixture.invalid/",
+          allowPlainHttp: true,
+        });
+        expect(
+          await surface.productionGoalWrites.create(goalAuth, draft, permit),
+        ).toBeNull();
+        pin.mockReturnValue(httpsPin);
+        consent.qualityGoalWriteAuthority.mockReturnValue(null);
+        expect(
+          await surface.productionGoalWrites.create(goalAuth, draft, permit),
+        ).toBeNull();
+        consent.qualityGoalWriteAuthority.mockReturnValue(guard);
+        expect(
+          await surface.productionGoalWrites.create(goalAuth, draft, permit),
+        ).toMatchObject({ state: "created", goalId: fakeGoalId });
+        expect(goalService.create).toHaveBeenCalledTimes(1);
+        expect(
+          await surface.productionGoalWrites.manage(
+            goalAuth,
+            {
+              sources: [source],
+              goalId: fakeGoalId,
+              action: "pause",
+              expectedVersion: 1,
+              confirmedByUser: true,
+            },
+            permit,
+          ),
+        ).toMatchObject({ state: "updated", version: 2 });
+        expect(
+          await surface.productionGoalWrites.refresh(
+            goalAuth,
+            {
+              sources: [source, foreign],
+              goalId: fakeGoalId,
+              expectedVersion: 1,
+              confirmedByUser: true,
+            },
+            permit,
+          ),
+        ).toBeNull();
+        const view = {
+          id: fakeGoalId,
+          status: "active",
+          canEdit: false,
+          version: 1,
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          criterion: "declared-file",
+          dueOn: null,
+          targets: [{ source, target }],
+          progress: null,
+          recommendation: "evaluate",
+          basis: "exact-selected-targets-native-declarations",
+          diskEvidence: "not-checked",
+          actionability: "not-established",
+        };
+        qualityRead.read.mockResolvedValue({ state: "visible", goal: view });
+        qualityRead.list.mockResolvedValue({
+          state: "listed",
+          page: 1,
+          total: 1,
+          canEdit: false,
+          goals: [view],
+        });
+        lease.loadLibraryQualityGoal.mockResolvedValue({
+          state: "loaded",
+          definition: { id: fakeGoalId, version: 1, canEdit: true },
+        });
+        expect(
+          await surface.libraryQualityGoalReads.read(
+            goalAuth,
+            { sources: [source], goalId: fakeGoalId },
+            permit,
+          ),
+        ).toMatchObject({ goal: { canEdit: true } });
+        expect(
+          await surface.libraryQualityGoalReads.list(
+            goalAuth,
+            { sources: [source], page: 1 },
+            permit,
+          ),
+        ).toMatchObject({ canEdit: true, goals: [{ canEdit: true }] });
+        lease.loadLibraryQualityGoal.mockResolvedValue({
+          state: "not-visible",
+        });
+        expect(
+          await surface.libraryQualityGoalReads.read(
+            goalAuth,
+            { sources: [source], goalId: fakeGoalId },
+            permit,
+          ),
+        ).toMatchObject({ goal: { canEdit: false } });
+        lease.loadLibraryQualityGoal.mockResolvedValue({
+          state: "loaded",
+          definition: { id: fakeGoalId, version: 2, canEdit: true },
+        });
+        expect(
+          await surface.libraryQualityGoalReads.read(
+            goalAuth,
+            { sources: [source], goalId: fakeGoalId },
+            permit,
+          ),
+        ).toMatchObject({ goal: { canEdit: false } });
+        goalService.create.mockImplementationOnce(async () => {
+          readToken.mockResolvedValue(null);
+          return { state: "created", goalId: fakeGoalId, version: 1 };
+        });
+        expect(
+          await surface.productionGoalWrites.create(goalAuth, draft, permit),
+        ).toBeNull();
+        readToken.mockResolvedValue(goalAuth);
+      }
+      if (enableUpgradeDraft) {
+        const rule = surface.productionUpgradeDrafts;
+        expect(rule.prepare).toBeTypeOf("function");
+        const query = {
+          source,
+          target,
+          priority: 50,
+          intervalDays: 1,
+          cooldownDays: 1,
+        };
+        pin.mockReturnValue(httpsPin);
+        readToken.mockResolvedValue(ruleAuth);
+        consent.read.mockResolvedValue({
+          ...grant,
+          additionalScopes: ruleAuth.scopes.slice(1),
+        });
+        consent.qualityUpgradeDraftAuthority.mockReturnValue(guard);
+        for (const denied of [
+          { ...ruleAuth, scopes: goalAuth.scopes },
+          { ...ruleAuth, extra: { ...ruleAuth.extra, customRole: {} } },
+          { ...ruleAuth, scopes: [...ruleAuth.scopes, "downloads:write"] },
+        ])
+          expect(await rule.prepare(denied, query, permit)).toBeNull();
+        expect(
+          await rule.prepare(ruleAuth, { ...query, source: foreign }, permit),
+        ).toBeNull();
+        expect(
+          await rule.prepare(ruleAuth, { ...query, intervalDays: 0 }, permit),
+        ).toBeNull();
+        readToken.mockResolvedValue({
+          ...ruleAuth,
+          expiresAt: ruleAuth.expiresAt + 1,
+        });
+        expect(await rule.prepare(ruleAuth, query, permit)).toBeNull();
+        readToken.mockResolvedValue(ruleAuth);
+        pin.mockReturnValue({
+          ...httpsPin,
+          baseUrl: "http://fixture.invalid/",
+        });
+        expect(await rule.prepare(ruleAuth, query, permit)).toBeNull();
+        pin.mockReturnValue(httpsPin);
+        consent.qualityUpgradeDraftAuthority.mockReturnValue(null);
+        expect(await rule.prepare(ruleAuth, query, permit)).toBeNull();
+        consent.qualityUpgradeDraftAuthority.mockReturnValue(guard);
+        expect(await rule.prepare(ruleAuth, query, permit)).toEqual({
+          state: "preview",
+        });
+        expect(upgradeService.prepare).toHaveBeenCalledTimes(1);
+        expect(
+          await rule.save(
+            ruleAuth,
+            {
+              source,
+              proof: fakeGoalId,
+              planDigest: "a".repeat(64),
+              confirmedByUser: true,
+            },
+            permit,
+          ),
+        ).toEqual({ state: "saved" });
+        expect(await rule.list(ruleAuth, { source }, permit)).toEqual({
+          state: "listed",
+        });
+        expect(
+          await rule.read(ruleAuth, { source, ruleId: fakeGoalId }, permit),
+        ).toEqual({ state: "draft" });
+        upgradeService.prepare.mockImplementationOnce(async () => {
+          readToken.mockResolvedValue(null);
+          return { state: "preview" };
+        });
+        expect(await rule.prepare(ruleAuth, query, permit)).toBeNull();
+        readToken.mockResolvedValue(ruleAuth);
+      }
+      pin.mockReturnValue(null);
+      consent.read.mockReset();
+      readToken.mockReset();
+    } else {
+      expect(surface).not.toHaveProperty("productionGoalWrites");
+      expect(surface).not.toHaveProperty("productionUpgradeDrafts");
+    }
     if (enableStatistics) {
       expect(lease.openProductionOAuthReadGrants).toHaveBeenCalledWith(
         expect.objectContaining({ enableMcpStatistics: true }),
@@ -1972,3 +2310,16 @@ test("global installation supervision is separately admitted with exact fresh to
 
 test("production MCP statistics revalidates exact administrative token and rejects raw identities", () =>
   exerciseProductionOAuth(false, false, false, false, false, false, true));
+
+test("local goal and upgrade draft writes have exclusive exact live token and authority gates", () =>
+  exerciseProductionOAuth(
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+    true,
+  ));
