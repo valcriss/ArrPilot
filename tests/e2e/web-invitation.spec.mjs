@@ -461,6 +461,14 @@ async function openMetadataRelay(
       body = { page: 1, pageSize: 25, totalRecords: 0, records: [] };
     else if (
       allowTargeted &&
+      u.pathname === "/api/v3/wanted/missing" &&
+      u.search ===
+        "?page=1&pageSize=25&monitored=false" +
+          (film ? "" : "&includeSeries=true")
+    )
+      body = { page: 1, pageSize: 25, totalRecords: 0, records: [] };
+    else if (
+      allowTargeted &&
       u.pathname === "/api/v3/queue" &&
       u.search === "?page=1&pageSize=25"
     )
@@ -1086,11 +1094,14 @@ async function startFixture(
   const releaseReviewMode = customRoleMode === "source-context-release-review";
   const monitoringMode = customRoleMode === "source-context-native-monitoring";
   const targetedMode = customRoleMode === "source-context-targeted-search";
+  const wantedPreferenceMode =
+    customRoleMode === "source-context-wanted-preferences";
   const catalogueMode =
     metadataMode ||
     releaseReviewMode ||
     monitoringMode ||
     targetedMode ||
+    wantedPreferenceMode ||
     customRoleMode === "source-context-catalogue" ||
     customRoleMode === "source-context-observations" ||
     customRoleMode === "source-context-receipts";
@@ -1116,7 +1127,7 @@ async function startFixture(
   try {
     const catalogueRelay =
       production && catalogueMode
-        ? targetedMode
+        ? targetedMode || wantedPreferenceMode
           ? await openMetadataRelay(
               cleanup,
               "radarr",
@@ -2072,9 +2083,11 @@ async function startFixture(
         req.setTimeout(
           nativeReview ||
             monitorReview ||
-            (targetedMode &&
+            ((targetedMode || wantedPreferenceMode) &&
               (body?.review === "wanted" ||
-                body?.action === "targeted-search-execute"))
+                body?.action === "targeted-search-execute" ||
+                body?.action === "preference-read" ||
+                body?.action === "preference-save"))
             ? 60000
             : metadataReview
               ? 30000
@@ -4787,6 +4800,8 @@ test("production custom user obtains only business source context, never adminis
       nativeMovieMonitoring: false,
       nativeEpisodeMonitoring: false,
       wantedReview: false,
+      wantedPreferences: false,
+      wantedPreferencesWrite: false,
       nativeTargetedSearch: false,
       nativeMovieAddition: false,
       nativeSeriesAddition: false,
@@ -8178,6 +8193,312 @@ test("production targeted singleton search requires exact review and separate co
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
       .analyze();
     expect(a11y.violations).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("production wanted personal preferences are exact owner-local CAS writes and filters never change Arr", async ({
+  page,
+}) => {
+  test.setTimeout(150000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-wanted-preferences",
+  );
+  try {
+    const source = "arr-11111111-1111-4111-8111-111111111111",
+      foreign = "arr-22222222-2222-4222-8222-222222222222";
+    const target = { kind: "film", movieId: 7, tmdbId: 42000 },
+      endpoint = "/api/v1/local/active-arr-connections",
+      pref = "/api/v1/local/personal-media-preference";
+    const sessionCookie = (r) =>
+      r.cookies
+        .find((c) => c.startsWith("__Host-arrpilot-session="))
+        .split(";")[0];
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: "custom-family@fixture.invalid",
+      password: "A fictitious role target password",
+    });
+    const signed = await f.send(
+      "/api/v1/demo/login/password-only",
+      {},
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const cookie = sessionCookie(signed),
+      context = JSON.parse((await f.send(endpoint, undefined, cookie)).body);
+    expect(context.capabilities).toMatchObject({
+      wantedReview: true,
+      wantedPreferences: true,
+      wantedPreferencesWrite: true,
+      nativeTargetedSearch: false,
+    });
+    const split = cookie.indexOf("=");
+    await page.context().addCookies([
+      {
+        name: cookie.slice(0, split),
+        value: cookie.slice(split + 1),
+        url: f.origin,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+      },
+    ]);
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    const panel = page.locator("section.business-wanted");
+    const call = (c, x, body) =>
+      f.send(pref, body, c, { "X-ArrPilot-Csrf": x });
+    await panel
+      .getByRole("button", {
+        name: "Consulter les quatre compteurs de l’instance",
+      })
+      .click();
+    const counts = panel.getByRole("region", {
+      name: "Consulter les quatre compteurs de l’instance",
+    });
+    await expect(counts.getByText(/Manquants · Surveillés: 1/u)).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(
+      counts.getByText(/Qualité cible non atteinte · Non surveillés: Inconnu/u),
+    ).toBeVisible();
+
+    const row = panel
+      .getByRole("listitem")
+      .filter({ hasText: "Fictional missing film" });
+    await expect(
+      row.getByText("Normale · Aucune", { exact: true }),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(
+      panel.getByRole("button", { name: "Préparer la recherche automatique" }),
+    ).toHaveCount(0);
+    await row
+      .getByRole("button", { name: "Consulter la préférence personnelle" })
+      .click();
+    const form = row.getByRole("region", { name: "Préférence personnelle" });
+    await form
+      .getByRole("combobox", { name: "Priorité", exact: true })
+      .selectOption("high", { timeout: 30000 });
+    await form
+      .getByRole("combobox", { name: "Exclusion", exact: true })
+      .selectOption("ignored");
+    await form
+      .getByLabel("Raison facultative")
+      .fill("Personal synthetic reason");
+    await form
+      .getByRole("button", { name: "Enregistrer ma préférence" })
+      .click();
+    await expect(row.getByText("Haute · Ignorer", { exact: true })).toBeVisible(
+      { timeout: 30000 },
+    );
+    await panel
+      .getByRole("combobox", { name: "Priorité personnelle", exact: true })
+      .selectOption("low");
+    await expect(row).toHaveCount(0);
+    await expect(
+      panel.getByText("Aucun résultat pour les filtres locaux.", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await panel
+      .getByRole("combobox", { name: "Priorité personnelle", exact: true })
+      .selectOption("high");
+    await expect(row).toBeVisible();
+    const stale = await call(cookie, context.csrf, {
+      action: "preference-save",
+      source,
+      target,
+      expectedVersion: 0,
+      preference: {
+        priority: "low",
+        exclusion: "none",
+        untilMs: null,
+        reason: null,
+      },
+    });
+    expect(JSON.parse(stale.body)).toEqual({ state: "conflict" });
+    const ownerRead = await call(cookie, context.csrf, {
+      action: "preference-read",
+      source,
+      target,
+    });
+    expect(JSON.parse(ownerRead.body)).toMatchObject({
+      state: "visible",
+      preference: {
+        version: 1,
+        priority: "high",
+        exclusion: "ignored",
+        reason: "Personal synthetic reason",
+      },
+    });
+    const adminBegin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const adminSigned = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      adminBegin.cookies[0].split(";")[0],
+    );
+    expect(adminSigned.status).toBe(204);
+    const adminCookie = sessionCookie(adminSigned),
+      admin = JSON.parse((await f.send(endpoint, undefined, adminCookie)).body);
+    const other = await call(adminCookie, admin.csrf, {
+      action: "preference-read",
+      source,
+      target,
+    });
+    expect(JSON.parse(other.body)).toMatchObject({
+      state: "visible",
+      preference: {
+        version: 0,
+        priority: "normal",
+        exclusion: "none",
+        reason: null,
+      },
+    });
+    const hidden = await call(cookie, context.csrf, {
+      action: "preference-read",
+      source: foreign,
+      target,
+    });
+    expect(hidden.body).not.toContain("Personal synthetic reason");
+    // Clear reversible exclusion and confirm no native action or target substitution.
+    await row
+      .getByRole("button", { name: "Consulter la préférence personnelle" })
+      .click();
+    await form
+      .getByRole("combobox", { name: "Exclusion", exact: true })
+      .selectOption("none", { timeout: 30000 });
+    await form.getByLabel("Raison facultative").fill("");
+    await form
+      .getByRole("button", { name: "Enregistrer ma préférence" })
+      .click();
+    await expect(row.getByText("Haute · Aucune", { exact: true })).toBeVisible({
+      timeout: 30000,
+    });
+    await expect(
+      panel.getByText(/Préférence personnelle enregistrée/u),
+    ).toBeVisible();
+    const cleared = await call(cookie, context.csrf, {
+      action: "preference-read",
+      source,
+      target,
+    });
+    expect(JSON.parse(cleared.body)).toMatchObject({
+      state: "visible",
+      preference: { version: 2, exclusion: "none", reason: null },
+    });
+    await row
+      .getByRole("button", { name: "Consulter la préférence personnelle" })
+      .click();
+    await form
+      .getByRole("combobox", { name: "Exclusion", exact: true })
+      .selectOption("deferred", { timeout: 30000 });
+    const future = new Date(Date.now() + 48 * 3600000);
+    const localFuture = new Date(
+      future.getTime() - future.getTimezoneOffset() * 60000,
+    )
+      .toISOString()
+      .slice(0, 16);
+    await form.getByLabel("Différer jusqu’au (heure locale)").fill(localFuture);
+    await form
+      .getByRole("button", { name: "Enregistrer ma préférence" })
+      .click();
+    await expect(
+      row.getByText("Haute · Différer", { exact: true }),
+    ).toBeVisible({ timeout: 30000 });
+    const deferred = JSON.parse(
+      (
+        await call(cookie, context.csrf, {
+          action: "preference-read",
+          source,
+          target,
+        })
+      ).body,
+    );
+    expect(deferred).toMatchObject({
+      state: "visible",
+      preference: {
+        version: 3,
+        exclusion: "deferred",
+        expired: false,
+        effectiveExclusion: "deferred",
+      },
+    });
+    expect(deferred.preference.untilMs).toBeGreaterThan(Date.now());
+    expect(f.catalogueRelay.searchWrites).toEqual([]);
+    expect(f.catalogueRelay.writes).toEqual([]);
+    const audit = await new AxeBuilder({ page })
+      .include("section.business-wanted")
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(audit.violations).toEqual([]);
+    expect(
+      await page.evaluate(
+        () =>
+          globalThis.document.documentElement.scrollWidth <=
+          globalThis.innerWidth,
+      ),
+    ).toBe(true);
+    const roleEndpoint = "/api/v1/private/admin/roles";
+    const view = JSON.parse(
+      (await f.send(roleEndpoint + "?page=1", undefined, adminCookie)).body,
+    );
+    const owner = view.targets.find(
+        (a) => a.email === "custom-family@fixture.invalid",
+      ),
+      pinned = view.sources.find((s) => s.id === source),
+      grant = owner.grants.find((g) => g.sourceId === source);
+    const grantRevoked = await f.send(
+      roleEndpoint + "/command",
+      {
+        command: {
+          action: "source-grant",
+          email: owner.email,
+          expectedRoleKey: owner.roleKey,
+          expectedRoleRevision: owner.roleRevision,
+          expectedAssignmentRevision: owner.assignmentRevision,
+          sourceId: source,
+          sourceRevision: pinned.revision,
+          expectedLevel: grant.level,
+          expectedGrantRevision: grant.revision,
+          level: "none",
+        },
+        password: f.adminPassword,
+        code: localPreviewFixtureCode(),
+        confirmed: true,
+      },
+      adminCookie,
+    );
+    expect(grantRevoked.status).toBe(200);
+    const revoked = await call(cookie, context.csrf, {
+      action: "preference-save",
+      source,
+      target,
+      expectedVersion: 3,
+      preference: {
+        priority: "low",
+        exclusion: "ignored",
+        untilMs: null,
+        reason: null,
+      },
+    });
+    expect(revoked.body).not.toContain('"state":"saved"');
+    expect(f.catalogueRelay.searchWrites).toEqual([]);
   } finally {
     await f.close();
   }

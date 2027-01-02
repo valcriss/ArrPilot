@@ -167,7 +167,8 @@ export function customWebOptionalReadPermissions(
     return [];
   const row = input as Record<string, unknown>;
   if (
-    (row.action === "watch-read" ||
+    (row.action === "preference-read" ||
+      row.action === "watch-read" ||
       row.action === "taste-read" ||
       row.action === "lists-read" ||
       row.action === "quality-goal-list" ||
@@ -448,6 +449,12 @@ export function projectProductionBusinessCapabilities(
         action: "episode-monitoring-inspect",
       }),
     wantedReview: allows("review", "wanted"),
+    wantedPreferences: allows("review", "wanted") && allows("preference-read"),
+    wantedPreferencesWrite:
+      allows("review", "wanted") &&
+      allows("preference-read") &&
+      allows("preference-save") &&
+      (identity.kind !== "builtin" || identity.roleKey !== "observer"),
     nativeTargetedSearch:
       configured &&
       nativeTargetedSearchEnabled &&

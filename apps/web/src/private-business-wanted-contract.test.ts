@@ -202,3 +202,55 @@ test("only owner response identifying operation, source, channel and exact targe
   ])
     expect(parseSearchReceipt(result(forged), source, target, ref)).toBeNull();
 });
+
+test("source count review is explicit and keeps unknown buckets distinct from zero", () => {
+  const counts = {
+    scope: "source-native-list-counts",
+    state: "partial",
+    buckets: [
+      { mode: "missing", monitored: true, totalRecords: 1, observedAt },
+      { mode: "missing", monitored: false, totalRecords: 0, observedAt },
+      { mode: "cutoff", monitored: true, totalRecords: 0, observedAt },
+      {
+        mode: "cutoff",
+        monitored: false,
+        totalRecords: null,
+        observedAt: null,
+      },
+    ],
+  };
+  const q = { ...query, sourceTotals: true as const };
+  expect(
+    parseWantedPage(
+      { ...wanted, sourceSummary: counts },
+      q,
+      "radarr",
+    )?.sourceCounts?.map((b) => b.total),
+  ).toEqual([1, 0, 0, null]);
+  expect(
+    parseWantedPage({ ...wanted, sourceSummary: counts }, query, "radarr"),
+  ).toBeNull();
+  expect(
+    parseWantedPage(
+      { ...wanted, sourceSummary: { ...counts, state: "observed" } },
+      q,
+      "radarr",
+    ),
+  ).toBeNull();
+  expect(
+    parseWantedPage(
+      {
+        ...wanted,
+        sourceSummary: {
+          ...counts,
+          buckets: [
+            { ...counts.buckets[0], totalRecords: 2 },
+            ...counts.buckets.slice(1),
+          ],
+        },
+      },
+      q,
+      "radarr",
+    ),
+  ).toBeNull();
+});

@@ -3,6 +3,10 @@ import { Button, Panel } from "@arrpilot/ui";
 import type { BusinessContext } from "./private-business-context";
 import type { Locale } from "./i18n";
 import {
+  BusinessWantedPreference,
+  wantedPreferenceCopy,
+} from "./private-business-wanted-preference";
+import {
   parseWantedPage,
   parseSearchReceipt,
   type WantedPage,
@@ -30,6 +34,24 @@ const copy = {
     page: "Page",
     beyond:
       "D’autres résultats se trouvent au-delà des 100 pages consultables.",
+    sourceTotals: "Consulter les quatre compteurs de l’instance",
+    totalsScope:
+      "Compteurs déclarés de cette instance, observations successives (pas un total actionnable ni dédupliqué).",
+    filterScope: "Tri et filtres de la page actuelle uniquement",
+    all: "Tous",
+    shown: "Éléments affichés",
+    filterEligibility: "Éligibilité",
+    filterQueue: "Relation à la file",
+    filterPriority: "Priorité personnelle",
+    filterExclusion: "Exclusion personnelle",
+    sort: "Trier",
+    nativeOrder: "Ordre Arr",
+    priorityOrder: "Priorité décroissante",
+    airOrder: "Diffusion la plus ancienne",
+    searchOrder: "Dernière recherche la plus ancienne",
+    personalUnavailable: "Préférences non observées",
+    personalSaved: "Préférence personnelle enregistrée ; page actualisée.",
+    hidden: "Aucun résultat pour les filtres locaux.",
     file: "Fichier déclaré",
     absent: "Absent",
     present: "Présent",
@@ -116,6 +138,25 @@ const copy = {
     observed: "Reported total",
     page: "Page",
     beyond: "Additional results exceed the 100-page review limit.",
+    sourceTotals: "Review the four source counts",
+    totalsScope:
+      "Source-reported counts, sequential observations (not an actionable or deduplicated total).",
+    filterScope: "Sort and filter the current page only",
+    all: "All",
+    shown: "Items displayed",
+    filterEligibility: "Eligibility",
+    filterQueue: "Queue relation",
+    filterPriority: "Personal priority",
+    filterExclusion: "Personal exclusion",
+    sort: "Sort",
+    nativeOrder: "Arr ordering",
+    priorityOrder: "Highest priority first",
+    airOrder: "Oldest airing",
+    searchOrder: "Oldest reported search",
+    personalUnavailable: "Preferences not observed",
+    personalSaved: "Personal preference saved; page refreshed.",
+    hidden: "No items match the local filters.",
+
     file: "Reported file",
     absent: "Absent",
     present: "Present",
@@ -205,12 +246,19 @@ export function BusinessWanted({
   beginRead: () => () => void;
 }) {
   const l = copy[locale],
+    pl = wantedPreferenceCopy[locale],
     nativeKind = kind === "film" ? "radarr" : "sonarr",
     sources = context.items.filter((s) => s.kind === nativeKind),
     [sourceId, setSourceId] = useState(sources[0]?.id ?? ""),
     [mode, setMode] = useState<WantedQuery["mode"]>("missing"),
     [monitored, setMonitored] = useState(true),
     [page, setPage] = useState<WantedPage | null>(null),
+    [filterEligibility, setFilterEligibility] = useState("all"),
+    [filterQueue, setFilterQueue] = useState("all"),
+    [filterPriority, setFilterPriority] = useState("all"),
+    [filterExclusion, setFilterExclusion] = useState("all"),
+    [sort, setSort] = useState("native"),
+    [preferenceSaved, setPreferenceSaved] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(false),
     [selected, setSelected] = useState<WantedTarget | null>(null),
@@ -242,6 +290,7 @@ export function BusinessWanted({
     setEnabled(null);
     setOperation(null);
     setError(false);
+    setPreferenceSaved(false);
   }
   async function request(
     body: Record<string, unknown>,
@@ -298,17 +347,19 @@ export function BusinessWanted({
       }
     }
   }
-  function list(n = 1) {
+  function list(n = 1, saved = false, totals = false) {
     if (!source || operation) return;
     setSelected(null);
     setPlanQuery(null);
     setPage(null);
+    setPreferenceSaved(saved);
     const q: WantedQuery = {
       source: source.id,
       mode,
       monitored,
       page: n,
       triage: true,
+      ...(totals ? { sourceTotals: true as const } : {}),
     };
     void request(
       { action: "review", review: "wanted", draftId: source.id, query: q },
@@ -453,6 +504,39 @@ export function BusinessWanted({
       },
     );
   }
+  const displayRows = page
+    ? page.rows
+        .filter(
+          (row) =>
+            (filterEligibility === "all" ||
+              row.eligibility === filterEligibility) &&
+            (filterQueue === "all" || row.queueRelation === filterQueue) &&
+            (filterPriority === "all" ||
+              row.preference?.priority === filterPriority) &&
+            (filterExclusion === "all" ||
+              (filterExclusion === "expired"
+                ? row.preference?.expired === true
+                : row.preference?.effectiveExclusion === filterExclusion)),
+        )
+        .sort((a, b) => {
+          if (sort === "priority") {
+            const ranks = { high: 0, normal: 1, low: 2 };
+            return (
+              (a.preference ? ranks[a.preference.priority] : 3) -
+              (b.preference ? ranks[b.preference.priority] : 3)
+            );
+          }
+          if (sort === "air" || sort === "search") {
+            const v = (row: typeof a) =>
+              sort === "air" ? row.airAt : row.lastSearchAt;
+            return (
+              (v(a) ? Date.parse(v(a)!) : Infinity) -
+                (v(b) ? Date.parse(v(b)!) : Infinity) || 0
+            );
+          }
+          return 0;
+        })
+    : [];
   const date = (v: string | null) =>
     v
       ? new Intl.DateTimeFormat(locale, {
@@ -514,6 +598,12 @@ export function BusinessWanted({
         >
           {l.load}
         </Button>
+        <Button
+          disabled={!source || busy || !!operation || !!page?.plan}
+          onClick={() => list(1, false, true)}
+        >
+          {l.sourceTotals}
+        </Button>
         {context.capabilities.nativeTargetedSearch &&
           context.capabilities.administrator && (
             <>
@@ -549,6 +639,7 @@ export function BusinessWanted({
           )}
         {busy && <p role="status">{l.busy}</p>}
         {error && <p role="alert">{l.error}</p>}
+        {preferenceSaved && page && <p role="status">{l.personalSaved}</p>}
         {page && (
           <>
             <p role="status">
@@ -556,15 +647,117 @@ export function BusinessWanted({
               {date(page.observedAt)}
             </p>
             {page.beyondPageLimit && <p>{l.beyond}</p>}
+            {page.sourceCounts && (
+              <section aria-label={l.sourceTotals}>
+                <p>{l.totalsScope}</p>
+                <ul>
+                  {page.sourceCounts.map((b) => (
+                    <li key={b.mode + ":" + b.monitored}>
+                      {l[b.mode]} · {b.monitored ? l.monitored : l.unmonitored}:{" "}
+                      {b.total ?? l.unknown}
+                      {b.observedAt ? " · " + date(b.observedAt) : ""}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
             <p>
               {l.firstPage}: {page.queueObserved ?? l.unknown}/
               {page.queueTotal ?? l.unknown}
             </p>
+            {!page.plan && (
+              <fieldset className="wanted-local-filters" disabled={busy}>
+                <legend>{l.filterScope}</legend>
+                <label>
+                  {l.filterEligibility}
+                  <select
+                    value={filterEligibility}
+                    onChange={(e) => setFilterEligibility(e.target.value)}
+                  >
+                    <option value="all">{l.all}</option>
+                    {Object.entries(l.eligibility).map(([v, label]) => (
+                      <option key={v} value={v}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  {l.filterQueue}
+                  <select
+                    value={filterQueue}
+                    onChange={(e) => setFilterQueue(e.target.value)}
+                  >
+                    <option value="all">{l.all}</option>
+                    {Object.entries(l.relations).map(([v, label]) => (
+                      <option key={v} value={v}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {context.capabilities.wantedPreferences && (
+                  <>
+                    <label>
+                      {l.filterPriority}
+                      <select
+                        value={filterPriority}
+                        onChange={(e) => setFilterPriority(e.target.value)}
+                      >
+                        <option value="all">{l.all}</option>
+                        {(["high", "normal", "low"] as const).map((v) => (
+                          <option key={v} value={v}>
+                            {pl[v]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      {l.filterExclusion}
+                      <select
+                        value={filterExclusion}
+                        onChange={(e) => setFilterExclusion(e.target.value)}
+                      >
+                        <option value="all">{l.all}</option>
+                        {(
+                          ["none", "ignored", "deferred", "expired"] as const
+                        ).map((v) => (
+                          <option key={v} value={v}>
+                            {pl[v]}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </>
+                )}
+                <label>
+                  {l.sort}
+                  <select
+                    value={sort}
+                    onChange={(e) => setSort(e.target.value)}
+                  >
+                    <option value="native">{l.nativeOrder}</option>
+                    {context.capabilities.wantedPreferences && (
+                      <option value="priority">{l.priorityOrder}</option>
+                    )}
+                    {kind === "series" && (
+                      <option value="air">{l.airOrder}</option>
+                    )}
+                    <option value="search">{l.searchOrder}</option>
+                  </select>
+                </label>
+                <p>
+                  {l.shown}: {displayRows.length}/{page.rows.length}
+                </p>
+              </fieldset>
+            )}
             {page.rows.length === 0 ? (
               <p>{l.none}</p>
+            ) : displayRows.length === 0 ? (
+              <p>{l.hidden}</p>
             ) : (
               <ul className="business-wanted-rows">
-                {page.rows.map((row) => (
+                {(page.plan ? page.rows : displayRows).map((row) => (
                   <li key={row.id}>
                     <strong>{row.title}</strong>
                     {row.subtitle && <p>{row.subtitle}</p>}
@@ -586,11 +779,40 @@ export function BusinessWanted({
                       <dt>{l.last}</dt>
                       <dd>{date(row.lastSearchAt)}</dd>
                     </dl>
+                    {context.capabilities.wantedPreferences &&
+                      row.target &&
+                      !page.plan && (
+                        <>
+                          <p>
+                            {row.preference
+                              ? pl[row.preference.priority] +
+                                " · " +
+                                pl[row.preference.effectiveExclusion] +
+                                (row.preference.expired
+                                  ? " · " + pl.expired
+                                  : "")
+                              : l.personalUnavailable}
+                          </p>
+                          <BusinessWantedPreference
+                            key={sourceId + ":" + row.id}
+                            context={context}
+                            source={sourceId}
+                            target={row.target}
+                            locale={locale}
+                            beginRead={beginRead}
+                            onDenied={onDenied}
+                            onSaved={() => list(page.page, true)}
+                            disabled={busy}
+                          />
+                        </>
+                      )}
                     {context.capabilities.nativeTargetedSearch &&
                       mode === "missing" &&
                       monitored &&
                       row.target &&
                       row.eligibility === "eligible-metadata" &&
+                      (!row.preference ||
+                        row.preference.effectiveExclusion === "none") &&
                       !page.plan && (
                         <Button
                           disabled={busy}

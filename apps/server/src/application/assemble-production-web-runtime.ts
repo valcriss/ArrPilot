@@ -400,6 +400,11 @@ export async function assembleProductionWebRuntime(
                   return { state: "denied" } as const;
               }
               if (identity.kind === "builtin") {
+                if (
+                  identity.roleKey === "observer" &&
+                  input.action === "preference-save"
+                )
+                  return { state: "denied" } as const;
                 // Source-specific native approval is a sensitive administration
                 // action. Require a recent authenticated admin session; the
                 // actual ledger separately requires live MFA and atomically
