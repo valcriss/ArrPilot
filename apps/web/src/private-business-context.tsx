@@ -1,3 +1,4 @@
+import { BusinessRelease } from "./private-business-release";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BusinessStatistics,
@@ -31,6 +32,7 @@ type Capabilities = {
   sources: boolean;
   catalogue: boolean;
   metadataSearch: boolean;
+  releaseSearch: boolean;
   nativeMovieAddition: boolean;
   nativeSeriesAddition: boolean;
   statistics: boolean;
@@ -84,6 +86,7 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       "sources",
       "catalogue",
       "metadataSearch",
+      "releaseSearch",
       "nativeMovieAddition",
       "nativeSeriesAddition",
       "statistics",
@@ -110,10 +113,12 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
     ((capabilities.nativeMovieAddition || capabilities.nativeSeriesAddition) &&
       !capabilities.metadataSearch) ||
     (capabilities.goalsWrite && !capabilities.goals) ||
+    (capabilities.releaseSearch && !capabilities.catalogue) ||
     (!capabilities.configured &&
       (capabilities.sources ||
         capabilities.catalogue ||
         capabilities.metadataSearch ||
+        capabilities.releaseSearch ||
         capabilities.nativeMovieAddition ||
         capabilities.nativeSeriesAddition ||
         capabilities.statistics ||
@@ -135,6 +140,7 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       (raw.items.length ||
         capabilities.catalogue ||
         capabilities.metadataSearch ||
+        capabilities.releaseSearch ||
         capabilities.nativeMovieAddition ||
         capabilities.nativeSeriesAddition ||
         capabilities.statistics ||
@@ -555,6 +561,20 @@ function CataloguePanel({
                           : "businessUnknownFile",
                     )}
                   </small>
+                  {context.capabilities.releaseSearch && source && (
+                    <BusinessRelease
+                      key={row.source + ":" + row.nativeId}
+                      context={context}
+                      source={source}
+                      kind={kind}
+                      nativeId={row.nativeId}
+                      canonicalId={row.canonicalId}
+                      title={row.title}
+                      locale={locale}
+                      beginRead={beginRead}
+                      onDenied={onDenied}
+                    />
+                  )}
                   {context.capabilities.goalsWrite &&
                     kind === "film" &&
                     row.canonicalId !== null && (

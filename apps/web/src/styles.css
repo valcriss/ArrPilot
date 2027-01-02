@@ -1164,3 +1164,38 @@ select {
   max-width: 100%;
   white-space: normal;
 }
+
+.business-release-review {
+  min-width: 0;
+  width: 100%;
+}
+.business-release-results {
+  display: grid;
+  gap: 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+.business-release-results > li {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: 0.75rem;
+  border: 1px solid var(--border, #536078);
+  border-radius: 0.5rem;
+}
+.business-release-review dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.25rem 0.75rem;
+}
+.business-release-review dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.business-release-coordinates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.business-release-coordinates input {
+  max-width: 8rem;
+}
