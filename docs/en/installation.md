@@ -106,3 +106,7 @@ Next: [administrator setup](/administration).
 The production HTTPS route supplies a local manifest and icons. Login and dashboard register a network-only service worker for supported browsers. On network failure, only exact / and /login navigations can return a static offline page. No authenticated content, API payload, token, cookie or OAuth/MCP request is cached or replayed. Other paths remain unavailable. Real iOS/Android installation and browser acceptance remain to be qualified.
 
 An optional explicit `releases:search` grant allows user-requested native interactive release lookups through one approved source and cached read-only comparison. It is not a grant to add, grab, download or change monitoring.
+
+### Native Web addition qualification opt-in
+
+The separate experimental `ARRPILOT_PRODUCTION_NATIVE_ADDITIONS=1` option (default **0**) in the source overlay is limited to Web qualification against explicitly pinned HTTPS sources. It adds no MCP write scopes. An administrator must approve addition on each instance from a recent MFA sign-in; custom roles require `library:read`, `media:search` and `media:add` or `series:add`, source write access and a separate native approval. Live MFA session and authority are checked before each effect. Singleton Radarr 7.0.3.10918 additions and **unmonitored-only** Sonarr 4.0.20.3014 additions are qualified within these limits; confirmation is separate from preview. Do not enable on a user instance for automated tests. Other writes, batches and release searches remain unavailable.

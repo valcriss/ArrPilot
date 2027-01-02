@@ -7,8 +7,13 @@ import {
   projectProductionBusinessCapabilities,
   customWebOptionalReadPermissions,
   customWebRoleAllows,
+  productionNativeAdditionPermissions,
+  productionNativeAdditionRoleAllows,
 } from "./custom-web-action-policy.js";
-import { productionSourceSelectorsAdmitted } from "./production-source-action-policy.js";
+import {
+  classifyProductionNativeAddition,
+  productionSourceSelectorsAdmitted,
+} from "./production-source-action-policy.js";
 import { readPrivateArrApprovalFile } from "../infrastructure/private-arr-approval-file.js";
 import { Buffer } from "node:buffer";
 import {
@@ -21,7 +26,10 @@ import { admitProductionInstallation } from "../cli/production-installation-pref
 import { createLocalWebLoginRoutes } from "../http/local-web-login-routes.js";
 import { loadLocalWebPreviewBundle } from "../infrastructure/local-web-preview-bundle.js";
 import { createPrivateWebLogin } from "./private-web-login.js";
-import { hasActiveWebSession } from "./web-session-lifetime.js";
+import {
+  hasActiveWebSession,
+  hasRecentNativeApprovalSession,
+} from "./web-session-lifetime.js";
 import { resolveWebSession } from "./resolve-web-session.js";
 import { createWebInvitationEnrollment } from "./web-invitation-enrollment.js";
 import { createWebInvitationRoutes } from "../http/web-invitation-routes.js";
@@ -50,6 +58,13 @@ export async function assembleProductionWebRuntime(
     /** Internal read-transport qualification seam. Never supplied from
      * request data or environment; normal runtime uses its verified channel. */
     connectPrivateArrRead?: import("./verified-arr-status.js").VerifiedArrConnect;
+    /** Internal isolated TLS test seams; not configurable by HTTP/env. */
+    connectPrivateMovieAddition?: ReturnType<
+      typeof import("../network/local-verified-radarr-movie-addition-channel.js").createLocalVerifiedMovieAdditionChannel
+    >;
+    connectPrivateSeriesAddition?: ReturnType<
+      typeof import("../network/local-verified-sonarr-series-addition-channel.js").createLocalVerifiedSeriesAdditionChannel
+    >;
   }> = {},
 ) {
   const config = readProductionWebRuntimeConfig(env);
@@ -272,8 +287,15 @@ export async function assembleProductionWebRuntime(
             productionSingleFilmGoals: true,
             productionStoredObservationProof: true,
             productionMetadataReviews: true,
+            productionNativeAdditions: config.nativeAdditionsEnabled === true,
             ...(dependencies.connectPrivateArrRead
               ? { connect: dependencies.connectPrivateArrRead }
+              : {}),
+            ...(dependencies.connectPrivateMovieAddition
+              ? { movieConnect: dependencies.connectPrivateMovieAddition }
+              : {}),
+            ...(dependencies.connectPrivateSeriesAddition
+              ? { seriesConnect: dependencies.connectPrivateSeriesAddition }
               : {}),
             store: {
               ...lease,
@@ -317,11 +339,59 @@ export async function assembleProductionWebRuntime(
                 !(await permission.stillSignedIn())
               )
                 return { state: "denied" } as const;
-              if (identity.kind === "builtin")
+              const nativeAddition = classifyProductionNativeAddition(input);
+              if (nativeAddition) {
+                const source = "draftId" in input ? input.draftId : null;
+                const pin = source ? pins.find(source) : null;
+                if (
+                  !config.nativeAdditionsEnabled ||
+                  !productionNativeAdditionRoleAllows(identity, input) ||
+                  !pin ||
+                  pin.allowPlainHttp === true ||
+                  !pin.baseUrl.startsWith("https://")
+                )
+                  return { state: "denied" } as const;
+              }
+              if (identity.kind === "builtin") {
+                // Source-specific native approval is a sensitive administration
+                // action. Require a recent authenticated admin session; the
+                // actual ledger separately requires live MFA and atomically
+                // checks the activation/epoch. Revocation is never delayed.
+                if (
+                  nativeAddition?.administration &&
+                  "enable" in input &&
+                  input.enable === true
+                ) {
+                  const recent = async () => {
+                    if (
+                      permission.signal.aborted ||
+                      !(await permission.stillSignedIn())
+                    )
+                      return false;
+                    const session = await lease.readWebSession(digest),
+                      now = BigInt(Date.now());
+                    return (
+                      !!session &&
+                      session.userId === actor &&
+                      hasRecentNativeApprovalSession(session, now) &&
+                      !permission.signal.aborted
+                    );
+                  };
+                  if (!(await recent())) return { state: "denied" } as const;
+                  return minimizeList(
+                    await service(actor, token, scope, input, {
+                      ...permission,
+                      stillSignedIn: recent,
+                    }),
+                  );
+                }
                 return minimizeList(
                   await service(actor, token, scope, input, permission),
                 );
-              const base = customWebReadPermissions(input);
+              }
+              const base = nativeAddition
+                ? productionNativeAdditionPermissions(input)
+                : customWebReadPermissions(input);
               const required = base
                 ? [
                     ...new Set([
@@ -729,10 +799,15 @@ export async function assembleProductionWebRuntime(
         ),
       },
       privateSourceSetup: true,
+      productionNativeAdditions: config.nativeAdditionsEnabled === true,
       async readBusinessCapabilities(actor, digest) {
         const identity = await lease.readWebBusinessRoleProof(actor, digest);
         return identity
-          ? projectProductionBusinessCapabilities(identity, pins !== undefined)
+          ? projectProductionBusinessCapabilities(
+              identity,
+              pins !== undefined,
+              config.nativeAdditionsEnabled === true,
+            )
           : null;
       },
       ...(activeConnections === undefined ? {} : { activeConnections }),

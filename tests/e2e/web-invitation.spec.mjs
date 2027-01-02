@@ -1,3 +1,5 @@
+import { createLocalVerifiedMovieAdditionChannel } from "../../apps/server/dist/network/local-verified-radarr-movie-addition-channel.js";
+import { createLocalVerifiedSeriesAdditionChannel } from "../../apps/server/dist/network/local-verified-sonarr-series-addition-channel.js";
 import { createLocalVerifiedArrChannel } from "../../apps/server/dist/network/local-verified-arr-channel.js";
 import { Buffer } from "node:buffer";
 import {
@@ -145,7 +147,7 @@ function resetCode(at = Date.now()) {
  * and never sends any request to the logical fixture IP. This qualifies the
  * production application/read pipeline, not the physical network routing.
  */
-async function openMetadataRelay(cleanup, kind) {
+async function openMetadataRelay(cleanup, kind, allowWrites = false) {
   const film = kind === "radarr",
     identity = kind + ".metadata.fixture.invalid",
     logicalAddress = film ? "192.168.10.2" : "192.168.10.4",
@@ -159,7 +161,11 @@ async function openMetadataRelay(cleanup, kind) {
     "ArrPilot Metadata Fixture CA",
   );
   const hits = [],
-    rejected = [];
+    rejected = [],
+    writes = [],
+    registered = new Map();
+  let profileLabel = "Fixture profile",
+    lose = false;
   const media = Array.from({ length: 12 }, (_, i) => ({
     [idKey]: 42000 + i,
     title: "Fictional metadata " + kind + " " + String(i + 1).padStart(2, "0"),
@@ -187,6 +193,58 @@ async function openMetadataRelay(cleanup, kind) {
   }));
   const relay = edgeServer({ key, cert, minVersion: "TLSv1.2" }, (req, res) => {
     const u = new globalThis.URL(req.url, "https://" + identity);
+    if (
+      allowWrites &&
+      req.method === "POST" &&
+      u.pathname === "/api/v3/" + native &&
+      !u.search &&
+      req.headers["x-api-key"] === keyValue &&
+      req.headers.host === identity + ":" + relay.address().port
+    ) {
+      let data = "";
+      req.setEncoding("utf8");
+      req.on("data", (chunk) => {
+        data += chunk;
+        if (data.length > 4096) req.destroy();
+      });
+      req.on("end", () => {
+        try {
+          const value = JSON.parse(data),
+            candidate = media.find((row) => row[idKey] === value[idKey]);
+          if (
+            !candidate ||
+            registered.has(value[idKey]) ||
+            value[idKey] === 42000 ||
+            value.rootFolderPath !== "/fixture/private/path" ||
+            value.qualityProfileId !== 11 ||
+            value.title !== candidate.title ||
+            (!film &&
+              (value.monitored !== false ||
+                value.monitorNewItems !== "none" ||
+                value.addOptions?.searchForMissingEpisodes !== false))
+          )
+            throw Error("unexpected synthetic payload");
+          const response = { ...value, id: 500 + writes.length };
+          writes.push(value);
+          registered.set(value[idKey], response);
+          if (lose) {
+            lose = false;
+            res.destroy();
+            return;
+          }
+          res
+            .writeHead(201, {
+              "Content-Type": "application/json",
+              Connection: "close",
+            })
+            .end(JSON.stringify(response));
+        } catch {
+          rejected.push("POST");
+          res.writeHead(409, { Connection: "close" }).end();
+        }
+      });
+      return;
+    }
     let body;
     if (u.pathname === "/api/v3/system/status" && !u.search)
       body = { appName: film ? "Radarr" : "Sonarr", version };
@@ -207,8 +265,9 @@ async function openMetadataRelay(cleanup, kind) {
     ) {
       const i = Number(u.searchParams.get(idKey));
       if (media.some((x) => x[idKey] === i))
-        body =
-          i === 42000
+        body = registered.has(i)
+          ? [registered.get(i)]
+          : i === 42000
             ? [
                 {
                   ...media[0],
@@ -220,7 +279,7 @@ async function openMetadataRelay(cleanup, kind) {
               ]
             : [];
     } else if (u.pathname === "/api/v3/qualityprofile" && !u.search)
-      body = [{ id: 11, name: "Fixture profile" }];
+      body = [{ id: 11, name: profileLabel }];
     else if (u.pathname === "/api/v3/rootfolder" && !u.search)
       body = [{ id: 12, path: "/fixture/private/path" }];
     else if (u.pathname === "/api/v3/tag" && !u.search)
@@ -249,11 +308,49 @@ async function openMetadataRelay(cleanup, kind) {
     await new Promise((resolve) => relay.close(resolve));
   });
   const port = relay.address().port,
-    verified = createLocalVerifiedArrChannel(ca);
+    verified = createLocalVerifiedArrChannel(ca),
+    verifiedWrite = film
+      ? createLocalVerifiedMovieAdditionChannel(ca)
+      : createLocalVerifiedSeriesAdditionChannel(ca);
   return {
     url: "https://" + identity + ":" + port + "/",
     hits,
     rejected,
+    writes,
+    changeProfile(label) {
+      profileLabel = label;
+    },
+    loseNextResponse() {
+      lose = true;
+    },
+    async connectWrite(target, signal) {
+      if (
+        !allowWrites ||
+        target.address !== logicalAddress ||
+        target.port !== port ||
+        target.identity !== identity ||
+        !target.secure
+      )
+        throw Error("Unexpected synthetic write route");
+      const channel = await verifiedWrite(
+        { ...target, address: "127.0.0.1" },
+        signal,
+      );
+      return {
+        ...channel,
+        peer() {
+          const observed = channel.peer();
+          if (
+            observed.address !== "127.0.0.1" ||
+            observed.port !== port ||
+            !observed.tls?.authorized ||
+            observed.tls.identity !== identity
+          )
+            throw Error("Unverified synthetic write TLS peer");
+          return { ...observed, address: logicalAddress };
+        },
+      };
+    },
     async connect(target, signal) {
       if (
         target.address !== logicalAddress ||
@@ -503,7 +600,10 @@ async function startFixture(
 ) {
   // Only the production policy test performs a separate administrator
   // recovery-code sign-in. Browser owner-only scenarios need no extra proof.
-  const metadataMode = customRoleMode === "source-context-metadata";
+  const nativeAdditionMode =
+    customRoleMode === "source-context-native-addition";
+  const metadataMode =
+    customRoleMode === "source-context-metadata" || nativeAdditionMode;
   const catalogueMode =
     metadataMode ||
     customRoleMode === "source-context-catalogue" ||
@@ -532,12 +632,12 @@ async function startFixture(
     const catalogueRelay =
       production && catalogueMode
         ? metadataMode
-          ? await openMetadataRelay(cleanup, "radarr")
+          ? await openMetadataRelay(cleanup, "radarr", nativeAdditionMode)
           : await openBusinessCatalogueRelay(cleanup)
         : null;
     const seriesMetadataRelay =
       production && metadataMode
-        ? await openMetadataRelay(cleanup, "sonarr")
+        ? await openMetadataRelay(cleanup, "sonarr", nativeAdditionMode)
         : null;
     const seed = await localPreviewFixture(
       { after: (work) => cleanup.push(work) },
@@ -699,7 +799,11 @@ async function startFixture(
             [
               "library:read",
               "media:search",
-              ...(metadataMode ? [] : ["media:add"]),
+              ...(nativeAdditionMode
+                ? ["media:add", "series:add"]
+                : metadataMode
+                  ? []
+                  : ["media:add"]),
               ...(catalogueMode && !metadataMode
                 ? [
                     "quality:read",
@@ -727,6 +831,26 @@ async function startFixture(
         db.prepare(
           "INSERT INTO account_password_credentials VALUES(?,?,?)",
         ).run(target, hash, now - 1000);
+        if (nativeAdditionMode) {
+          const material = Buffer.alloc(20, 43),
+            factor = "fixture-native-addition-factor";
+          try {
+            db.prepare("INSERT INTO totp_factors VALUES(?,?,?,?,?,?)").run(
+              factor,
+              target,
+              vault.seal(material, {
+                purpose: "totp",
+                ownerId: target,
+                recordId: factor,
+              }),
+              now - 60000,
+              now - 30000,
+              0,
+            );
+          } finally {
+            material.fill(0);
+          }
+        }
         db.prepare("INSERT INTO arr_instances VALUES(?,?,?,1)").run(
           source,
           "radarr",
@@ -780,9 +904,10 @@ async function startFixture(
             source,
           );
         if (customRoleMode === "source-context" || catalogueMode) {
-          db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
+          db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,?)").run(
             target,
             source,
+            nativeAdditionMode ? "write" : "read",
           );
           const foreign = "arr-22222222-2222-4222-8222-222222222222";
           db.prepare("INSERT INTO arr_instances VALUES(?,?,?,1)").run(
@@ -828,9 +953,10 @@ async function startFixture(
             now - 1000,
             "a0000000-0000-4000-8000-000000000003",
           );
-          db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'read')").run(
+          db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,?)").run(
             target,
             series,
+            nativeAdditionMode ? "write" : "read",
           );
           db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,'write')").run(
             seed.adminId,
@@ -1046,6 +1172,9 @@ async function startFixture(
           ARRPILOT_BACKUP_PATH: backups,
           ARRPILOT_ENCRYPTION_KEY_FILE: seed.env.ARRPILOT_ENCRYPTION_KEY_FILE,
           ARRPILOT_SESSION_SECRET: "cd".repeat(32),
+          ...(nativeAdditionMode
+            ? { ARRPILOT_PRODUCTION_NATIVE_ADDITIONS: "1" }
+            : {}),
           ...(customRoleMode === "source-context" || catalogueMode
             ? { ARRPILOT_SOURCE_APPROVAL_FILE: contextApproval }
             : {}),
@@ -1053,6 +1182,13 @@ async function startFixture(
         undefined,
         catalogueRelay
           ? {
+              ...(nativeAdditionMode
+                ? {
+                    connectPrivateMovieAddition: catalogueRelay.connectWrite,
+                    connectPrivateSeriesAddition:
+                      seriesMetadataRelay.connectWrite,
+                  }
+                : {}),
               connectPrivateArrRead: (target, signal) =>
                 target.address === "192.168.10.4" && seriesMetadataRelay
                   ? seriesMetadataRelay.connect(target, signal)
@@ -1377,8 +1513,16 @@ async function startFixture(
             "radarr-prepare-addition",
             "sonarr-prepare-addition",
           ].includes(body?.review);
-        req.setTimeout(metadataReview ? 30000 : 5000, () =>
-          req.destroy(Error("Fixture deadline")),
+        const nativeReview =
+          nativeAdditionMode &&
+          path === "/api/v1/local/active-arr-connections" &&
+          typeof body?.action === "string" &&
+          /^(movie|series)-addition-(?:prepare|confirm|receipt|reconcile)$/u.test(
+            body.action,
+          );
+        req.setTimeout(
+          nativeReview ? 60000 : metadataReview ? 30000 : 5000,
+          () => req.destroy(Error("Fixture deadline")),
         );
         req.on("error", reject);
         req.end(payload);
@@ -4080,6 +4224,8 @@ test("production custom user obtains only business source context, never adminis
       sources: true,
       catalogue: false,
       metadataSearch: true,
+      nativeMovieAddition: false,
+      nativeSeriesAddition: false,
       statistics: false,
       queue: false,
       history: false,
@@ -4319,6 +4465,8 @@ test("production role-approved catalogue reads synthetic TLS Arr responses and c
     expect(body.capabilities).toMatchObject({
       catalogue: true,
       metadataSearch: true,
+      nativeMovieAddition: false,
+      nativeSeriesAddition: false,
       statistics: true,
       queue: true,
       calendar: true,
@@ -5671,6 +5819,8 @@ test("production metadata review searches pinned Radarr and Sonarr and previews 
     expect(context.capabilities).toMatchObject({
       catalogue: false,
       metadataSearch: true,
+      nativeMovieAddition: false,
+      nativeSeriesAddition: false,
       administrator: false,
     });
     expect(context.items.map((x) => x.id).sort()).toEqual([source, series]);
@@ -5845,6 +5995,27 @@ test("production metadata review searches pinned Radarr and Sonarr and previews 
       { "X-ArrPilot-Csrf": context.csrf },
     );
     expect(forbidden.status).toBeGreaterThanOrEqual(400);
+    const validButDisabled = await f.send(
+      endpoint,
+      {
+        action: "movie-addition-prepare",
+        draftId: source,
+        query: {
+          source,
+          tmdbId: 42001,
+          selection: {
+            profileId: 11,
+            folderId: 12,
+            tagIds: [],
+            minimumAvailability: "released",
+            mode: "unmonitored",
+          },
+        },
+      },
+      cookie,
+      { "X-ArrPilot-Csrf": context.csrf },
+    );
+    expect(validButDisabled.status).toBe(404);
     // A cached page is useful only to the same live source and role proof.
     const first = await call(series, "sonarr-lookup", {
       query: { mode: "title", title: "Fictional metadata sonarr" },
@@ -5920,6 +6091,441 @@ test("production metadata review searches pinned Radarr and Sonarr and previews 
     await expect(
       meta.getByText("Fictional metadata sonarr 01", { exact: true }),
     ).toHaveCount(0, { timeout: 30000 });
+  } finally {
+    await f.close();
+  }
+});
+
+test("production opt-in native addition requires separate operator approval, exact human confirmation and owner receipt", async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-native-addition",
+  );
+  try {
+    const endpoint = "/api/v1/local/active-arr-connections",
+      adminEndpoint = "/api/v1/private/admin/roles";
+    const movie = "arr-11111111-1111-4111-8111-111111111111",
+      series = "arr-33333333-3333-4333-8333-333333333333";
+    const sessionCookie = (r) =>
+      r.cookies
+        .find((c) => c.startsWith("__Host-arrpilot-session="))
+        .split(";")[0];
+    const adminBegin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const adminSigned = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      adminBegin.cookies[0].split(";")[0],
+    );
+    expect(adminSigned.status).toBe(204);
+    const adminCookie = sessionCookie(adminSigned),
+      split = adminCookie.indexOf("=");
+    const context = JSON.parse(
+      (await f.send(endpoint, undefined, adminCookie)).body,
+    );
+    expect(context.capabilities).toMatchObject({
+      administrator: true,
+      nativeMovieAddition: true,
+      nativeSeriesAddition: true,
+    });
+    const filmSelection = {
+      profileId: 11,
+      folderId: 12,
+      tagIds: [13],
+      minimumAvailability: "released",
+      mode: "unmonitored",
+    };
+    const req = (cookie, csrf, action, source, query) =>
+      f.send(
+        endpoint,
+        { action, draftId: source, ...(query ? { query } : {}) },
+        cookie,
+        { "X-ArrPilot-Csrf": csrf },
+      );
+    expect(
+      JSON.parse(
+        (
+          await req(
+            adminCookie,
+            context.csrf,
+            "movie-addition-availability",
+            movie,
+          )
+        ).body,
+      ),
+    ).toMatchObject({
+      state: "native-addition-availability",
+      available: false,
+      canManage: true,
+      enabled: false,
+    });
+    expect(
+      JSON.parse(
+        (
+          await req(
+            adminCookie,
+            context.csrf,
+            "movie-addition-prepare",
+            movie,
+            { source: movie, tmdbId: 42001, selection: filmSelection },
+          )
+        ).body,
+      ),
+    ).toEqual({ state: "not-submitted" });
+    expect(f.catalogueRelay.writes).toEqual([]);
+    await page.context().addCookies([
+      {
+        name: adminCookie.slice(0, split),
+        value: adminCookie.slice(split + 1),
+        url: f.origin,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+      },
+    ]);
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    const meta = page.getByRole("region", {
+      name: "Rechercher de nouveaux médias",
+    });
+    await meta
+      .getByLabel("Titre", { exact: true })
+      .fill("Fictional metadata radarr");
+    await meta.getByRole("button", { name: "Rechercher", exact: true }).click();
+    await meta
+      .getByRole("button", {
+        name: "Préparer l’ajout: Fictional metadata radarr 02",
+      })
+      .click({ timeout: 30000 });
+    await meta
+      .getByRole("combobox", { name: "Profil qualité", exact: true })
+      .selectOption("11");
+    await meta
+      .getByRole("combobox", {
+        name: "Dossier (libellé uniquement)",
+        exact: true,
+      })
+      .selectOption("12");
+    await meta.getByRole("checkbox", { name: "Fixture tag" }).check();
+    await meta
+      .getByRole("button", { name: "Vérifier le plan", exact: true })
+      .click();
+    const native = meta.getByRole("region", { name: "Ajout natif explicite" });
+    await expect(native).toBeVisible({ timeout: 30000 });
+    await native
+      .getByRole("button", { name: "Vérifier l’autorisation d’ajout" })
+      .click();
+    await native
+      .getByRole("button", { name: "Préparer l’autorisation d’ajout" })
+      .click({ timeout: 30000 });
+    expect(f.catalogueRelay.writes).toEqual([]);
+    await native
+      .getByRole("button", { name: "Confirmer l’autorisation locale" })
+      .click();
+    await expect(
+      native.getByRole("button", { name: "Vérifier l’autorisation d’ajout" }),
+    ).toBeEnabled({ timeout: 30000 });
+    await native
+      .getByRole("button", { name: "Vérifier l’autorisation d’ajout" })
+      .click();
+    await native
+      .getByRole("button", { name: "Préparer la confirmation d’ajout" })
+      .click({ timeout: 30000 });
+    await expect(
+      native.getByRole("heading", { name: /Confirmation requise/u }),
+    ).toBeVisible({ timeout: 45000 });
+    expect(f.catalogueRelay.writes).toEqual([]);
+    await native
+      .getByRole("button", { name: "Confirmer l’ajout dans Arr" })
+      .click();
+    await expect(native.getByText(/Ajout accepté par Arr/u)).toBeVisible({
+      timeout: 60000,
+    });
+    expect(f.catalogueRelay.writes).toHaveLength(1);
+    expect(f.catalogueRelay.writes[0]).toMatchObject({
+      tmdbId: 42001,
+      monitored: false,
+      addOptions: { searchForMovie: false },
+    });
+    await native.getByRole("button", { name: "Consulter le reçu" }).click();
+    await expect(native.getByText(/Ajout accepté par Arr/u)).toBeVisible();
+    expect(f.catalogueRelay.writes).toHaveLength(1);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+    ).toBeLessThanOrEqual(390);
+    const audit = await new AxeBuilder({ page })
+      .include(".business-native-addition")
+      .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
+      .analyze();
+    expect(audit.violations.map((v) => v.id)).toEqual([]);
+    // Custom role has source write rights and series:add but no separate
+    // approval until the administrator explicitly confirms this exact target.
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: "custom-family@fixture.invalid",
+      password: "A fictitious role target password",
+    });
+    const signed = await f.send(
+      "/api/v1/demo/login/totp",
+      { code: resetCode() },
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const customCookie = sessionCookie(signed),
+      custom = JSON.parse(
+        (await f.send(endpoint, undefined, customCookie)).body,
+      );
+    expect(custom.capabilities).toMatchObject({
+      administrator: false,
+      nativeMovieAddition: true,
+      nativeSeriesAddition: true,
+    });
+    const selection = {
+      profileId: 11,
+      folderId: 12,
+      tagIds: [],
+      seriesType: "standard",
+      seasonFolder: true,
+      mode: "unmonitored",
+      seasonSelection: { kind: "none" },
+      includeSpecials: false,
+      futureSeasons: false,
+    };
+    expect(
+      JSON.parse(
+        (
+          await req(
+            customCookie,
+            custom.csrf,
+            "series-addition-prepare",
+            series,
+            { source: series, tvdbId: 42002, selection },
+          )
+        ).body,
+      ),
+    ).toEqual({ state: "not-submitted" });
+    const view = JSON.parse(
+      (await f.send(adminEndpoint + "?page=1", undefined, adminCookie)).body,
+    );
+    const target = view.targets.find(
+        (a) => a.email === "custom-family@fixture.invalid",
+      ),
+      pinned = view.sources.find((s) => s.id === series),
+      grant = target.grants.find((g) => g.sourceId === series),
+      approval = target.nativeApprovals.find(
+        (a) => a.sourceId === series && a.operation === "series-addition",
+      );
+    const approved = await f.send(
+      adminEndpoint + "/command",
+      {
+        command: {
+          action: "native-approval",
+          email: target.email,
+          expectedRoleKey: target.roleKey,
+          expectedRoleRevision: target.roleRevision,
+          expectedAssignmentRevision: target.assignmentRevision,
+          sourceId: series,
+          sourceRevision: pinned.revision,
+          expectedGrantRevision: grant.revision,
+          operation: approval.operation,
+          expectedEpoch: approval.epoch,
+          expectedApprovalRevision: approval.revision,
+          enable: true,
+        },
+        password: f.adminPassword,
+        code: localPreviewFixtureCode(),
+        confirmed: true,
+      },
+      adminCookie,
+    );
+    expect(approved.status).toBe(200);
+    expect(f.seriesMetadataRelay.writes).toEqual([]);
+    const current = JSON.parse(
+      (await f.send(endpoint, undefined, customCookie)).body,
+    );
+    const bad = await req(
+      customCookie,
+      current.csrf,
+      "series-addition-prepare",
+      series,
+      {
+        source: series,
+        tvdbId: 42002,
+        selection: {
+          ...selection,
+          mode: "monitor-only",
+          seasonSelection: { kind: "all" },
+        },
+      },
+    );
+    expect(JSON.parse(bad.body)).toEqual({ state: "not-submitted" });
+    const review = JSON.parse(
+      (
+        await req(
+          customCookie,
+          current.csrf,
+          "series-addition-prepare",
+          series,
+          { source: series, tvdbId: 42002, selection },
+        )
+      ).body,
+    );
+    expect(review).toMatchObject({
+      state: "series-addition-review",
+      tvdbId: 42002,
+      authorization: "confirmation-required",
+    });
+    expect(f.seriesMetadataRelay.writes).toEqual([]);
+    const other = await req(
+      adminCookie,
+      context.csrf,
+      "series-addition-confirm",
+      series,
+      { source: series, proof: review.proof },
+    );
+    expect(JSON.parse(other.body)).toEqual({ state: "not-submitted" });
+    const confirmed = JSON.parse(
+      (
+        await req(
+          customCookie,
+          current.csrf,
+          "series-addition-confirm",
+          series,
+          { source: series, proof: review.proof },
+        )
+      ).body,
+    );
+    expect(confirmed).toMatchObject({
+      state: "journal-result",
+      result: {
+        receipt: {
+          state: "accepted",
+          tvdbId: 42002,
+          searchRequested: false,
+          download: "not-verified",
+        },
+      },
+    });
+    expect(f.seriesMetadataRelay.writes).toHaveLength(1);
+    const duplicate = await req(
+      customCookie,
+      current.csrf,
+      "series-addition-confirm",
+      series,
+      { source: series, proof: review.proof },
+    );
+    expect(duplicate.status).toBe(200);
+    expect(f.seriesMetadataRelay.writes).toHaveLength(1);
+    const plan = (id) =>
+      req(customCookie, current.csrf, "series-addition-prepare", series, {
+        source: series,
+        tvdbId: id,
+        selection,
+      });
+    const drift = JSON.parse((await plan(42003)).body);
+    expect(drift).toMatchObject({
+      state: "series-addition-review",
+      tvdbId: 42003,
+    });
+    f.seriesMetadataRelay.changeProfile("Changed profile");
+    expect(
+      JSON.parse(
+        (
+          await req(
+            customCookie,
+            current.csrf,
+            "series-addition-confirm",
+            series,
+            { source: series, proof: drift.proof },
+          )
+        ).body,
+      ),
+    ).toEqual({ state: "not-submitted" });
+    expect(f.seriesMetadataRelay.writes).toHaveLength(1);
+    f.seriesMetadataRelay.changeProfile("Fixture profile");
+    const lost = JSON.parse((await plan(42004)).body);
+    expect(lost).toMatchObject({
+      state: "series-addition-review",
+      tvdbId: 42004,
+    });
+    f.seriesMetadataRelay.loseNextResponse();
+    const unknown = JSON.parse(
+      (
+        await req(
+          customCookie,
+          current.csrf,
+          "series-addition-confirm",
+          series,
+          { source: series, proof: lost.proof },
+        )
+      ).body,
+    );
+    expect(unknown).toMatchObject({
+      state: "journal-result",
+      result: {
+        receipt: {
+          state: "outcome-unknown",
+          tvdbId: 42004,
+          download: "not-verified",
+        },
+      },
+    });
+    expect(f.seriesMetadataRelay.writes).toHaveLength(2);
+    const beforeForeign = f.seriesMetadataRelay.hits.length;
+    expect(
+      JSON.parse(
+        (
+          await req(
+            adminCookie,
+            context.csrf,
+            "series-addition-reconcile",
+            series,
+            { source: series, operationId: lost.proof },
+          )
+        ).body,
+      ),
+    ).toEqual({ state: "not-submitted" });
+    expect(f.seriesMetadataRelay.hits).toHaveLength(beforeForeign);
+    const observed = JSON.parse(
+      (
+        await req(
+          customCookie,
+          current.csrf,
+          "series-addition-reconcile",
+          series,
+          { source: series, operationId: lost.proof },
+        )
+      ).body,
+    );
+    expect(observed).toMatchObject({
+      state: "series-addition-receipt",
+      receipt: {
+        state: "registration-observed",
+        tvdbId: 42004,
+        download: "not-verified",
+      },
+    });
+    expect(f.seriesMetadataRelay.writes).toHaveLength(2);
+    expect(f.catalogueRelay.rejected).toEqual([]);
+    expect(f.seriesMetadataRelay.rejected).toEqual([]);
   } finally {
     await f.close();
   }

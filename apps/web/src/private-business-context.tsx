@@ -31,6 +31,8 @@ type Capabilities = {
   sources: boolean;
   catalogue: boolean;
   metadataSearch: boolean;
+  nativeMovieAddition: boolean;
+  nativeSeriesAddition: boolean;
   statistics: boolean;
   queue: boolean;
   history: boolean;
@@ -82,6 +84,8 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       "sources",
       "catalogue",
       "metadataSearch",
+      "nativeMovieAddition",
+      "nativeSeriesAddition",
       "statistics",
       "queue",
       "history",
@@ -103,11 +107,15 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
     return null;
   const capabilities = raw.capabilities as Capabilities;
   if (
+    ((capabilities.nativeMovieAddition || capabilities.nativeSeriesAddition) &&
+      !capabilities.metadataSearch) ||
     (capabilities.goalsWrite && !capabilities.goals) ||
     (!capabilities.configured &&
       (capabilities.sources ||
         capabilities.catalogue ||
         capabilities.metadataSearch ||
+        capabilities.nativeMovieAddition ||
+        capabilities.nativeSeriesAddition ||
         capabilities.statistics ||
         capabilities.queue ||
         capabilities.history ||
@@ -127,6 +135,8 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       (raw.items.length ||
         capabilities.catalogue ||
         capabilities.metadataSearch ||
+        capabilities.nativeMovieAddition ||
+        capabilities.nativeSeriesAddition ||
         capabilities.statistics ||
         capabilities.queue ||
         capabilities.history ||

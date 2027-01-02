@@ -1155,3 +1155,12 @@ select {
 .business-metadata-filters input[type="checkbox"] {
   width: auto;
 }
+
+.business-native-addition {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.business-native-addition button {
+  max-width: 100%;
+  white-space: normal;
+}

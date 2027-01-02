@@ -1,3 +1,4 @@
+import { NativeAddition } from "./private-business-native-addition";
 import { useState } from "react";
 import { Button, Panel } from "@arrpilot/ui";
 import type {
@@ -836,37 +837,53 @@ function PreparationSettings({
         </p>
       )}
       {reviewed?.state === "prepared" && (
-        <div role="status">
-          <h4>{l.prepared}</h4>
-          <p>
-            {l.profile}: {reviewed.plan.profile.label} · {l.folder}:{" "}
-            {reviewed.plan.folder.label} · {l.tags}:{" "}
-            {reviewed.plan.tags.map((t) => t.label).join(", ") || l.no}
-          </p>
-          {reviewed.plan.minimumAvailability !== undefined && (
+        <>
+          <div role="status">
+            <h4>{l.prepared}</h4>
             <p>
-              {l.availability}: {reviewed.plan.minimumAvailability}
+              {l.profile}: {reviewed.plan.profile.label} · {l.folder}:{" "}
+              {reviewed.plan.folder.label} · {l.tags}:{" "}
+              {reviewed.plan.tags.map((t) => t.label).join(", ") || l.no}
             </p>
-          )}
-          {reviewed.plan.seriesType !== undefined && (
+            {reviewed.plan.minimumAvailability !== undefined && (
+              <p>
+                {l.availability}: {reviewed.plan.minimumAvailability}
+              </p>
+            )}
+            {reviewed.plan.seriesType !== undefined && (
+              <p>
+                {l.seriesType}: {reviewed.plan.seriesType} · {l.seasonFolder}:{" "}
+                {reviewed.plan.seasonFolder ? l.yes : l.no}
+              </p>
+            )}
             <p>
-              {l.seriesType}: {reviewed.plan.seriesType} · {l.seasonFolder}:{" "}
-              {reviewed.plan.seasonFolder ? l.yes : l.no}
+              {l.monitor}: {modes[reviewed.plan.mode][language]} ·{" "}
+              {l.plannedMonitor}: {reviewed.plan.monitored ? l.yes : l.no} ·{" "}
+              {l.plannedSearch}: {reviewed.plan.search ? l.yes : l.no} ·{" "}
+              {l.plannedFuture}: {reviewed.plan.future ? l.yes : l.no}
             </p>
+            {reviewed.plan.seasons !== null && (
+              <p>
+                {l.plannedSeasons}: {reviewed.plan.seasons.join(", ") || l.no}
+              </p>
+            )}
+            <p>{l.notGranted}</p>
+          </div>
+          {(film
+            ? context.capabilities.nativeMovieAddition
+            : context.capabilities.nativeSeriesAddition) && (
+            <NativeAddition
+              key={JSON.stringify([reviewed.id, selection, reviewed.plan])}
+              context={context}
+              source={source}
+              prepared={reviewed}
+              selection={selection}
+              locale={locale}
+              beginRead={beginRead}
+              onDenied={onDenied}
+            />
           )}
-          <p>
-            {l.monitor}: {modes[reviewed.plan.mode][language]} ·{" "}
-            {l.plannedMonitor}: {reviewed.plan.monitored ? l.yes : l.no} ·{" "}
-            {l.plannedSearch}: {reviewed.plan.search ? l.yes : l.no} ·{" "}
-            {l.plannedFuture}: {reviewed.plan.future ? l.yes : l.no}
-          </p>
-          {reviewed.plan.seasons !== null && (
-            <p>
-              {l.plannedSeasons}: {reviewed.plan.seasons.join(", ") || l.no}
-            </p>
-          )}
-          <p>{l.notGranted}</p>
-        </div>
+        </>
       )}
     </>
   );
