@@ -770,6 +770,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           revision: string,
         ) => Uint8Array | null,
         customRead?: import("./web-business-role-contract.mjs").CustomSourceReadAuthorization,
+        productionWrite?: import("./production-oauth-read-grant.mjs").ProductionPreferenceWriteAuthority,
       ) => Promise<PersonalMediaPreferenceResult>;
       readonly activateArrConnection: (
         actor: string,

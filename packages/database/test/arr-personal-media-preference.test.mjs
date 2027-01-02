@@ -6,7 +6,12 @@ import { Buffer } from "node:buffer";
 import { setTimeout } from "node:timers";
 import { URL } from "node:url";
 import assert from "node:assert/strict";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import {
+  createHash,
+  createSecretKey,
+  randomBytes,
+  randomUUID,
+} from "node:crypto";
 import { mkdtemp, rm, cp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -99,7 +104,24 @@ async function fixture(t) {
   });
   return {
     db,
+    file,
     now,
+    openProductionGrants: () =>
+      lease.openProductionOAuthReadGrants({
+        issuer: "https://arrpilot.example.com",
+        grantKey: createSecretKey(Buffer.alloc(32, 54)),
+        enablePreferenceWrite: true,
+      }),
+    runProductionOAuth: (actor, q, authority) =>
+      lease.runPersonalMediaPreference(
+        actor,
+        "save",
+        q,
+        undefined,
+        undefined,
+        undefined,
+        authority,
+      ),
     activation,
     otherActivation,
     digests,
@@ -1091,5 +1113,101 @@ test("quality goal through the startup lease persists exact selected source stat
   assert.equal(
     f.db.prepare("SELECT count(*) AS n FROM arr_instance_connections").get().n,
     2,
+  );
+});
+
+test("durable production OAuth preference write commits one owner-local CAS and rejects revoked or aborted authority inside the SQLite transaction", async (t) => {
+  const f = await fixture(t);
+  const grants = await f.openProductionGrants();
+  t.after(() => grants.close());
+  const client = "arrpilot-manual-12345678";
+  const grantId = "write-grant";
+  const signal = new globalThis.AbortController();
+  const expiry = Math.floor(f.now / 1000) + 3600;
+  assert.equal(
+    await grants.activate({
+      clientId: client,
+      grantId,
+      accountId: "member",
+      sessionDigest: f.digests.get("member"),
+      scope: "library:read preferences:read preferences:write",
+      sources: [source],
+      revisions: { [source]: f.scope },
+    }),
+    true,
+  );
+  const guard = grants.preferenceWriteAuthority(
+    client,
+    grantId,
+    "member",
+    source,
+    expiry,
+    signal.signal,
+  );
+  assert.equal(typeof guard, "function");
+  const q = {
+    source,
+    revision: f.scope,
+    target,
+    expectedVersion: 0,
+    preference: settings,
+  };
+  assert.deepEqual(await f.runProductionOAuth("admin", q, guard), {
+    state: "not-visible",
+  });
+  assert.deepEqual(
+    await f.runProductionOAuth(
+      "member",
+      { ...q, source: other, revision: f.otherScope },
+      guard,
+    ),
+    { state: "not-visible" },
+  );
+  const saved = await f.runProductionOAuth("member", q, guard);
+  assert.equal(saved.state, "saved");
+  assert.equal(saved.preference.version, 1);
+  assert.deepEqual(await f.runProductionOAuth("member", q, guard), {
+    state: "conflict",
+  });
+  assert.equal(
+    (await f.run("admin", "read", { source, revision: f.scope, target }))
+      .preference.version,
+    0,
+  );
+  let calls = 0;
+  const abortOnSecond = (...args) => {
+    if (++calls === 2) signal.abort();
+    return guard(...args);
+  };
+  const next = {
+    ...q,
+    expectedVersion: 1,
+    preference: { ...settings, priority: "low" },
+  };
+  assert.deepEqual(await f.runProductionOAuth("member", next, abortOnSecond), {
+    state: "not-visible",
+  });
+  assert.equal(calls, 2);
+  assert.equal(
+    (await f.run("member", "read", { source, revision: f.scope, target }))
+      .preference.version,
+    1,
+  );
+  const guard2 = grants.preferenceWriteAuthority(
+    client,
+    grantId,
+    "member",
+    source,
+    expiry,
+    new globalThis.AbortController().signal,
+  );
+  assert.equal(await grants.revokeGrant(client, grantId, "member"), true);
+  assert.deepEqual(await f.runProductionOAuth("member", next, guard2), {
+    state: "not-visible",
+  });
+  assert.equal(
+    (await f.run("member", "read", { source, revision: f.scope, target }))
+      .preference.priority,
+    "high",
   );
 });

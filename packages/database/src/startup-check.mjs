@@ -327,6 +327,10 @@ export async function acquireStartupDatabase(databasePath) {
         return Object.freeze({
           issuer: state.issuer,
           activate: (input) => scope.run(() => state.activate(input)),
+          preferenceWriteAuthority: (...args) =>
+            state.preferenceWriteAuthority(...args),
+          preferenceWriteAllowed: (...args) =>
+            scope.run(() => state.preferenceWriteAllowed(...args)),
           read: (client, id) => scope.run(() => state.read(client, id)),
           renewVerifiedRefresh: (client, id, actor) =>
             scope.run(() => state.renewVerifiedRefresh(client, id, actor)),
@@ -776,6 +780,7 @@ export async function acquireStartupDatabase(databasePath) {
         sessionDigest,
         authorizeOAuthWrite,
         customRead,
+        productionWrite,
       ) => {
         const authorization = customRead
           ? {
@@ -798,6 +803,7 @@ export async function acquireStartupDatabase(databasePath) {
               sessionDigest,
               authorizeOAuthWrite,
               authorization,
+              productionWrite,
             );
           })
           .catch(() => ({ state: "unavailable" }))

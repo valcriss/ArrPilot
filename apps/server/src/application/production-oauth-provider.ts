@@ -1,8 +1,7 @@
-import { productionOAuthReadScopeSubset } from "@arrpilot/security";
+import { productionOAuthGrantScopeSubset } from "@arrpilot/security";
 import {
-  parseAdmittedProductionReadScopes,
-  productionAdmittedReadScopes,
-  productionAdmittedScopeString,
+  parseAdmittedProductionScopes,
+  productionAdmittedScopes,
 } from "./production-oauth-read-scope-policy.js";
 import { errors, interactionPolicy } from "oidc-provider";
 import type { ProductionOAuthReadGrantStore } from "@arrpilot/database";
@@ -59,6 +58,7 @@ export function createProductionOAuthProviderConfig({
   isKnownAccount,
   metadata = createProductionClientMetadataReader(),
   manualClient,
+  enablePreferenceWrite = false,
   now = Date.now,
 }: Readonly<{
   issuer: string;
@@ -67,6 +67,7 @@ export function createProductionOAuthProviderConfig({
   isKnownAccount: (id: string) => Promise<boolean>;
   metadata?: Meta;
   manualClient?: Readonly<{ id: string; redirectUri: string }>;
+  enablePreferenceWrite?: boolean;
   now?: () => number;
 }>) {
   const origin = readProductionOrigin(issuer);
@@ -82,7 +83,10 @@ export function createProductionOAuthProviderConfig({
   )
     throw new Error("Production OAuth configuration blocked");
   const resource = new URL("/mcp", origin);
-  const registration = createProductionOAuthRegistrationPolicy(now);
+  const registration = createProductionOAuthRegistrationPolicy(
+    now,
+    enablePreferenceWrite,
+  );
   async function callbackFor(value: unknown): Promise<string | null> {
     if (manualClient && value === manualClient.id)
       return manualClient.redirectUri;
@@ -127,12 +131,14 @@ export function createProductionOAuthProviderConfig({
         consent.clientId === value.clientId &&
         consent.scope === localPrivateOAuthScope &&
         consent.sources.length > 0 &&
-        parseAdmittedProductionReadScopes(
+        parseAdmittedProductionScopes(
           value.scope ?? localPrivateOAuthScope,
+          enablePreferenceWrite,
         ) !== null &&
-        productionOAuthReadScopeSubset(
+        productionOAuthGrantScopeSubset(
           value.scope ?? localPrivateOAuthScope,
           [consent.scope, ...(consent.additionalScopes ?? [])].join(" "),
+          enablePreferenceWrite,
         ) &&
         (await isKnownAccount(value.accountId))
       );
@@ -275,7 +281,7 @@ export function createProductionOAuthProviderConfig({
         ]
       : [],
     responseTypes: ["code"],
-    scopes: [...productionAdmittedReadScopes],
+    scopes: [...productionAdmittedScopes(enablePreferenceWrite)],
     pkce: { required: () => true },
     issueRefreshToken: async (
       _context?: unknown,
@@ -368,7 +374,7 @@ export function createProductionOAuthProviderConfig({
           if (requested !== resource.href)
             throw new errors.InvalidTarget("Unknown resource");
           return {
-            scope: productionAdmittedScopeString,
+            scope: productionAdmittedScopes(enablePreferenceWrite).join(" "),
             audience: resource.href,
             accessTokenFormat: "opaque",
             accessTokenTTL: accessLifetime,

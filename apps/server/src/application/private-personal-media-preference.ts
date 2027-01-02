@@ -1,3 +1,4 @@
+import type { ProductionPreferenceWriteAuthority } from "@arrpilot/database";
 import { customPreferenceWriteArgs } from "./custom-web-action-policy.js";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
@@ -41,6 +42,11 @@ export const privatePersonalMediaPreferenceWriteInput =
   privatePersonalMediaPreferenceInput.extend({
     expectedVersion: z.int().min(0).max(2147483646),
     preference: preferenceFields,
+  });
+export const productionPersonalMediaPreferenceWriteInput =
+  privatePersonalMediaPreferenceWriteInput.extend({
+    target: isolatedReleaseTarget,
+    confirmedByUser: z.literal(true),
   });
 export const privatePersonalMediaPreferenceWebInput = z.discriminatedUnion(
   "action",
@@ -144,6 +150,7 @@ export function createPrivatePersonalMediaPreference(
       source: string,
       revision: string,
     ) => Uint8Array | null,
+    productionWrite?: ProductionPreferenceWriteAuthority,
   ): Promise<Output> {
     const query = privatePersonalMediaPreferenceWebInput.safeParse(request);
     if (
@@ -156,7 +163,13 @@ export function createPrivatePersonalMediaPreference(
       saving = value.action === "preference-save";
     const digest =
       saving && sessionToken ? readWebSessionDigest(sessionToken) : null;
-    if (saving && !digest && !authorizeOAuthWrite) return unavailable;
+    if (saving && !digest && !authorizeOAuthWrite && !productionWrite)
+      return unavailable;
+    if (
+      productionWrite &&
+      (!saving || digest || authorizeOAuthWrite || permission.customRead)
+    )
+      return unavailable;
     try {
       const observation = await withActive(
         actor,
@@ -182,26 +195,37 @@ export function createPrivatePersonalMediaPreference(
       )
         return unavailable;
       const { target, revision } = observation.value;
-      const result = await options.store.runPersonalMediaPreference(
-        actor,
-        saving ? "save" : "read",
-        {
-          source: value.source,
-          revision,
-          target,
-          ...(value.action === "preference-save"
-            ? {
-                expectedVersion: value.expectedVersion,
-                preference: value.preference,
-              }
-            : {}),
-        },
-        digest ?? undefined,
-        ...customPreferenceWriteArgs(
-          authorizeOAuthWrite,
-          permission.customRead,
-        ),
-      );
+      const command = {
+        source: value.source,
+        revision,
+        target,
+        ...(value.action === "preference-save"
+          ? {
+              expectedVersion: value.expectedVersion,
+              preference: value.preference,
+            }
+          : {}),
+      };
+      const result = productionWrite
+        ? await options.store.runPersonalMediaPreference(
+            actor,
+            "save",
+            command,
+            undefined,
+            undefined,
+            undefined,
+            productionWrite,
+          )
+        : await options.store.runPersonalMediaPreference(
+            actor,
+            saving ? "save" : "read",
+            command,
+            digest ?? undefined,
+            ...customPreferenceWriteArgs(
+              authorizeOAuthWrite,
+              permission.customRead,
+            ),
+          );
       if (
         !saving &&
         (permission.signal.aborted || !(await permission.stillSignedIn()))
@@ -257,6 +281,26 @@ export function createPrivatePersonalMediaPreference(
             permission,
             undefined,
             authorizeOAuthWrite,
+          )
+        : Promise.resolve(unavailable);
+    },
+    writeProductionOAuth(
+      actor: string,
+      input: unknown,
+      permission: Permission,
+      authority: ProductionPreferenceWriteAuthority,
+    ) {
+      const query = productionPersonalMediaPreferenceWriteInput
+        .omit({ confirmedByUser: true })
+        .safeParse(input);
+      return query.success
+        ? run(
+            actor,
+            { action: "preference-save", ...query.data },
+            permission,
+            undefined,
+            undefined,
+            authority,
           )
         : Promise.resolve(unavailable);
     },

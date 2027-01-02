@@ -20,6 +20,7 @@ import {
   createLocalMcpPrivateArrRead,
   createLocalMcpPrivateCataloguePage,
 } from "./local-mcp-private-arr.js";
+import { createPrivatePersonalMediaPreference } from "./private-personal-media-preference.js";
 import { createPrivateArrDraftAddition } from "./private-arr-draft-addition.js";
 import { createPrivateArrDraftInspection } from "./private-arr-draft-inspection.js";
 import { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
@@ -7529,4 +7530,84 @@ test("qualified Sonarr grab reads exact episode history, refuses an ignored filt
       .filter((path) => path.includes("/history?"))
       .every((path) => path === historyPath),
   ).toBe(true);
+});
+
+test("production owner-local preference service resolves exact native identity without search or mutation and passes only the durable writer guard", async () => {
+  const f = fixture("radarr");
+  const target = { kind: "film" as const, movieId: 8, tmdbId: 401 };
+  const preference = {
+    priority: "high" as const,
+    exclusion: "ignored" as const,
+    untilMs: null,
+    reason: "Fixture",
+  };
+  const run = vi.fn(async () => ({
+    state: "saved" as const,
+    canEdit: true,
+    preference: {
+      ...preference,
+      version: 1,
+      updatedAtMs: 10,
+      effectiveExclusion: "ignored" as const,
+      expired: false,
+    },
+  }));
+  const service = createPrivatePersonalMediaPreference({
+    ...f.options,
+    store: { ...f.options.store, runPersonalMediaPreference: run },
+  });
+  const guard = vi.fn(() => true);
+  const query = { source: draftId, target, expectedVersion: 0, preference };
+  expect(
+    await service.writeProductionOAuth(
+      "owner",
+      { ...query, target: { kind: "film", movieId: 8 } },
+      f.permission,
+      guard,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(f.paths).toEqual([]);
+  expect(
+    await service.writeProductionOAuth(
+      "owner",
+      { ...query, target: { ...target, tmdbId: 999 } },
+      f.permission,
+      guard,
+    ),
+  ).toEqual({ state: "unavailable" });
+  expect(run).not.toHaveBeenCalled();
+  f.paths.length = 0;
+  expect(
+    await service.writeProductionOAuth("owner", query, f.permission, guard),
+  ).toMatchObject({
+    state: "saved",
+    source: draftId,
+    target,
+    preference: { version: 1 },
+    canEdit: true,
+  });
+  expect(f.paths).toEqual([
+    "/private/api/v3/system/status",
+    "/private/api/v3/movie/8",
+  ]);
+  expect(run).toHaveBeenLastCalledWith(
+    "owner",
+    "save",
+    {
+      source: draftId,
+      revision: "a".repeat(64),
+      target,
+      expectedVersion: 0,
+      preference,
+    },
+    undefined,
+    undefined,
+    undefined,
+    guard,
+  );
+  f.permission.stillSignedIn.mockResolvedValue(false);
+  expect(
+    await service.writeProductionOAuth("owner", query, f.permission, guard),
+  ).toEqual({ state: "unavailable" });
+  expect(run).toHaveBeenCalledTimes(1);
 });

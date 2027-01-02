@@ -20,10 +20,14 @@ export {
   productionOAuthReadScopes,
   parseProductionOAuthReadScopes,
   productionOAuthReadScopeSubset,
+  productionOAuthPreferenceWriteScope,
+  parseProductionOAuthGrantScopes,
+  productionOAuthGrantScopeSubset,
 } from "./production-oauth-read-scopes.mjs";
 export type {
   ProductionOAuthReadScope,
   ProductionOAuthAdditionalReadScope,
+  ProductionOAuthGrantScope,
 } from "./production-oauth-read-scopes.mjs";
 export {
   businessPermissions,

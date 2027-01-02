@@ -280,3 +280,36 @@ test("group monitoring requires independent opt-in, singleton capability and sou
     releaseReady: false,
   });
 });
+
+test("production personal preference write requires independent opt-in, MCP and pinned approval", () => {
+  const withMcp = {
+    ...env,
+    ARRPILOT_PRODUCTION_MCP: "1",
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/sources.json",
+  };
+  expect(readProductionWebRuntimeConfig(withMcp)).not.toHaveProperty(
+    "mcpPreferenceWriteEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...withMcp,
+      ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE: "0",
+    }),
+  ).not.toHaveProperty("mcpPreferenceWriteEnabled");
+  expect(
+    readProductionWebRuntimeConfig({
+      ...withMcp,
+      ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE: "1",
+    }),
+  ).toHaveProperty("mcpPreferenceWriteEnabled", true);
+  for (const invalid of [
+    { ...env, ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE: "1" },
+    {
+      ...withMcp,
+      ARRPILOT_PRODUCTION_MCP: "0",
+      ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE: "1",
+    },
+    { ...withMcp, ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE: "true" },
+  ])
+    expect(readProductionWebRuntimeConfig(invalid)).toBeNull();
+});

@@ -577,6 +577,7 @@ export async function assembleProductionWebRuntime(
         approval,
         vault,
         resolveSession: resolveAuthenticatedSession,
+        enablePreferenceWrite: config.mcpPreferenceWriteEnabled === true,
         ...(env.ARRPILOT_OAUTH_MANUAL_CLIENT_ID &&
         env.ARRPILOT_OAUTH_MANUAL_REDIRECT_URI
           ? {

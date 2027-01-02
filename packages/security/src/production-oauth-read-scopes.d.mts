@@ -25,3 +25,15 @@ export function productionOAuthReadScopeSubset(
   requested: unknown,
   approved: unknown,
 ): boolean;
+export const productionOAuthPreferenceWriteScope: "preferences:write";
+export type ProductionOAuthGrantScope =
+  ProductionOAuthReadScope | "preferences:write";
+export function parseProductionOAuthGrantScopes(
+  value: unknown,
+  enablePreferenceWrite?: boolean,
+): readonly ProductionOAuthGrantScope[] | null;
+export function productionOAuthGrantScopeSubset(
+  requested: unknown,
+  approved: unknown,
+  enablePreferenceWrite?: boolean,
+): boolean;

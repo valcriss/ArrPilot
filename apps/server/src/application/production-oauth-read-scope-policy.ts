@@ -1,4 +1,7 @@
-import { parseProductionOAuthReadScopes } from "@arrpilot/security";
+import {
+  parseProductionOAuthReadScopes,
+  parseProductionOAuthGrantScopes,
+} from "@arrpilot/security";
 
 // Advertise only scopes with a mounted production read path. Remaining
 // specification scopes are deliberately not advertised until qualified.
@@ -50,4 +53,34 @@ export const productionReadScopeLabels: Readonly<
     "Profils, conformité et listes manquants/cutoff en lecture seule",
   "releases:search":
     "Recherche interactive explicite via les indexeurs Arr et comparaison consultative ; aucun téléchargement ni commande",
+});
+
+export type ProductionAdmittedScope =
+  ProductionAdmittedReadScope | "preferences:write";
+export function productionAdmittedScopes(
+  enablePreferenceWrite = false,
+): readonly ProductionAdmittedScope[] {
+  return enablePreferenceWrite
+    ? [...productionAdmittedReadScopes, "preferences:write"]
+    : productionAdmittedReadScopes;
+}
+export function parseAdmittedProductionScopes(
+  value: unknown,
+  enablePreferenceWrite = false,
+): readonly ProductionAdmittedScope[] | null {
+  const scopes = parseProductionOAuthGrantScopes(value, enablePreferenceWrite);
+  return scopes?.every((s) =>
+    productionAdmittedScopes(enablePreferenceWrite).includes(
+      s as ProductionAdmittedScope,
+    ),
+  )
+    ? (scopes as readonly ProductionAdmittedScope[])
+    : null;
+}
+export const productionScopeLabels: Readonly<
+  Record<ProductionAdmittedScope, string>
+> = Object.freeze({
+  ...productionReadScopeLabels,
+  "preferences:write":
+    "Modifier uniquement vos priorités et exclusions locales d’un titre ou épisode précis ; aucune écriture Arr",
 });

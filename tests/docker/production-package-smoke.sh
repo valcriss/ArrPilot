@@ -18,6 +18,7 @@ render() {
     ARRPILOT_QUALIFICATION_APPROVAL="$scratch/approvals.json" ARRPILOT_PRODUCTION_OBSERVATIONS="${ARRPILOT_PRODUCTION_OBSERVATIONS:-0}" \
     ARRPILOT_PRODUCTION_NATIVE_ADDITIONS="${ARRPILOT_PRODUCTION_NATIVE_ADDITIONS:-0}" \
     ARRPILOT_PRODUCTION_NATIVE_MONITORING="${ARRPILOT_PRODUCTION_NATIVE_MONITORING:-0}" \
+    ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE="${ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE:-0}" \
     ARRPILOT_PRODUCTION_GROUP_MONITORING="${ARRPILOT_PRODUCTION_GROUP_MONITORING:-0}" \
     ARRPILOT_PRODUCTION_TARGETED_SEARCH="${ARRPILOT_PRODUCTION_TARGETED_SEARCH:-0}" \
     ARRPILOT_PRODUCTION_RELEASE_GRAB="${ARRPILOT_PRODUCTION_RELEASE_GRAB:-0}" \
@@ -63,6 +64,19 @@ for model, value, native, monitor, search, grab in [(off, "0", "0", "0", "0", "0
     assert {k:v for k,v in runtime["environment"].items() if k not in {"ARRPILOT_PRODUCTION_OBSERVATIONS","ARRPILOT_PRODUCTION_NATIVE_ADDITIONS","ARRPILOT_PRODUCTION_NATIVE_MONITORING","ARRPILOT_PRODUCTION_GROUP_MONITORING","ARRPILOT_PRODUCTION_TARGETED_SEARCH","ARRPILOT_PRODUCTION_RELEASE_GRAB","ARRPILOT_SOURCE_APPROVAL_FILE"}} == expected["environment"]
     approval = [mount for mount in runtime["volumes"] if mount["target"] == "/run/arrpilot-approvals/sources.json"]
     assert len(approval) == 1 and approval[0]["read_only"] is True and approval[0].get("bind", {}).get("create_host_path", False) is False
+PYTHON
+# The separate MCP overlay is read-only unless explicitly opted in; it cannot change the approved source or publication configuration.
+mcp_overlay=("${source_overlay[@]}" -f "$root/docker/production/compose.web-mcp.example.yml")
+render "${mcp_overlay[@]}" > "$scratch/mcp-off.json"
+ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-write.json"
+python3 - "$scratch/source-off.json" "$scratch/mcp-off.json" "$scratch/mcp-write.json" <<'PYTHON'
+import json, sys
+base, off, on = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:]]
+for model, enabled in ((off, "0"), (on, "1")):
+    runtime=model["services"]["arrpilot"]
+    assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP") == "1"
+    assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE") == enabled
+    assert model == base
 PYTHON
 if [[ -n "${ARRPILOT_PROXY_RENDER_OUTPUT:-}" ]]; then
   # This is the fictional reviewed model, not an operator configuration.

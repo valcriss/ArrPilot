@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   productionOAuthReadScopes,
+  parseProductionOAuthGrantScopes,
+  productionOAuthGrantScopeSubset,
   parseProductionOAuthReadScopes,
   productionOAuthReadScopeSubset,
 } from "../src/index.mjs";
@@ -145,4 +147,28 @@ test("explicit production consent is canonical, duplicate-free and never expands
     ),
     true,
   );
+});
+
+test("owner preference write is opt-in, explicit, dependent on read scopes, and never broadens consent", () => {
+  const read = "library:read preferences:read";
+  const write = read + " preferences:write";
+  assert.equal(parseProductionOAuthReadScopes(write), null);
+  assert.equal(parseProductionOAuthGrantScopes(write), null);
+  assert.deepEqual(
+    parseProductionOAuthGrantScopes(write, true),
+    write.split(" "),
+  );
+  for (const invalid of [
+    "library:read preferences:write",
+    "preferences:read preferences:write",
+    write + " preferences:write",
+    write + " media:add",
+    write + " downloads:write",
+    write + " ",
+  ])
+    assert.equal(parseProductionOAuthGrantScopes(invalid, true), null);
+  assert.equal(productionOAuthGrantScopeSubset(write, read, true), false);
+  assert.equal(productionOAuthGrantScopeSubset(read, write, true), true);
+  assert.equal(productionOAuthGrantScopeSubset(write, write), false);
+  assert.equal(productionOAuthGrantScopeSubset(write, write, true), true);
 });

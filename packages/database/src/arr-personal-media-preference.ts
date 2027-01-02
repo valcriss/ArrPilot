@@ -1,3 +1,4 @@
+import type { ProductionPreferenceWriteAuthority } from "./production-oauth-read-grant.mjs";
 import { readPreferenceSourceBinding } from "./web-business-role.js";
 import type { CustomSourceReadAuthorization } from "./web-business-role-contract.mjs";
 import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
@@ -174,12 +175,19 @@ export function runPersonalMediaPreferenceUnderLease(
     revision: string,
   ) => Uint8Array | null,
   customRead?: CustomSourceReadAuthorization,
+  productionWrite?: ProductionPreferenceWriteAuthority,
 ): PersonalMediaPreferenceResult {
   const write = action === "save",
     page = action === "page";
   if (
     (action !== "read" && !write && !page) ||
-    (!write && authorizeOAuthWrite !== undefined) ||
+    (!write &&
+      (authorizeOAuthWrite !== undefined || productionWrite !== undefined)) ||
+    (productionWrite !== undefined &&
+      (typeof productionWrite !== "function" ||
+        sessionDigest !== undefined ||
+        authorizeOAuthWrite !== undefined ||
+        customRead !== undefined)) ||
     typeof actor !== "string" ||
     actor.length < 1 ||
     actor.length > 128 ||
@@ -216,11 +224,13 @@ export function runPersonalMediaPreferenceUnderLease(
     write &&
     (!preference ||
       !numeric(raw.expectedVersion, 0, maxId - 1) ||
-      (authorizeOAuthWrite
-        ? sessionDigest !== undefined ||
-          typeof authorizeOAuthWrite !== "function"
-        : !(sessionDigest instanceof Uint8Array) ||
-          sessionDigest.length !== 32))
+      (productionWrite
+        ? false
+        : authorizeOAuthWrite
+          ? sessionDigest !== undefined ||
+            typeof authorizeOAuthWrite !== "function"
+          : !(sessionDigest instanceof Uint8Array) ||
+            sessionDigest.length !== 32))
   )
     return invalid;
   const uri = pathToFileURL(canonical);
@@ -263,7 +273,14 @@ export function runPersonalMediaPreferenceUnderLease(
       )
     )
       return invisible;
-    if (write) {
+    if (write && productionWrite) {
+      if (
+        !binding.canEdit ||
+        binding.custom ||
+        !productionWrite(db, actor, source, revision, now)
+      )
+        return invisible;
+    } else if (write) {
       if (!binding.canEdit) return invisible;
       firstOAuthDigest = authorizeOAuthWrite?.(actor, source, revision) ?? null;
       const digest = authorizeOAuthWrite ? firstOAuthDigest : sessionDigest;
@@ -348,6 +365,11 @@ export function runPersonalMediaPreferenceUnderLease(
       version,
       now,
     );
+    if (
+      productionWrite &&
+      !productionWrite(db, actor, source, revision, Date.now())
+    )
+      return invisible;
     // The local grant could expire while a synchronous DB step executes.
     // Re-check the process-local capability before committing; the SQLite
     // write lock already prevents session/source/rule changes in other

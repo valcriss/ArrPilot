@@ -1,7 +1,7 @@
 import type { AuthInfo } from "@modelcontextprotocol/server";
 import type { ProductionReadGrant } from "@arrpilot/database";
-import { productionOAuthReadScopeSubset } from "@arrpilot/security";
-import { parseAdmittedProductionReadScopes } from "./production-oauth-read-scope-policy.js";
+import { productionOAuthGrantScopeSubset } from "@arrpilot/security";
+import { parseAdmittedProductionScopes } from "./production-oauth-read-scope-policy.js";
 type Access = Readonly<{
   isValid: boolean;
   clientId: string;
@@ -18,6 +18,7 @@ export function createProductionOAuthTokenReader({
   findToken,
   readConsent,
   admitsClient,
+  enablePreferenceWrite = false,
   now = Date.now,
 }: Readonly<{
   resource: URL;
@@ -27,13 +28,17 @@ export function createProductionOAuthTokenReader({
     clientId: string,
   ) => Promise<ProductionReadGrant | null>;
   admitsClient: (clientId: string) => Promise<boolean>;
+  enablePreferenceWrite?: boolean;
   now?: () => number;
 }>) {
   return async (token: string): Promise<AuthInfo | null> => {
     try {
       if (!/^[A-Za-z0-9_-]{16,256}$/u.test(token)) return null;
       const record = await findToken(token),
-        scopes = parseAdmittedProductionReadScopes(record?.scope);
+        scopes = parseAdmittedProductionScopes(
+          record?.scope,
+          enablePreferenceWrite,
+        );
       if (
         !record?.isValid ||
         !scopes ||
@@ -55,9 +60,10 @@ export function createProductionOAuthTokenReader({
         !consent.sources.length ||
         !Number.isSafeInteger(at) ||
         record.exp <= Math.floor(at / 1000) ||
-        !productionOAuthReadScopeSubset(
+        !productionOAuthGrantScopeSubset(
           scopes.join(" "),
           [consent.scope, ...(consent.additionalScopes ?? [])].join(" "),
+          enablePreferenceWrite,
         )
       )
         return null;

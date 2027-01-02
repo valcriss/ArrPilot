@@ -37,7 +37,7 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
       (item.additionalScopes !== undefined &&
         (!Array.isArray(item.additionalScopes) ||
           item.additionalScopes.length < 1 ||
-          item.additionalScopes.length > 10 ||
+          item.additionalScopes.length > 12 ||
           new Set(item.additionalScopes).size !==
             item.additionalScopes.length ||
           !item.additionalScopes.every((scope) =>
@@ -52,8 +52,12 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
               "media:search",
               "supervision:read",
               "quality:read",
+              "releases:search",
+              "preferences:write",
             ].includes(scope),
-          ))) ||
+          ) ||
+          (item.additionalScopes.includes("preferences:write") &&
+            !item.additionalScopes.includes("preferences:read")))) ||
       ![item.createdAtMs, item.refreshedAtMs, item.expiresAtMs].every(
         (time) =>
           typeof time === "number" &&

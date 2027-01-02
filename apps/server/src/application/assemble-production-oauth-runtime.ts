@@ -1,3 +1,7 @@
+import {
+  createPrivatePersonalMediaPreference,
+  productionPersonalMediaPreferenceWriteInput,
+} from "./private-personal-media-preference.js";
 import type { CustomSourceReadAuthorization } from "@arrpilot/database";
 import {
   customMcpReadFromFreshToken,
@@ -107,6 +111,7 @@ export async function assembleProductionOAuthRuntime({
   resolveSession,
   manualClient,
   metadata,
+  enablePreferenceWrite = false,
 }: Readonly<{
   admission: Admission;
   lease: Lease;
@@ -115,6 +120,7 @@ export async function assembleProductionOAuthRuntime({
   resolveSession: (token: string) => Promise<{ userId: string } | null>;
   manualClient?: Readonly<{ id: string; redirectUri: string }>;
   metadata?: ReturnType<typeof createProductionClientMetadataReader>;
+  enablePreferenceWrite?: boolean;
 }>) {
   const origin = new URL(admission.origin),
     proxyAddresses = admission.proxyAddresses;
@@ -142,12 +148,14 @@ export async function assembleProductionOAuthRuntime({
     grants = await lease.openProductionOAuthReadGrants({
       issuer: origin.origin,
       grantKey: admission.oauthReadConsentKey(),
+      ...(enablePreferenceWrite ? { enablePreferenceWrite: true } : {}),
     });
     const consent = grants;
     const policy = createProductionOAuthProviderConfig({
       issuer: origin.origin,
       material,
       grants: consent,
+      ...(enablePreferenceWrite ? { enablePreferenceWrite: true } : {}),
       isKnownAccount: async (actor) => (await consent.list(actor)) !== null,
       ...(manualClient ? { manualClient } : {}),
       ...(metadata ? { metadata } : {}),
@@ -200,12 +208,20 @@ export async function assembleProductionOAuthRuntime({
       resolveSession,
       csrfKey: admission.consentCsrfKey(),
       grants: consent,
+      ...(enablePreferenceWrite ? { enablePreferenceWrite: true } : {}),
       async readSources(actor, sessionDigest, requestedScopes) {
         const identity = await lease.readWebBusinessRoleProof(
           actor,
           sessionDigest,
         );
-        if (!identity) return null;
+        if (
+          !identity ||
+          (requestedScopes.includes("preferences:write") &&
+            (!enablePreferenceWrite ||
+              identity.kind !== "builtin" ||
+              identity.roleKey === "observer"))
+        )
+          return null;
         let customRead: CustomSourceReadAuthorization | undefined;
         if (identity.kind === "custom") {
           const required =
@@ -223,6 +239,14 @@ export async function assembleProductionOAuthRuntime({
         if (!rows) return null;
         const allowed = [];
         for (const row of rows.slice(0, 100)) {
+          const pin = approval.find(row.id);
+          if (
+            requestedScopes.includes("preferences:write") &&
+            (!pin ||
+              pin.allowPlainHttp === true ||
+              !pin.baseUrl.startsWith("https://"))
+          )
+            continue;
           const revision = await readRevision(actor, row.id, customRead);
           if (revision) allowed.push({ id: row.id, name: row.name, revision });
         }
@@ -236,6 +260,7 @@ export async function assembleProductionOAuthRuntime({
       admitsClient: policy.admitsClient,
       findToken: (token) => provider.AccessToken.find(token),
       readConsent,
+      ...(enablePreferenceWrite ? { enablePreferenceWrite: true } : {}),
     });
     const sourceOptions = {
       approval,
@@ -408,6 +433,123 @@ export async function assembleProductionOAuthRuntime({
       preferencesOAuth,
     );
     // Do not mount any production save callback or implicit consent.
+    const writeService = enablePreferenceWrite
+      ? createPrivatePersonalMediaPreference(sourceOptions)
+      : null;
+    const writeTimes = new Map<string, number[]>();
+    const admitWrite = (actor: string) => {
+      const now = Date.now();
+      for (const [id, times] of writeTimes)
+        if (times.every((t) => now - t >= 60000)) writeTimes.delete(id);
+      const stamps = (writeTimes.get(actor) ?? []).filter(
+        (t) => now - t < 60000,
+      );
+      if (
+        stamps.length >= 20 ||
+        (!writeTimes.has(actor) && writeTimes.size >= 1024)
+      )
+        return false;
+      writeTimes.set(actor, [...stamps, now]);
+      return true;
+    };
+    const exactWriteToken = async (
+      auth: AuthInfo,
+      source: string,
+      signal: AbortSignal,
+    ) => {
+      if (
+        !enablePreferenceWrite ||
+        signal.aborted ||
+        auth.extra?.["customRole"] ||
+        !["library:read", "preferences:read", "preferences:write"].every((s) =>
+          auth.scopes.includes(s),
+        )
+      )
+        return null;
+      const pin = approval.find(source);
+      if (
+        !pin ||
+        pin.allowPlainHttp === true ||
+        !pin.baseUrl.startsWith("https://")
+      )
+        return null;
+      const fresh = await readToken(auth.token);
+      if (
+        !fresh ||
+        fresh.extra?.["customRole"] ||
+        fresh.token !== auth.token ||
+        fresh.clientId !== auth.clientId ||
+        fresh.resource?.href !== auth.resource?.href ||
+        fresh.expiresAt !== auth.expiresAt ||
+        fresh.extra?.["accountId"] !== auth.extra?.["accountId"] ||
+        fresh.extra?.["consentId"] !== auth.extra?.["consentId"] ||
+        !["library:read", "preferences:read", "preferences:write"].every((s) =>
+          fresh.scopes.includes(s),
+        ) ||
+        signal.aborted
+      )
+        return null;
+      const actor = fresh.extra?.["accountId"],
+        id = fresh.extra?.["consentId"],
+        expiry = fresh.expiresAt;
+      if (
+        typeof actor !== "string" ||
+        typeof id !== "string" ||
+        typeof expiry !== "number"
+      )
+        return null;
+      const grant = await readConsent(id, fresh.clientId);
+      return grant?.accountId === actor &&
+        grant.sources.includes(source) &&
+        grant.additionalScopes?.includes("preferences:write") &&
+        !grant.customRole &&
+        !signal.aborted
+        ? { actor, id, expiry, client: fresh.clientId }
+        : null;
+    };
+    const writePersonalPreference = async (
+      auth: AuthInfo,
+      input: unknown,
+      signal: AbortSignal,
+    ) => {
+      if (!writeService) return null;
+      const query =
+        productionPersonalMediaPreferenceWriteInput.safeParse(input);
+      if (!query.success) return null;
+      const { confirmedByUser: confirmation, ...value } = query.data;
+      if (confirmation !== true) return null;
+      const initial = await exactWriteToken(auth, value.source, signal);
+      if (
+        !initial ||
+        !admitWrite(initial.actor) ||
+        !(await productionRequests.acquire(initial.actor, signal))
+      )
+        return null;
+      try {
+        const permitted = async () =>
+          !signal.aborted &&
+          !!(await exactWriteToken(auth, value.source, signal));
+        if (!(await permitted())) return null;
+        const authority = consent.preferenceWriteAuthority(
+          initial.client,
+          initial.id,
+          initial.actor,
+          value.source,
+          initial.expiry,
+          signal,
+        );
+        if (!authority) return null;
+        const result = await writeService.writeProductionOAuth(
+          initial.actor,
+          value,
+          { signal, stillSignedIn: permitted },
+          authority,
+        );
+        return (await permitted()) ? result : null;
+      } finally {
+        productionRequests.delete(initial.actor);
+      }
+    };
     const gatePreference = <I, T>(
       reader: (
         auth: AuthInfo,
@@ -648,7 +790,35 @@ export async function assembleProductionOAuthRuntime({
         read: gatePreference(preferenceTaste.read),
         candidates: gatePreference(preferenceTaste.candidates),
       },
-      readPersonalPreference: gatePreference(preferenceRead),
+      readPersonalPreference: async (auth, input, signal) => {
+        const result = await gatePreference(preferenceRead)(
+          auth,
+          input,
+          signal,
+        );
+        if (!result || result.state !== "visible" || !enablePreferenceWrite)
+          return result;
+        const initial = await exactWriteToken(auth, result.source, signal);
+        if (!initial) return result;
+        const revision = await readRevision(initial.actor, result.source);
+        if (!revision || signal.aborted) return result;
+        const editable = await consent.preferenceWriteAllowed(
+          initial.client,
+          initial.id,
+          initial.actor,
+          result.source,
+          revision,
+          initial.expiry,
+          signal,
+        );
+        return editable &&
+          !!(await exactWriteToken(auth, result.source, signal))
+          ? { ...result, canEdit: true }
+          : result;
+      },
+      ...(enablePreferenceWrite
+        ? { productionPreferenceWrite: true as const, writePersonalPreference }
+        : {}),
       readRadarrCollections: gate(libraryScope, readPage.readRadarrCollections),
       readReleases: async (auth, input, signal) => {
         const query = productionReleaseSearchInput.safeParse(input);
