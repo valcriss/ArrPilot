@@ -121,8 +121,21 @@ export async function serveLocalMcpResource(
           typeof transport === "object" &&
           auth.scopes.includes("library:read") &&
           auth.scopes.includes("monitoring:write");
+        const productionMovieAdd =
+          typeof transport === "object" &&
+          ["library:read", "media:search", "media:add"].every((s) =>
+            auth.scopes.includes(s),
+          );
+        const productionSeriesAdd =
+          typeof transport === "object" &&
+          ["library:read", "media:search", "series:add"].every((s) =>
+            auth.scopes.includes(s),
+          );
         if (
-          (transport !== "direct-loopback" && !productionMonitor) ||
+          (transport !== "direct-loopback" &&
+            !productionMonitor &&
+            !productionMovieAdd &&
+            !productionSeriesAdd) ||
           method !== "POST" ||
           path !== "/mcp" ||
           !payload
@@ -138,6 +151,8 @@ export async function serveLocalMcpResource(
         const movieMonitor = scope === "library:read movie:monitor";
         if (
           !productionMonitor &&
+          !productionMovieAdd &&
+          !productionSeriesAdd &&
           !mediaAdd &&
           !mediaSearch &&
           !seriesAdd &&
@@ -151,6 +166,31 @@ export async function serveLocalMcpResource(
           const message = JSON.parse(Buffer.from(payload).toString("utf8"));
           if (message?.method !== "tools/call") return;
           const name = message.params?.name;
+          if (productionMovieAdd || productionSeriesAdd) {
+            if (
+              (productionMovieAdd && name === "add_movie") ||
+              (productionSeriesAdd && name === "add_series")
+            ) {
+              response.setTimeout(95000);
+              return;
+            }
+            if (
+              (productionMovieAdd &&
+                [
+                  "review_movie_addition",
+                  "reconcile_movie_addition_receipt",
+                ].includes(name)) ||
+              (productionSeriesAdd &&
+                [
+                  "review_series_addition",
+                  "reconcile_series_addition_receipt",
+                ].includes(name))
+            ) {
+              response.setTimeout(35000);
+              return;
+            }
+            if (!productionMonitor) return;
+          }
           if (productionMonitor) {
             if (
               [

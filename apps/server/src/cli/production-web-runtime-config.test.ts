@@ -388,3 +388,26 @@ test("native MCP singleton monitoring needs independent explicit opt-in, native 
   ])
     expect(readProductionWebRuntimeConfig(invalid)).toBeNull();
 });
+
+test("native MCP addition writes are separately opt-in and require MCP, native additions and source approval", () => {
+  const base = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/approval.json",
+    ARRPILOT_PRODUCTION_MCP: "1",
+    ARRPILOT_PRODUCTION_NATIVE_ADDITIONS: "1",
+  };
+  expect(
+    readProductionWebRuntimeConfig(base)?.mcpAdditionWriteEnabled,
+  ).toBeUndefined();
+  const qualified = { ...base, ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE: "1" };
+  expect(
+    readProductionWebRuntimeConfig(qualified)?.mcpAdditionWriteEnabled,
+  ).toBe(true);
+  for (const candidate of [
+    { ...qualified, ARRPILOT_PRODUCTION_MCP: "0" },
+    { ...qualified, ARRPILOT_PRODUCTION_NATIVE_ADDITIONS: "0" },
+    { ...qualified, ARRPILOT_SOURCE_APPROVAL_FILE: undefined },
+    { ...qualified, ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE: "true" },
+  ])
+    expect(readProductionWebRuntimeConfig(candidate)).toBeNull();
+});

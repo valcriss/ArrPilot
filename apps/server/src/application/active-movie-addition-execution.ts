@@ -1,6 +1,14 @@
+import {
+  nativeAdditionCredential,
+  nativeAdditionCredentialStamp,
+  copyNativeAdditionCredential,
+  releaseNativeAdditionCredential,
+  type NativeAdditionCredential,
+  type ProductionNativeAdditionCapability,
+} from "./native-addition-credential.js";
 import { customNativeWebProof } from "./custom-web-action-policy.js";
 import type { CustomSourceReadAuthorization } from "@arrpilot/database";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
@@ -163,7 +171,16 @@ type Store = Pick<
   | "readActiveMovieAdditionBinding"
   | "readActiveMovieAdditionKey"
   | "runArrMovieAdditionLedger"
->;
+> &
+  Partial<
+    Pick<
+      Extract<
+        Awaited<ReturnType<typeof acquireStartupDatabase>>,
+        { status: "verified" }
+      >,
+      "readProductionMovieAdditionBinding" | "readProductionMovieAdditionKey"
+    >
+  >;
 type Permission = Readonly<{
   customRead?: CustomSourceReadAuthorization | undefined;
   signal: AbortSignal;
@@ -179,11 +196,12 @@ export type MovieAdditionCapability = Readonly<{
   sessionDigest: Uint8Array;
   permission: Permission;
 }>;
+type AnyMovieAdditionCapability =
+  MovieAdditionCapability | ProductionNativeAdditionCapability;
 const ttl = 120000,
   maxProofs = 128;
 const denied = { state: "not-submitted" } as const;
-const stamp = (digest: Uint8Array) =>
-  createHash("sha256").update(digest).digest("hex");
+
 /** Web and MCP share this exact per-movie execution preparation. It must be
  * reached only through a current MFA-bound source-specific addition grant and
  * explicit channel consent. Consultative metadata previews have no proof. */
@@ -227,7 +245,7 @@ export function createActiveMovieAdditionExecution(
       for (const [key, p] of map) if (now >= p.expires) map.delete(key);
   }
   async function withLive<T>(
-    cap: MovieAdditionCapability,
+    cap: AnyMovieAdditionCapability,
     sourceId: string,
     work: (ctx: {
       binding: NonNullable<
@@ -252,41 +270,58 @@ export function createActiveMovieAdditionExecution(
           ReturnType<typeof createVerifiedRadarrMovieAdditionTransport>
         >
       >;
-      token: Uint8Array;
+      token: NativeAdditionCredential;
     }) => Promise<T>,
   ): Promise<T | typeof denied> {
+    const credential = nativeAdditionCredential(cap);
     if (
       !cap.actor ||
       !cap.scope ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      cap.sessionDigest.byteLength !== 32 ||
+      !credential ||
       cap.permission.signal.aborted ||
       !(await cap.permission.stillSignedIn())
     )
       return denied;
-    const customWrite = customNativeWebProof(
-      cap.permission.customRead,
-      cap.channel,
-      cap.sessionDigest,
-      "media:add",
-    );
+    const customWrite = !(credential instanceof Uint8Array)
+      ? undefined
+      : customNativeWebProof(
+          cap.permission.customRead,
+          cap.channel,
+          credential,
+          "media:add",
+        );
     if (customWrite === null) return denied;
     const pin = approval.find(sourceId);
-    if (!pin) return denied;
+    if (
+      !pin ||
+      (!(credential instanceof Uint8Array) &&
+        (!pin.baseUrl.startsWith("https://") || pin.allowPlainHttp === true))
+    )
+      return denied;
     const digest = Buffer.from(pin.keySha256, "hex"),
-      token = new Uint8Array(cap.sessionDigest);
+      token = copyNativeAdditionCredential(credential);
     try {
       const current = () =>
-        store.readActiveMovieAdditionBinding(
-          cap.actor,
-          sourceId,
-          pin.baseUrl,
-          pin.address,
-          digest,
-          token,
-          openEnvelope,
-          ...(customWrite ? ([customWrite] as const) : []),
-        );
+        token instanceof Uint8Array
+          ? store.readActiveMovieAdditionBinding(
+              cap.actor,
+              sourceId,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              token,
+              openEnvelope,
+              ...(customWrite ? ([customWrite] as const) : []),
+            )
+          : (store.readProductionMovieAdditionBinding?.(
+              cap.actor,
+              sourceId,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              token,
+              openEnvelope,
+            ) ?? Promise.resolve(null));
       const binding = await current();
       if (
         !binding ||
@@ -317,19 +352,32 @@ export function createActiveMovieAdditionExecution(
       const readKey = async (id: string, signal: AbortSignal) =>
         id !== binding.id || signal.aborted || !(await canContinue())
           ? null
-          : store.readActiveMovieAdditionKey(
-              cap.actor,
-              id,
-              pin.baseUrl,
-              pin.address,
-              digest,
-              token,
-              openEnvelope,
-              binding.revision,
-              binding.activationId,
-              binding.writeEpoch,
-              ...(customWrite ? ([customWrite] as const) : []),
-            );
+          : token instanceof Uint8Array
+            ? store.readActiveMovieAdditionKey(
+                cap.actor,
+                id,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                token,
+                openEnvelope,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+                ...(customWrite ? ([customWrite] as const) : []),
+              )
+            : (store.readProductionMovieAdditionKey?.(
+                cap.actor,
+                id,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                token,
+                openEnvelope,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+              ) ?? Promise.resolve(null));
       const native = {
         kind: "Radarr" as const,
         instanceId: sourceId,
@@ -387,11 +435,11 @@ export function createActiveMovieAdditionExecution(
       return denied;
     } finally {
       digest.fill(0);
-      token.fill(0);
+      releaseNativeAdditionCredential(token);
     }
   }
   async function prepareInternal(
-    cap: MovieAdditionCapability,
+    cap: AnyMovieAdditionCapability,
     raw: unknown,
     childId?: string,
   ) {
@@ -402,7 +450,16 @@ export function createActiveMovieAdditionExecution(
     )
       return denied;
     sweep();
-    if (childId !== undefined && batchPrepared.has(childId)) return denied;
+    if (
+      childId !== undefined &&
+      (batchPrepared.has(childId) ||
+        !(nativeAdditionCredential(cap) instanceof Uint8Array))
+    )
+      return denied;
+    const proofStamp = nativeAdditionCredentialStamp(
+      nativeAdditionCredential(cap),
+    );
+    if (!proofStamp) return denied;
     const { source, tmdbId, selection } = request.data;
     return withLive(
       cap,
@@ -449,7 +506,7 @@ export function createActiveMovieAdditionExecution(
           actor: cap.actor,
           scope: cap.scope,
           channel: cap.channel,
-          sessionStamp: stamp(cap.sessionDigest),
+          sessionStamp: proofStamp,
           revision: binding.revision,
           intent,
           expires: clock() + ttl,
@@ -481,25 +538,29 @@ export function createActiveMovieAdditionExecution(
       },
     );
   }
-  async function prepare(cap: MovieAdditionCapability, raw: unknown) {
+  async function prepare(cap: AnyMovieAdditionCapability, raw: unknown) {
     const result = await prepareInternal(cap, raw);
     return result.state === "movie-addition-review" ? result : denied;
   }
   async function prepareBatchChild(
-    cap: MovieAdditionCapability,
+    cap: AnyMovieAdditionCapability,
     raw: unknown,
     childId: string,
   ) {
     return prepareInternal(cap, raw, childId);
   }
   async function executeInternal(
-    cap: MovieAdditionCapability,
+    cap: AnyMovieAdditionCapability,
     raw: unknown,
     batch = false,
   ) {
     const q = movieAdditionConfirmQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
+    const credential = nativeAdditionCredential(cap);
+    if (!credential || (batch && !(credential instanceof Uint8Array)))
+      return denied;
+    const proofStamp = nativeAdditionCredentialStamp(credential);
     const map = batch ? batchPrepared : prepared;
     const proof = map.get(q.data.proof);
     if (
@@ -508,8 +569,8 @@ export function createActiveMovieAdditionExecution(
       proof.scope !== cap.scope ||
       proof.channel !== cap.channel ||
       proof.intent.source !== q.data.source ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      proof.sessionStamp !== stamp(cap.sessionDigest)
+      !proofStamp ||
+      proof.sessionStamp !== proofStamp
     )
       return denied;
     map.delete(q.data.proof);
@@ -542,9 +603,10 @@ export function createActiveMovieAdditionExecution(
     );
   }
   async function observeBatchExisting(
-    cap: MovieAdditionCapability,
+    cap: AnyMovieAdditionCapability,
     raw: unknown,
   ) {
+    if (!(nativeAdditionCredential(cap) instanceof Uint8Array)) return null;
     const query = movieAdditionPrepareQuery.safeParse(raw);
     if (!query.success) return null;
     const result = await withLive(
@@ -559,26 +621,26 @@ export function createActiveMovieAdditionExecution(
     );
     return typeof result === "number" ? result : null;
   }
-  const execute = (cap: MovieAdditionCapability, raw: unknown) =>
+  const execute = (cap: AnyMovieAdditionCapability, raw: unknown) =>
     executeInternal(cap, raw);
-  const executeBatchChild = (cap: MovieAdditionCapability, raw: unknown) =>
+  const executeBatchChild = (cap: AnyMovieAdditionCapability, raw: unknown) =>
     executeInternal(cap, raw, true);
   function discardBatchChildren(ids: readonly string[]) {
     for (const id of ids) batchPrepared.delete(id);
   }
-  async function readReceipt(cap: MovieAdditionCapability, raw: unknown) {
+  async function readReceipt(cap: AnyMovieAdditionCapability, raw: unknown) {
     const q = movieAdditionReceiptQuery.safeParse(raw);
+    const credential = nativeAdditionCredential(cap);
     if (
       !q.success ||
       !cap.actor ||
       !cap.scope ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      cap.sessionDigest.byteLength !== 32 ||
+      !credential ||
       cap.permission.signal.aborted ||
       !(await cap.permission.stillSignedIn())
     )
       return denied;
-    const digest = new Uint8Array(cap.sessionDigest);
+    const digest = copyNativeAdditionCredential(credential);
     try {
       const result = await store.runArrMovieAdditionLedger(
         cap.actor,
@@ -594,14 +656,66 @@ export function createActiveMovieAdditionExecution(
     } catch {
       return denied;
     } finally {
-      digest.fill(0);
+      releaseNativeAdditionCredential(digest);
     }
   }
   /** Explicit positive-only reconciliation under the original active source.
    * This path cannot obtain a write key or dispatch a native command. A
    * revoked addition grant does not itself revoke an administrator's read. */
-  async function reconcileReceipt(cap: MovieAdditionCapability, raw: unknown) {
+  async function reconcileReceipt(
+    cap: AnyMovieAdditionCapability,
+    raw: unknown,
+  ) {
     const q = movieAdditionReceiptQuery.safeParse(raw);
+    const credential = nativeAdditionCredential(cap);
+    if (q.success && credential && !(credential instanceof Uint8Array)) {
+      return withLive(
+        cap,
+        q.data.source,
+        async ({ binding, canContinue, observeRegistration, token }) => {
+          const source = q.data.source,
+            operationId = q.data.operationId;
+          const initial = await store.runArrMovieAdditionLedger(
+            cap.actor,
+            "reconcile-check",
+            { source, operationId },
+            token,
+          );
+          if (
+            initial.state !== "reconcile-ready" ||
+            initial.revision !== binding.revision ||
+            initial.activationId !== binding.activationId ||
+            !(await canContinue())
+          )
+            return denied;
+          const observed = await observeRegistration(initial.tmdbId);
+          if (
+            !observed ||
+            observed.tmdbId !== initial.tmdbId ||
+            !(await canContinue())
+          )
+            return denied;
+          const result = await store.runArrMovieAdditionLedger(
+            cap.actor,
+            "reconcile",
+            { source, operationId, revision: initial.revision, ...observed },
+            token,
+          );
+          return result.state === "recorded" &&
+            result.receipt.state === "registration-observed" &&
+            result.receipt.source === source &&
+            result.receipt.operationId === operationId &&
+            result.receipt.tmdbId === initial.tmdbId &&
+            result.receipt.nativeMovieId === observed.nativeMovieId &&
+            (await canContinue())
+            ? {
+                state: "movie-addition-receipt" as const,
+                receipt: result.receipt,
+              }
+            : denied;
+        },
+      );
+    }
     if (
       !q.success ||
       !cap.actor ||

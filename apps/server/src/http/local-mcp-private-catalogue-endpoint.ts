@@ -1,4 +1,8 @@
 import {
+  registerProductionNativeAdditionTools,
+  type ProductionNativeAddition,
+} from "./production-native-addition-tools.js";
+import {
   registerProductionNativeMonitoringTools,
   type ProductionNativeMonitoring,
 } from "./production-native-monitoring-tools.js";
@@ -701,6 +705,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   productionScopeGating?: true;
   productionPreferenceWrite?: true;
   productionNativeMonitoring?: ProductionNativeMonitoring;
+  productionNativeAddition?: ProductionNativeAddition;
   readCalendarPage?: ReadPage;
   listInstances?: ReturnType<typeof createProductionMcpInstanceList>;
   readEpisodes?: ReadEpisodes;
@@ -858,7 +863,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   )
     throw new Error("Production preference-write endpoint unavailable");
   if (
-    options.productionNativeMonitoring &&
+    (options.productionNativeMonitoring || options.productionNativeAddition) &&
     (!options.productionScopeGating ||
       options.originMode !== "trusted-https-edge")
   )
@@ -979,6 +984,16 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           server,
           authInfo,
           options.productionNativeMonitoring,
+        );
+      if (
+        authInfo &&
+        options.productionScopeGating &&
+        options.productionNativeAddition
+      )
+        registerProductionNativeAdditionTools(
+          server,
+          authInfo,
+          options.productionNativeAddition,
         );
       const calendarReadError = () => ({
         isError: true as const,
@@ -5342,6 +5357,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         );
       }
       if (
+        !options.productionScopeGating &&
         mediaAdd &&
         authInfo &&
         options.prepareMovieAddition &&
@@ -7307,6 +7323,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         );
       }
       if (
+        !options.productionScopeGating &&
         seriesAdd &&
         authInfo &&
         options.prepareSeriesAddition &&
@@ -7871,6 +7888,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         options.writePersonalPreference !== undefined &&
         options.readPersonalPreference !== undefined,
       enableMonitoringWrite: options.productionNativeMonitoring !== undefined,
+      enableAdditionWrite: options.productionNativeAddition !== undefined,
       enableTargetedSearch:
         options.executeTargetedSearch !== undefined &&
         options.readPersonalPreference !== undefined,

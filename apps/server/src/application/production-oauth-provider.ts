@@ -60,6 +60,7 @@ export function createProductionOAuthProviderConfig({
   manualClient,
   enablePreferenceWrite = false,
   enableMonitoringWrite = false,
+  enableAdditionWrite = false,
   now = Date.now,
 }: Readonly<{
   issuer: string;
@@ -70,6 +71,7 @@ export function createProductionOAuthProviderConfig({
   manualClient?: Readonly<{ id: string; redirectUri: string }>;
   enablePreferenceWrite?: boolean;
   enableMonitoringWrite?: boolean;
+  enableAdditionWrite?: boolean;
   now?: () => number;
 }>) {
   const origin = readProductionOrigin(issuer);
@@ -89,6 +91,7 @@ export function createProductionOAuthProviderConfig({
     now,
     enablePreferenceWrite,
     enableMonitoringWrite,
+    enableAdditionWrite,
   );
   async function callbackFor(value: unknown): Promise<string | null> {
     if (manualClient && value === manualClient.id)
@@ -138,12 +141,14 @@ export function createProductionOAuthProviderConfig({
           value.scope ?? localPrivateOAuthScope,
           enablePreferenceWrite,
           enableMonitoringWrite,
+          enableAdditionWrite,
         ) !== null &&
         productionOAuthGrantScopeSubset(
           value.scope ?? localPrivateOAuthScope,
           [consent.scope, ...(consent.additionalScopes ?? [])].join(" "),
           enablePreferenceWrite,
           enableMonitoringWrite,
+          enableAdditionWrite,
         ) &&
         (await isKnownAccount(value.accountId))
       );
@@ -287,7 +292,11 @@ export function createProductionOAuthProviderConfig({
       : [],
     responseTypes: ["code"],
     scopes: [
-      ...productionAdmittedScopes(enablePreferenceWrite, enableMonitoringWrite),
+      ...productionAdmittedScopes(
+        enablePreferenceWrite,
+        enableMonitoringWrite,
+        enableAdditionWrite,
+      ),
     ],
     pkce: { required: () => true },
     issueRefreshToken: async (
@@ -384,6 +393,7 @@ export function createProductionOAuthProviderConfig({
             scope: productionAdmittedScopes(
               enablePreferenceWrite,
               enableMonitoringWrite,
+              enableAdditionWrite,
             ).join(" "),
             audience: resource.href,
             accessTokenFormat: "opaque",

@@ -2,7 +2,7 @@ import {
   seedFictionalPasswordCredential,
   recordFictionalMfaSession,
 } from "./fictional-mfa-session.mjs";
-import { createHash } from "node:crypto";
+import { createHash, createSecretKey } from "node:crypto";
 import { Buffer } from "node:buffer";
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -154,6 +154,35 @@ async function fixture(t) {
         "127.0.0.1",
         createHash("sha256").update("fictional-key").digest(),
         d,
+        envelope.open,
+        b.revision,
+        b.activationId,
+        b.writeEpoch,
+      ),
+    openProductionGrants: () =>
+      lease.openProductionOAuthReadGrants({
+        issuer: "https://arrpilot.example.com",
+        grantKey: createSecretKey(Buffer.alloc(32, 54)),
+        enableAdditionWrite: true,
+      }),
+    productionBinding: (authority) =>
+      lease.readProductionSeriesAdditionBinding(
+        owner,
+        source,
+        "https://fixture.invalid",
+        "127.0.0.1",
+        createHash("sha256").update("fictional-key").digest(),
+        authority,
+        envelope.open,
+      ),
+    productionKey: (authority, b) =>
+      lease.readProductionSeriesAdditionKey(
+        owner,
+        source,
+        "https://fixture.invalid",
+        "127.0.0.1",
+        createHash("sha256").update("fictional-key").digest(),
+        authority,
         envelope.open,
         b.revision,
         b.activationId,
@@ -482,4 +511,155 @@ test("verified 201 evidence can settle once, but no second series or download is
     "denied",
   );
   assert.equal((await f.call("reserve", i)).receipt.nativeSeriesId, 82);
+});
+
+test("production OAuth series addition binds real ledger, material and receipt to original grant", async (t) => {
+  const f = await fixture(t);
+  const a = await grantArgs(f);
+  const g = await f.call("grant", a);
+  assert.equal(g.state, "granted");
+  const store = await f.openProductionGrants();
+  t.after(() => store.close());
+  const client = "https://chatgpt.com/oauth/client.json";
+  const review = await store.additionConsentRevision(
+    owner,
+    source,
+    "series-addition",
+    token,
+  );
+  assert.match(review, /^[0-9a-f]{64}$/);
+  for (const grantId of ["native-one", "native-two"]) {
+    assert.equal(
+      await store.activate({
+        clientId: client,
+        grantId,
+        accountId: owner,
+        sessionDigest: token,
+        scope: "library:read media:search series:add",
+        sources: [source],
+        revisions: { [source]: a.revision },
+        additionRevisions: { [source]: review },
+      }),
+      true,
+    );
+  }
+  const signal = new globalThis.AbortController();
+  const mint = (id) =>
+    store.nativeAdditionAuthority(
+      client,
+      id,
+      owner,
+      source,
+      "series-addition",
+      Math.floor(Date.now() / 1000) + 60,
+      signal.signal,
+    );
+  const authority = await mint("native-one"),
+    second = await mint("native-two");
+  assert.ok(authority);
+  assert.ok(second);
+  const binding = await f.productionBinding(authority);
+  assert.equal(binding.writeEpoch, g.writeEpoch);
+  assert.equal(
+    await f.productionKey(authority, { ...binding, revision: "f".repeat(64) }),
+    null,
+  );
+  const key = await f.productionKey(authority, binding);
+  assert.equal(key.toString(), "fictional-key");
+  key.fill(0);
+  const intent = {
+    ...baseIntent,
+    channel: "mcp",
+    writeEpoch: g.writeEpoch,
+    revision: binding.revision,
+  };
+  const command = (action, body, cred = authority) =>
+    f.call(action, body, owner, cred);
+  assert.equal((await command("grant", a)).state, "invalid");
+  assert.equal(
+    (await command("reserve", { ...intent, channel: "web" })).state,
+    "denied",
+  );
+  assert.equal((await command("reserve", intent)).state, "reserved");
+  assert.equal((await command("reserve", intent, second)).state, "denied");
+  assert.equal((await command("claim", intent, token)).state, "denied");
+  assert.equal((await command("claim", intent, second)).state, "denied");
+  const claim = await command("claim", intent);
+  assert.equal(claim.state, "claimed");
+  const admitted = { intent, claimId: claim.claimId };
+  assert.equal((await command("admit", admitted, second)).state, "denied");
+  assert.equal((await command("admit", admitted)).state, "admitted");
+  assert.equal((await command("admit", admitted)).state, "denied");
+  const settle = {
+    ...admitted,
+    outcome: { state: "unknown", nativeSeriesId: null },
+  };
+  assert.equal((await command("settle", settle, second)).state, "denied");
+  const receipt = await command("settle", settle);
+  assert.equal(receipt.receipt.state, "outcome-unknown");
+  assert.equal(
+    (await command("read", { operationId: intent.operationId }, second)).state,
+    "denied",
+  );
+  assert.equal(
+    (
+      await command("reconcile-check", {
+        source,
+        operationId: intent.operationId,
+      })
+    ).state,
+    "reconcile-ready",
+  );
+  const evidence = {
+    source,
+    operationId: intent.operationId,
+    tvdbId: intent.tvdbId,
+    nativeSeriesId: 69,
+    revision: binding.revision,
+    observedAtMs: Date.now(),
+  };
+  assert.equal((await command("reconcile", evidence, second)).state, "denied");
+  assert.equal(
+    (await command("reconcile", evidence)).receipt.state,
+    "registration-observed",
+  );
+  assert.equal((await command("reserve", intent)).state, "replayed");
+
+  const late = {
+    ...intent,
+    operationId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    tvdbId: intent.tvdbId + 1,
+  };
+  assert.equal((await command("reserve", late)).state, "reserved");
+  const lateClaim = await command("claim", late);
+  assert.equal(lateClaim.state, "claimed");
+  const lateBound = { intent: late, claimId: lateClaim.claimId };
+  assert.equal((await command("admit", lateBound)).state, "admitted");
+  assert.equal(await store.revokeGrant(client, "native-one", owner), true);
+  const lateAcceptance = {
+    ...lateBound,
+    outcome: { state: "accepted", nativeSeriesId: 70 },
+  };
+  assert.equal(
+    (await command("settle", lateAcceptance, second)).state,
+    "denied",
+  );
+  const lateResult = await command("settle", lateAcceptance);
+  assert.equal(lateResult.receipt.state, "outcome-unknown");
+  assert.equal(lateResult.receipt.nativeSeriesId, null);
+  assert.equal((await command("reserve", late, second)).state, "denied");
+  assert.equal(
+    (await f.call("read", { operationId: late.operationId })).receipt.state,
+    "outcome-unknown",
+  );
+
+  assert.equal(await f.productionBinding(authority), null);
+  assert.equal(
+    (await command("read", { operationId: intent.operationId })).state,
+    "denied",
+  );
+  assert.equal(
+    (await f.call("read", { operationId: intent.operationId })).receipt.state,
+    "registration-observed",
+  );
 });

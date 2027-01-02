@@ -56,31 +56,40 @@ export const productionReadScopeLabels: Readonly<
 });
 
 export type ProductionAdmittedScope =
-  ProductionAdmittedReadScope | "preferences:write" | "monitoring:write";
+  | ProductionAdmittedReadScope
+  | "preferences:write"
+  | "monitoring:write"
+  | "media:add"
+  | "series:add";
 export function productionAdmittedScopes(
   enablePreferenceWrite = false,
   enableMonitoringWrite = false,
+  enableAdditionWrite = false,
 ): readonly ProductionAdmittedScope[] {
   return [
     ...productionAdmittedReadScopes,
     ...(enablePreferenceWrite ? ["preferences:write" as const] : []),
     ...(enableMonitoringWrite ? ["monitoring:write" as const] : []),
+    ...(enableAdditionWrite ? (["media:add", "series:add"] as const) : []),
   ];
 }
 export function parseAdmittedProductionScopes(
   value: unknown,
   enablePreferenceWrite = false,
   enableMonitoringWrite = false,
+  enableAdditionWrite = false,
 ): readonly ProductionAdmittedScope[] | null {
   const scopes = parseProductionOAuthGrantScopes(
     value,
     enablePreferenceWrite,
     enableMonitoringWrite,
+    enableAdditionWrite,
   );
   return scopes?.every((s) =>
     productionAdmittedScopes(
       enablePreferenceWrite,
       enableMonitoringWrite,
+      enableAdditionWrite,
     ).includes(s as ProductionAdmittedScope),
   )
     ? (scopes as readonly ProductionAdmittedScope[])
@@ -92,6 +101,10 @@ export const productionScopeLabels: Readonly<
   ...productionReadScopeLabels,
   "preferences:write":
     "Modifier uniquement vos priorités et exclusions locales d’un titre ou épisode précis ; aucune écriture Arr",
+  "media:add":
+    "Ajout natif d’un film précis dans Radarr après vérification de la destination et confirmation explicite ; recherche uniquement si choisie.",
+  "series:add":
+    "Ajout natif d’une série précise dans Sonarr après vérification de la destination et confirmation explicite ; aucune surveillance ni recherche implicite.",
   "monitoring:write":
     "Modifier la surveillance native d’un film ou d’un épisode précis, après aperçu et confirmation explicite ; aucune recherche ni téléchargement demandé",
 });

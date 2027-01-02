@@ -68,6 +68,34 @@ export function nativeMonitoringLedgerAttribution(value, exact, intentId) {
     nativeMonitoringCredential(value)?.attribution(exact, intentId) ?? null
   );
 }
+const additionOperation = (value) =>
+  value === "movie-addition" || value === "series-addition";
+const additionScope = (operation) =>
+  operation === "movie-addition"
+    ? "media:add"
+    : operation === "series-addition"
+      ? "series:add"
+      : null;
+const includesAddition = (scopes) =>
+  scopes.includes("media:add") || scopes.includes("series:add");
+const nativeAdditionCredentials = new WeakMap();
+function nativeAdditionCredential(value) {
+  return value && typeof value === "object"
+    ? (nativeAdditionCredentials.get(value) ?? null)
+    : null;
+}
+export function isProductionNativeAdditionAuthority(value) {
+  return nativeAdditionCredential(value) !== null;
+}
+export function productionNativeAdditionStamp(value) {
+  return nativeAdditionCredential(value)?.stamp ?? null;
+}
+export function checkProductionNativeAdditionAuthority(value, db, exact, now) {
+  return nativeAdditionCredential(value)?.check(db, exact, now) === true;
+}
+export function nativeAdditionLedgerAttribution(value, exact, intentId) {
+  return nativeAdditionCredential(value)?.attribution(exact, intentId) ?? null;
+}
 function clientKind(clientId) {
   if (clientId === "https://chatgpt.com/oauth/client.json")
     return "chatgpt-metadata";
@@ -97,13 +125,15 @@ function liveRoleScope(db, actor, scopes) {
   )
     return (scopes.includes("preferences:write") &&
       row.roleKey === "observer") ||
-      (scopes.includes("monitoring:write") && row.roleKey !== "administrator")
+      ((scopes.includes("monitoring:write") || includesAddition(scopes)) &&
+        row.roleKey !== "administrator")
       ? null
       : { kind: "builtin" };
   if (
     row.builtin !== 0 ||
     scopes.includes("preferences:write") ||
-    scopes.includes("monitoring:write")
+    scopes.includes("monitoring:write") ||
+    includesAddition(scopes)
   )
     return null;
   const account = readAccountMfaState(db, actor);
@@ -142,6 +172,7 @@ export function createProductionOAuthReadGrantStore(
     clock = Date.now,
     enablePreferenceWrite = false,
     enableMonitoringWrite = false,
+    enableAdditionWrite = false,
   },
 ) {
   let url;
@@ -267,6 +298,7 @@ export function createProductionOAuthReadGrantStore(
       stored.scope,
       enablePreferenceWrite,
       enableMonitoringWrite,
+      enableAdditionWrite,
     );
     if (
       !scopes ||
@@ -412,6 +444,103 @@ export function createProductionOAuthReadGrantStore(
       )
     );
   }
+  function readAdditionBinding(db, actor, source) {
+    if (
+      !db
+        .prepare(
+          "SELECT 1 FROM user_accounts u JOIN roles r ON r.key=u.role_key WHERE u.id=? AND u.is_active=1 AND r.key='administrator' AND r.is_builtin=1",
+        )
+        .get(actor) ||
+      db
+        .prepare("SELECT write_hold FROM arr_command_ledger_state WHERE id=1")
+        .get()?.write_hold !== 0
+    )
+      return null;
+    const row = db
+      .prepare(
+        `SELECT source.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.address,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId,
+      CASE WHEN source.kind='radarr' THEN movie.write_epoch ELSE episode.write_epoch END AS writeEpoch
+      FROM arr_instance_grants grant_row JOIN arr_instances source ON source.id=grant_row.instance_id JOIN arr_instance_connections c ON c.instance_id=source.id
+      LEFT JOIN arr_movie_addition_grants movie ON movie.user_id=grant_row.user_id AND movie.instance_id=source.id AND movie.activation_id=c.activation_id
+      LEFT JOIN arr_series_addition_grants episode ON episode.user_id=grant_row.user_id AND episode.instance_id=source.id AND episode.activation_id=c.activation_id
+      WHERE grant_row.user_id=? AND grant_row.instance_id=? AND ${currentSource}`,
+      )
+      .get(actor, source);
+    if (
+      !row ||
+      typeof row.baseUrl !== "string" ||
+      !row.baseUrl.startsWith("https://") ||
+      !nativeEpoch(row.activationId) ||
+      !nativeEpoch(row.writeEpoch) ||
+      !(
+        (row.kind === "radarr" && row.version === "7.0.3.10918") ||
+        (row.kind === "sonarr" && row.version === "4.0.20.3014")
+      )
+    )
+      return null;
+    return {
+      operation: row.kind === "radarr" ? "movie-addition" : "series-addition",
+      revision: createHash("sha256")
+        .update(
+          JSON.stringify([
+            source,
+            row.kind,
+            row.baseUrl,
+            row.envelope,
+            row.address,
+            String(row.activated),
+            row.version,
+            row.activationId,
+          ]),
+        )
+        .digest("hex"),
+      activationId: row.activationId,
+      writeEpoch: row.writeEpoch,
+    };
+  }
+  const additionConsentRevision = (actor, sessionId, source, binding) =>
+    digest(
+      "native-addition-consent-review",
+      actor,
+      sessionId,
+      source,
+      binding.operation,
+      binding.revision,
+      binding.activationId,
+      binding.writeEpoch,
+    );
+  const additionBindingMac = (row, source, binding) =>
+    digest(
+      "native-addition-binding",
+      row.grant_digest,
+      row.user_id,
+      row.client_digest,
+      row.approval_session_id,
+      source,
+      binding.operation,
+      binding.revision,
+      binding.activationId,
+      binding.writeEpoch,
+    );
+  function checkedAdditionBinding(db, row, source, binding) {
+    const saved = db
+      .prepare(
+        "SELECT operation,binding_revision AS revision,activation_id AS activationId,write_epoch AS writeEpoch,binding_mac AS mac FROM oauth_prod_native_addition_bindings WHERE grant_digest=? AND source_id=?",
+      )
+      .get(row.grant_digest, source);
+    return (
+      !!saved &&
+      saved.operation === binding.operation &&
+      saved.revision === binding.revision &&
+      saved.activationId === binding.activationId &&
+      saved.writeEpoch === binding.writeEpoch &&
+      reference(saved.mac) &&
+      timingSafeEqual(
+        Buffer.from(additionBindingMac(row, source, binding), "hex"),
+        Buffer.from(saved.mac, "hex"),
+      )
+    );
+  }
   function selected(db, row, now) {
     if (!row || row.revoked !== 0 || row.expires_at_ms <= now) return null;
     const additionalScopes = readScopeSet(db, row);
@@ -535,6 +664,38 @@ export function createProductionOAuthReadGrantStore(
         secret.fill(0);
       }
     },
+    async additionConsentRevision(actor, source, operation, sessionDigest) {
+      if (
+        !enableAdditionWrite ||
+        !additionOperation(operation) ||
+        !identifier(actor) ||
+        !sourceId(source) ||
+        !(sessionDigest instanceof Uint8Array) ||
+        sessionDigest.length !== 32
+      )
+        return null;
+      const secret = Buffer.from(sessionDigest);
+      try {
+        return operate((db, now) => {
+          const session = db
+            .prepare(
+              `SELECT session.id AS id FROM web_sessions session JOIN user_accounts account ON account.id=session.user_id JOIN roles role ON role.key=account.role_key WHERE session.user_id=? AND session.token_digest=? AND ${currentSession}`,
+            )
+            .get(actor, secret, now, now, now);
+          if (
+            !session ||
+            readLiveSessionAssurance(db, session.id, actor, now) !== "mfa"
+          )
+            return null;
+          const binding = readAdditionBinding(db, actor, source);
+          return binding && binding.operation === operation
+            ? additionConsentRevision(actor, session.id, source, binding)
+            : null;
+        });
+      } finally {
+        secret.fill(0);
+      }
+    },
     async activate({
       clientId,
       grantId,
@@ -543,6 +704,7 @@ export function createProductionOAuthReadGrantStore(
       sources,
       revisions,
       monitoringRevisions,
+      additionRevisions,
       scope = "library:read",
     } = {}) {
       const kind = clientKind(clientId),
@@ -550,6 +712,7 @@ export function createProductionOAuthReadGrantStore(
           scope,
           enablePreferenceWrite,
           enableMonitoringWrite,
+          enableAdditionWrite,
         );
       if (
         !kind ||
@@ -574,7 +737,14 @@ export function createProductionOAuthReadGrantStore(
             Array.isArray(monitoringRevisions) ||
             Object.keys(monitoringRevisions).length !== sources.length ||
             sources.some((id) => !reference(monitoringRevisions[id]))
-          : monitoringRevisions !== undefined)
+          : monitoringRevisions !== undefined) ||
+        (includesAddition(scopes)
+          ? !additionRevisions ||
+            typeof additionRevisions !== "object" ||
+            Array.isArray(additionRevisions) ||
+            Object.keys(additionRevisions).length !== sources.length ||
+            sources.some((id) => !reference(additionRevisions[id]))
+          : additionRevisions !== undefined)
       )
         return false;
       const secret = Buffer.from(sessionDigest);
@@ -605,8 +775,9 @@ export function createProductionOAuthReadGrantStore(
           const role = liveRoleScope(db, accountId, scopes);
           if (!role) return false;
           const nativeBindings = new Map();
+          const additionBindings = new Map();
           if (
-            scopes.includes("monitoring:write") &&
+            (scopes.includes("monitoring:write") || includesAddition(scopes)) &&
             readLiveSessionAssurance(db, session.id, accountId, now) !== "mfa"
           )
             return false;
@@ -670,6 +841,34 @@ export function createProductionOAuthReadGrantStore(
                 return false;
               nativeBindings.set(source, binding);
             }
+          }
+          if (includesAddition(scopes)) {
+            for (const source of sources) {
+              const binding = readAdditionBinding(db, accountId, source);
+              if (
+                !binding ||
+                !scopes.includes(additionScope(binding.operation)) ||
+                binding.revision !== revisions[source] ||
+                additionConsentRevision(
+                  accountId,
+                  session.id,
+                  source,
+                  binding,
+                ) !== additionRevisions[source]
+              )
+                return false;
+              additionBindings.set(source, binding);
+            }
+            // Every requested addition operation must have at least one exact
+            // eligible approved selected source, never a misleading consent.
+            for (const scope of ["media:add", "series:add"])
+              if (
+                scopes.includes(scope) &&
+                ![...additionBindings.values()].some(
+                  (binding) => additionScope(binding.operation) === scope,
+                )
+              )
+                return false;
           }
           db.prepare(
             "INSERT INTO oauth_production_read_grants (grant_digest,issuer_digest,client_digest,client_kind,approval_session_id,user_id,scope,created_at_ms,refreshed_at_ms,expires_at_ms) VALUES (?,?,?,?,?,?,'library:read',?,?,?)",
@@ -752,6 +951,28 @@ export function createProductionOAuthReadGrantStore(
                 binding.activationId,
                 binding.writeEpoch,
                 monitoringBindingMac(row, source, binding),
+              );
+            }
+          }
+          if (includesAddition(scopes)) {
+            const row = {
+              grant_digest: id,
+              user_id: accountId,
+              client_digest: clientDigest(clientId),
+              approval_session_id: session.id,
+            };
+            const insertAddition = db.prepare(
+              "INSERT INTO oauth_prod_native_addition_bindings VALUES(?,?,?,?,?,?,?)",
+            );
+            for (const [source, binding] of additionBindings) {
+              insertAddition.run(
+                id,
+                source,
+                binding.operation,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+                additionBindingMac(row, source, binding),
               );
             }
           }
@@ -1048,6 +1269,176 @@ export function createProductionOAuthReadGrantStore(
           : null;
       const authority = Object.freeze({ kind: "production-native-monitoring" });
       nativeMonitoringCredentials.set(authority, { stamp, check, attribution });
+      return authority;
+    },
+    nativeAdditionAuthority(
+      clientId,
+      grantId,
+      accountId,
+      source,
+      operation,
+      expiresAtSeconds,
+      signal,
+    ) {
+      if (
+        !enableAdditionWrite ||
+        closed ||
+        !clientKind(clientId) ||
+        !identifier(grantId) ||
+        !identifier(accountId) ||
+        !sourceId(source) ||
+        !additionOperation(operation) ||
+        !Number.isSafeInteger(expiresAtSeconds) ||
+        expiresAtSeconds <= 0 ||
+        !(signal instanceof globalThis.AbortSignal) ||
+        signal.aborted
+      )
+        return null;
+      const id = grantDigest(clientId, grantId);
+      let admitted;
+      try {
+        admitted = operate((db, now) => {
+          const row = exact(db, clientId, grantId);
+          if (
+            !row ||
+            row.user_id !== accountId ||
+            row.revoked !== 0 ||
+            row.expires_at_ms <= now ||
+            Math.floor(now / 1000) >= expiresAtSeconds ||
+            readLiveGrantAssurance(db, id, accountId, now) !== "mfa"
+          )
+            return null;
+          const scopes = readScopeSet(db, row);
+          if (
+            !scopes?.includes(additionScope(operation)) ||
+            liveRoleScope(db, accountId, ["library:read", ...scopes])?.kind !==
+              "builtin" ||
+            !db
+              .prepare(
+                "SELECT 1 FROM oauth_production_read_sources WHERE grant_digest=? AND user_id=? AND source_id=?",
+              )
+              .get(id, accountId, source)
+          )
+            return null;
+          const binding = readAdditionBinding(db, accountId, source);
+          return binding &&
+            binding.operation === operation &&
+            checkedAdditionBinding(db, row, source, binding)
+            ? {
+                binding,
+                created: row.created_at_ms,
+                session: row.approval_session_id,
+                mac: additionBindingMac(row, source, binding),
+              }
+            : null;
+        });
+      } catch {
+        return null;
+      }
+      if (!admitted || signal.aborted) return null;
+      const stamp = digest(
+        "native-addition-credential",
+        id,
+        accountId,
+        source,
+        operation,
+        admitted.created,
+        admitted.session,
+        admitted.mac,
+      );
+      const exactIdentity = (binding) =>
+        !!binding &&
+        binding.actor === accountId &&
+        binding.source === source &&
+        binding.operation === operation &&
+        reference(binding.revision) &&
+        binding.revision === admitted.binding.revision &&
+        binding.activationId === admitted.binding.activationId &&
+        binding.writeEpoch === admitted.binding.writeEpoch;
+      const check = (db, binding, now) => {
+        if (
+          closed ||
+          signal.aborted ||
+          !exactIdentity(binding) ||
+          !Number.isSafeInteger(now) ||
+          now <= 0 ||
+          Math.floor(now / 1000) >= expiresAtSeconds
+        )
+          return false;
+        try {
+          const high = db
+            .prepare(
+              "SELECT high_water_ms AS t FROM oauth_production_read_clock WHERE singleton=1",
+            )
+            .get()?.t;
+          if (
+            !Number.isSafeInteger(high) ||
+            high < 0 ||
+            Math.floor(Math.max(now, high) / 1000) >= expiresAtSeconds
+          )
+            return false;
+          const time = Math.max(now, high),
+            row = exact(db, clientId, grantId);
+          if (
+            !row ||
+            row.grant_digest !== id ||
+            row.user_id !== accountId ||
+            row.revoked !== 0 ||
+            row.expires_at_ms <= time ||
+            row.created_at_ms > time ||
+            row.created_at_ms !== admitted.created ||
+            row.approval_session_id !== admitted.session ||
+            readLiveGrantAssurance(db, id, accountId, time) !== "mfa"
+          )
+            return false;
+          const scopes = readScopeSet(db, row);
+          if (
+            !scopes?.includes(additionScope(operation)) ||
+            liveRoleScope(db, accountId, ["library:read", ...scopes])?.kind !==
+              "builtin" ||
+            !db
+              .prepare(
+                "SELECT 1 FROM oauth_production_read_sources WHERE grant_digest=? AND user_id=? AND source_id=?",
+              )
+              .get(id, accountId, source)
+          )
+            return false;
+          const live = readAdditionBinding(db, accountId, source);
+          return (
+            !!live &&
+            live.operation === operation &&
+            live.revision === binding.revision &&
+            live.activationId === binding.activationId &&
+            live.writeEpoch === binding.writeEpoch &&
+            checkedAdditionBinding(db, row, source, live) &&
+            !signal.aborted
+          );
+        } catch {
+          return false;
+        }
+      };
+      // Private identity permits a conservative unknown/refused settlement after
+      // revocation, never a new write. The ledger must match this stored MAC
+      // and the already reserved intent/claim; only check() authorizes dispatch.
+      const attribution = (binding, intentId) =>
+        exactIdentity(binding) && nativeEpoch(intentId)
+          ? Object.freeze({
+              stamp,
+              mac: digest(
+                "native-addition-intent",
+                stamp,
+                intentId,
+                accountId,
+                source,
+                operation,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+              ),
+            })
+          : null;
+      const authority = Object.freeze({ kind: "production-native-addition" });
+      nativeAdditionCredentials.set(authority, { stamp, check, attribution });
       return authority;
     },
     async read(clientId, grantId) {

@@ -10,6 +10,9 @@ import { readCustomSourceProofUnderSnapshot } from "./web-business-role.js";
 import { readCustomLibrarySourceIds } from "./custom-role-authority.mjs";
 import type { CustomSourceReadAuthorization } from "./web-business-role-contract.mjs";
 import {
+  isProductionNativeAdditionAuthority,
+  checkProductionNativeAdditionAuthority,
+  type ProductionNativeAdditionAuthority,
   isProductionNativeMonitoringAuthority,
   checkProductionNativeMonitoringAuthority,
   type ProductionNativeMonitoringAuthority,
@@ -1668,21 +1671,24 @@ export function readActiveMovieAdditionMaterialUnderLease(
   url: string,
   address: string,
   keyDigest: Uint8Array,
-  sessionDigest: Uint8Array,
+  sessionDigest: Uint8Array | ProductionNativeAdditionAuthority,
   open: Open,
   revision?: string,
   expectedActivation?: string,
   expectedEpoch?: string,
   customWrite?: CustomNativeWebProof,
 ): ActiveMovieAdditionBinding | Buffer | null {
+  const nativeOAuth = isProductionNativeAdditionAuthority(sessionDigest);
   if (
     typeof actor !== "string" ||
     !idPattern.test(id) ||
     !isIP(address) ||
     !(keyDigest instanceof Uint8Array) ||
     keyDigest.length !== 32 ||
-    !(sessionDigest instanceof Uint8Array) ||
-    sessionDigest.length !== 32 ||
+    (nativeOAuth
+      ? customWrite !== undefined
+      : !(sessionDigest instanceof Uint8Array) ||
+        sessionDigest.length !== 32) ||
     typeof open !== "function" ||
     (revision !== undefined &&
       (!revisionPattern.test(revision) ||
@@ -1695,15 +1701,17 @@ export function readActiveMovieAdditionMaterialUnderLease(
   let handed: Buffer | null = null;
   try {
     return read(canonical, (db) => {
-      const roleStamp = nativeMaterialRoleStamp(
-        db,
-        actor,
-        id,
-        sessionDigest,
-        "movie-addition",
-        customWrite,
-        expectedEpoch,
-      );
+      const roleStamp = nativeOAuth
+        ? []
+        : nativeMaterialRoleStamp(
+            db,
+            actor,
+            id,
+            sessionDigest,
+            "movie-addition",
+            customWrite,
+            expectedEpoch,
+          );
       if (
         roleStamp === null ||
         db
@@ -1738,6 +1746,23 @@ export function readActiveMovieAdditionMaterialUnderLease(
         row.activationId,
         ...roleStamp,
       ]);
+      if (
+        nativeOAuth &&
+        !checkProductionNativeAdditionAuthority(
+          sessionDigest,
+          db,
+          {
+            actor,
+            source: id,
+            operation: "movie-addition",
+            revision: stamp,
+            activationId: row.activationId,
+            writeEpoch: row.writeEpoch,
+          },
+          Date.now(),
+        )
+      )
+        return null;
       if (
         revision !== undefined &&
         (stamp !== revision ||
@@ -1799,21 +1824,24 @@ export function readActiveSeriesAdditionMaterialUnderLease(
   url: string,
   address: string,
   keyDigest: Uint8Array,
-  sessionDigest: Uint8Array,
+  sessionDigest: Uint8Array | ProductionNativeAdditionAuthority,
   open: Open,
   revision?: string,
   expectedActivation?: string,
   expectedEpoch?: string,
   customWrite?: CustomNativeWebProof,
 ): ActiveSeriesAdditionBinding | Buffer | null {
+  const nativeOAuth = isProductionNativeAdditionAuthority(sessionDigest);
   if (
     typeof actor !== "string" ||
     !idPattern.test(id) ||
     !isIP(address) ||
     !(keyDigest instanceof Uint8Array) ||
     keyDigest.length !== 32 ||
-    !(sessionDigest instanceof Uint8Array) ||
-    sessionDigest.length !== 32 ||
+    (nativeOAuth
+      ? customWrite !== undefined
+      : !(sessionDigest instanceof Uint8Array) ||
+        sessionDigest.length !== 32) ||
     typeof open !== "function" ||
     (revision !== undefined &&
       (!revisionPattern.test(revision) ||
@@ -1826,15 +1854,17 @@ export function readActiveSeriesAdditionMaterialUnderLease(
   let handed: Buffer | null = null;
   try {
     return read(canonical, (db) => {
-      const roleStamp = nativeMaterialRoleStamp(
-        db,
-        actor,
-        id,
-        sessionDigest,
-        "series-addition",
-        customWrite,
-        expectedEpoch,
-      );
+      const roleStamp = nativeOAuth
+        ? []
+        : nativeMaterialRoleStamp(
+            db,
+            actor,
+            id,
+            sessionDigest,
+            "series-addition",
+            customWrite,
+            expectedEpoch,
+          );
       if (
         roleStamp === null ||
         db
@@ -1869,6 +1899,23 @@ export function readActiveSeriesAdditionMaterialUnderLease(
         row.activationId,
         ...roleStamp,
       ]);
+      if (
+        nativeOAuth &&
+        !checkProductionNativeAdditionAuthority(
+          sessionDigest,
+          db,
+          {
+            actor,
+            source: id,
+            operation: "series-addition",
+            revision: stamp,
+            activationId: row.activationId,
+            writeEpoch: row.writeEpoch,
+          },
+          Date.now(),
+        )
+      )
+        return null;
       if (
         revision !== undefined &&
         (stamp !== revision ||

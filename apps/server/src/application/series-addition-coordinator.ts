@@ -1,3 +1,9 @@
+import {
+  isAdditionCredentialForChannel,
+  copyNativeAdditionCredential,
+  releaseNativeAdditionCredential,
+  type NativeAdditionCredential,
+} from "./native-addition-credential.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import {
   buildNativeSeriesAddition,
@@ -38,17 +44,20 @@ export function createSeriesAdditionCoordinator(
     evidence: SeriesAdditionEvidence,
   ) => Promise<TransportResult>,
 ) {
-  return async (actor: string, sessionDigest: Uint8Array, raw: unknown) => {
+  return async (
+    actor: string,
+    sessionDigest: NativeAdditionCredential,
+    raw: unknown,
+  ) => {
     const parsed = seriesAdditionIntent.safeParse(raw);
     if (
       !parsed.success ||
       !actor ||
-      !(sessionDigest instanceof Uint8Array) ||
-      sessionDigest.byteLength !== 32
+      !isAdditionCredentialForChannel(sessionDigest, parsed.data.channel)
     )
       return { state: "not-submitted" as const };
     const intent = parsed.data,
-      token = new Uint8Array(sessionDigest);
+      token = copyNativeAdditionCredential(sessionDigest);
     const allowed = async () => {
       try {
         return await stillAuthorized(intent);
@@ -150,7 +159,7 @@ export function createSeriesAdditionCoordinator(
     } catch {
       return { state: "needs-reconciliation" as const };
     } finally {
-      token.fill(0);
+      releaseNativeAdditionCredential(token);
     }
   };
 }

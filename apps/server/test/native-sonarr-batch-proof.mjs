@@ -5,7 +5,7 @@ import {
 import { Buffer } from "node:buffer";
 import process from "node:process";
 import assert from "node:assert/strict";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createSecretKey, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { lookup } from "node:dns/promises";
@@ -439,6 +439,125 @@ export async function qualifyNativeSonarrBatch({
     assert.equal(reconciled.receipt.state, "registration-observed");
     assert.equal(reconciled.receipt.nativeSeriesId, native[1].id);
     assert.deepEqual(adapter.posts(), [accepted, unknown]);
+    // The untouched tail is only registered after a *new*, independent
+    // singleton native OAuth review and explicit confirmation in this fixture.
+    // This is not a replay of the prior group or its child proof.
+    const grants = await lease.openProductionOAuthReadGrants({
+      issuer: "https://arrpilot.example.com",
+      grantKey: createSecretKey(randomBytes(32)),
+      enableAdditionWrite: true,
+    });
+    try {
+      const client = "https://chatgpt.com/oauth/client.json",
+        otherClient = "arrpilot-manual-fixture123";
+      const revision = await grants.additionConsentRevision(
+        actor,
+        source,
+        "series-addition",
+        token,
+      );
+      assert.ok(revision);
+      const scope = "library:read media:search series:add";
+      for (const [clientId, grantId] of [
+        [client, "series-native"],
+        [otherClient, "series-foreign"],
+      ]) {
+        assert.equal(
+          await grants.activate({
+            clientId,
+            grantId,
+            accountId: actor,
+            sessionDigest: token,
+            sources: [source],
+            revisions: { [source]: access.revision },
+            additionRevisions: { [source]: revision },
+            scope,
+          }),
+          true,
+        );
+      }
+      const signal = globalThis.AbortSignal.timeout(240000);
+      const nativeCap = async (clientId, grantId) => {
+        const authority = await grants.nativeAdditionAuthority(
+          clientId,
+          grantId,
+          actor,
+          source,
+          "series-addition",
+          Math.floor(Date.now() / 1000) + 240,
+          signal,
+        );
+        assert.ok(authority);
+        return {
+          actor,
+          scope,
+          channel: "mcp",
+          productionAuthority: authority,
+          permission: {
+            signal,
+            stillSignedIn: async () => !!(await grants.read(clientId, grantId)),
+          },
+        };
+      };
+      const native = await nativeCap(client, "series-native"),
+        foreignCap = await nativeCap(otherClient, "series-foreign");
+      const exact = { source, tvdbId: tail, selection };
+      const review = await execution.prepare(native, exact);
+      assert.equal(
+        review.state,
+        "series-addition-review",
+        JSON.stringify({ review, reads: adapter.observations() }),
+      );
+      assert.equal(review.settings.searchRequested, false);
+      assert.deepEqual(adapter.posts(), [accepted, unknown]);
+      const confirmation = { source, proof: review.proof };
+      assert.deepEqual(await execution.execute(foreignCap, confirmation), {
+        state: "not-submitted",
+      });
+      assert.deepEqual(await execution.execute(cap, confirmation), {
+        state: "not-submitted",
+      });
+      const result = await execution.execute(native, confirmation);
+      assert.equal(
+        result.result.receipt.state,
+        "accepted",
+        JSON.stringify(result),
+      );
+      assert.deepEqual(adapter.posts(), [accepted, unknown, tail]);
+      assert.deepEqual(await execution.execute(native, confirmation), {
+        state: "not-submitted",
+      });
+      const observed = await api("series?tvdbId=" + tail);
+      assert.equal(observed.length, 1);
+      assert.equal(observed[0].monitored, false);
+      assert.equal(observed[0].monitorNewItems, "none");
+      assert.ok(observed[0].seasons.every((x) => x.monitored === false));
+      const receiptQuery = { source, operationId: review.proof };
+      assert.equal(
+        (await execution.readReceipt(native, receiptQuery)).receipt.state,
+        "accepted",
+      );
+      assert.deepEqual(await execution.readReceipt(foreignCap, receiptQuery), {
+        state: "not-submitted",
+      });
+      assert.equal(
+        await grants.revokeGrant(client, "series-native", actor),
+        true,
+      );
+      assert.deepEqual(await execution.readReceipt(native, receiptQuery), {
+        state: "not-submitted",
+      });
+      assert.equal(
+        (await execution.readReceipt(cap, receiptQuery)).receipt.state,
+        "accepted",
+      );
+      assert.deepEqual(adapter.posts(), [accepted, unknown, tail]);
+      process.stdout.write(
+        "Pinned Sonarr native singleton addition: exact OAuth grant, real TLS, cross-client/Web proof denial, unmonitored registration and revocation without replay.\n",
+      );
+    } finally {
+      grants.close();
+    }
     assert.equal((await api("queue?page=1&pageSize=10")).totalRecords, 0);
     assert.equal((await api("history?page=1&pageSize=10")).totalRecords, 0);
     assert.ok(

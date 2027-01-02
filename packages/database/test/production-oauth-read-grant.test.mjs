@@ -13,12 +13,19 @@ import {
   productionNativeMonitoringStamp,
   checkProductionNativeMonitoringAuthority,
   nativeMonitoringLedgerAttribution,
+  isProductionNativeAdditionAuthority,
+  checkProductionNativeAdditionAuthority,
+  nativeAdditionLedgerAttribution,
   productionOAuthGrantLifetimeMs as lifetime,
 } from "../src/production-oauth-read-grant.mjs";
 import {
   attachNativeMonitoringLedgerCredential,
   matchesNativeMonitoringLedgerCredential,
 } from "../src/native-monitoring-ledger-credential.mjs";
+import {
+  attachNativeAdditionLedgerCredential,
+  matchesNativeAdditionLedgerCredential,
+} from "../src/native-addition-ledger-credential.mjs";
 import { createSecretEnvelope } from "@arrpilot/security";
 const issuer = "https://arrpilot.example.com",
   chatgpt = "https://chatgpt.com/oauth/client.json",
@@ -147,6 +154,7 @@ async function fixture(t) {
     accountId = "owner",
     scope = "library:read",
     monitoringRevisions,
+    additionRevisions,
   ) =>
     store.activate({
       clientId,
@@ -156,6 +164,7 @@ async function fixture(t) {
       scope,
       sources,
       ...(monitoringRevisions ? { monitoringRevisions } : {}),
+      ...(additionRevisions ? { additionRevisions } : {}),
       revisions: Object.fromEntries(
         sources.map((id) => [
           id,
@@ -1446,5 +1455,395 @@ test("native monitoring scope allows only independently granted exact Sonarr epi
     ),
     0,
   );
+  store.close();
+});
+
+test("explicit production native addition consent independently binds both exact source kinds, current epoch and actor without mounting any command", async (t) => {
+  const f = await fixture(t),
+    store = f.create({ enableAdditionWrite: true }),
+    disabled = f.create({
+      enableMonitoringWrite: true,
+      enablePreferenceWrite: true,
+    });
+  const movieActivation = "11111111-1111-4111-8111-111111111112",
+    seriesActivation = "11111111-1111-4111-8111-111111111111",
+    firstEpoch = "22222222-2222-4222-8222-222222222222",
+    nextEpoch = "33333333-3333-4333-8333-333333333333";
+  f.sql((db) => {
+    db.prepare("DELETE FROM arr_instance_connections WHERE instance_id=?").run(
+      sourceA,
+    );
+    db.prepare(
+      "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+    ).run(
+      sourceA,
+      "https://synthetic.invalid/",
+      "fixture-envelope",
+      "192.168.244.1",
+      "4.0.20.3014",
+      start,
+      seriesActivation,
+    );
+    db.prepare("INSERT INTO arr_series_addition_grants VALUES(?,?,?,?,?)").run(
+      "owner",
+      sourceA,
+      seriesActivation,
+      firstEpoch,
+      start,
+    );
+    db.prepare("INSERT INTO arr_movie_addition_grants VALUES(?,?,?,?,?)").run(
+      "owner",
+      sourceB,
+      movieActivation,
+      firstEpoch,
+      start,
+    );
+  });
+  const movieReview = await store.additionConsentRevision(
+      "owner",
+      sourceB,
+      "movie-addition",
+      digestA,
+    ),
+    seriesReview = await store.additionConsentRevision(
+      "owner",
+      sourceA,
+      "series-addition",
+      digestA,
+    );
+  assert.match(movieReview, /^[0-9a-f]{64}$/);
+  assert.match(seriesReview, /^[0-9a-f]{64}$/);
+  assert.equal(
+    await store.additionConsentRevision(
+      "owner",
+      sourceB,
+      "series-addition",
+      digestA,
+    ),
+    null,
+  );
+  assert.equal(
+    await store.additionConsentRevision(
+      "other",
+      sourceA,
+      "series-addition",
+      digestOther,
+    ),
+    null,
+  );
+  assert.equal(
+    await disabled.additionConsentRevision(
+      "owner",
+      sourceB,
+      "movie-addition",
+      digestA,
+    ),
+    null,
+  );
+  const movie = "library:read media:search media:add",
+    series = "library:read media:search series:add",
+    both = movie + " series:add";
+  const activate = (id, scope, sources, reviews, instance = store) =>
+    f.activate(
+      instance,
+      id,
+      chatgpt,
+      sources,
+      digestA,
+      "owner",
+      scope,
+      undefined,
+      reviews,
+    );
+  assert.equal(
+    await activate(
+      "disabled",
+      movie,
+      [sourceB],
+      { [sourceB]: movieReview },
+      disabled,
+    ),
+    false,
+  );
+  assert.equal(
+    await activate("wrong-kind", movie, [sourceA], { [sourceA]: seriesReview }),
+    false,
+  );
+  assert.equal(
+    await activate("wrong-series-kind", series, [sourceB], {
+      [sourceB]: movieReview,
+    }),
+    false,
+  );
+  assert.equal(
+    await activate("missing-kind", both, [sourceB], { [sourceB]: movieReview }),
+    false,
+  );
+  assert.equal(await activate("no-review", movie, [sourceB], undefined), false);
+  assert.equal(
+    await activate("both", both, [sourceA, sourceB], {
+      [sourceA]: seriesReview,
+      [sourceB]: movieReview,
+    }),
+    true,
+  );
+  assert.deepEqual((await store.read(chatgpt, "both")).additionalScopes, [
+    "media:search",
+    "media:add",
+    "series:add",
+  ]);
+  const expiry = Math.floor(start / 1000) + 60,
+    signal = new globalThis.AbortController();
+  const mint = (source, operation, id = "both", client = chatgpt) =>
+    store.nativeAdditionAuthority(
+      client,
+      id,
+      "owner",
+      source,
+      operation,
+      expiry,
+      signal.signal,
+    );
+  const movieAuthority = mint(sourceB, "movie-addition"),
+    seriesAuthority = mint(sourceA, "series-addition");
+  assert.equal(isProductionNativeAdditionAuthority(movieAuthority), true);
+  assert.equal(isProductionNativeAdditionAuthority(seriesAuthority), true);
+  assert.equal(isProductionNativeMonitoringAuthority(movieAuthority), false);
+  assert.equal(mint(sourceB, "series-addition"), null);
+  assert.equal(mint(sourceA, "movie-addition"), null);
+  assert.equal(mint(sourceB, "movie-addition", "both", manual), null);
+  const rows = f.sql((db) =>
+    db
+      .prepare(
+        "SELECT * FROM oauth_prod_native_addition_bindings ORDER BY source_id",
+      )
+      .all(),
+  );
+  assert.equal(rows.length, 2);
+  const exact = (row) => ({
+    actor: "owner",
+    source: row.source_id,
+    operation: row.operation,
+    revision: row.binding_revision,
+    activationId: row.activation_id,
+    writeEpoch: row.write_epoch,
+  });
+  const check = (credential, binding) =>
+    f.sql((db) =>
+      checkProductionNativeAdditionAuthority(credential, db, binding, start),
+    );
+  assert.equal(check(movieAuthority, exact(rows[1])), true);
+  assert.equal(check(seriesAuthority, exact(rows[0])), true);
+  assert.equal(check(movieAuthority, exact(rows[0])), false);
+  assert.equal(check(seriesAuthority, exact(rows[1])), false);
+  assert.equal(
+    nativeAdditionLedgerAttribution(
+      movieAuthority,
+      exact(rows[0]),
+      "44444444-4444-4444-8444-444444444444",
+    ),
+    null,
+  );
+  assert.equal(
+    await activate("other-client", movie, [sourceB], {
+      [sourceB]: movieReview,
+    }),
+    true,
+  );
+  const otherAuthority = mint(sourceB, "movie-addition", "other-client");
+  const movieId = "44444444-4444-4444-8444-444444444444";
+  const seriesId = "55555555-5555-4555-8555-555555555555";
+  const getMovie = (db) =>
+    db
+      .prepare("SELECT * FROM arr_movie_addition_intents WHERE id=?")
+      .get(movieId);
+  const getSeries = (db) =>
+    db
+      .prepare("SELECT * FROM arr_series_addition_intents WHERE id=?")
+      .get(seriesId);
+  f.sql((db) => {
+    db.exec("BEGIN IMMEDIATE");
+    db.prepare(
+      `INSERT INTO arr_movie_addition_intents(id,creator_id,instance_id,activation_id,write_epoch,channel,tmdb_id,profile_id,folder_id,tags_json,minimum_availability,addition_mode,evidence_digest,state,reason,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,'mcp',1,1,1,'[]','released','unmonitored',?,'reserved','confirmed',?,?)`,
+    ).run(
+      movieId,
+      "owner",
+      sourceB,
+      movieActivation,
+      firstEpoch,
+      "1".repeat(64),
+      start,
+      start,
+    );
+    db.prepare(
+      `INSERT INTO arr_series_addition_intents(id,creator_id,instance_id,activation_id,write_epoch,channel,tvdb_id,profile_id,folder_id,tags_json,series_type,season_folder,revision,addition_mode,evidence_digest,state,reason,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,'mcp',1,1,1,'[]','standard',1,?,'unmonitored',?,'reserved','confirmed',?,?)`,
+    ).run(
+      seriesId,
+      "owner",
+      sourceA,
+      seriesActivation,
+      firstEpoch,
+      rows[0].binding_revision,
+      "2".repeat(64),
+      start,
+      start,
+    );
+    assert.equal(
+      attachNativeAdditionLedgerCredential(
+        db,
+        movieAuthority,
+        getMovie(db),
+        "movie-addition",
+        start,
+        rows[1].binding_revision,
+      ),
+      true,
+    );
+    assert.equal(
+      attachNativeAdditionLedgerCredential(
+        db,
+        seriesAuthority,
+        getSeries(db),
+        "series-addition",
+        start,
+        rows[0].binding_revision,
+      ),
+      true,
+    );
+    assert.equal(
+      matchesNativeAdditionLedgerCredential(
+        db,
+        movieAuthority,
+        getMovie(db),
+        "movie-addition",
+      ),
+      true,
+    );
+    assert.equal(
+      matchesNativeAdditionLedgerCredential(
+        db,
+        seriesAuthority,
+        getSeries(db),
+        "series-addition",
+      ),
+      true,
+    );
+    assert.equal(
+      matchesNativeAdditionLedgerCredential(
+        db,
+        otherAuthority,
+        getMovie(db),
+        "movie-addition",
+      ),
+      false,
+    );
+    assert.equal(
+      matchesNativeAdditionLedgerCredential(
+        db,
+        seriesAuthority,
+        getMovie(db),
+        "movie-addition",
+      ),
+      false,
+    );
+    assert.equal(
+      matchesNativeAdditionLedgerCredential(
+        db,
+        digestA,
+        getMovie(db),
+        "movie-addition",
+      ),
+      false,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "DELETE FROM oauth_prod_native_addition_movie_intents WHERE intent_id=?",
+          )
+          .run(movieId),
+      /IMMUTABLE/,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "UPDATE oauth_prod_native_addition_series_intents SET binding_revision=? WHERE intent_id=?",
+          )
+          .run("3".repeat(64), seriesId),
+      /IMMUTABLE/,
+    );
+    db.exec("COMMIT");
+  });
+  f.sql((db) => {
+    db.prepare(
+      "DELETE FROM arr_movie_addition_grants WHERE user_id=? AND instance_id=?",
+    ).run("owner", sourceB);
+    db.prepare("INSERT INTO arr_movie_addition_grants VALUES(?,?,?,?,?)").run(
+      "owner",
+      sourceB,
+      movieActivation,
+      nextEpoch,
+      start,
+    );
+  });
+  assert.equal(check(movieAuthority, exact(rows[1])), false);
+  assert.equal(
+    f.sql((db) =>
+      matchesNativeAdditionLedgerCredential(
+        db,
+        movieAuthority,
+        getMovie(db),
+        "movie-addition",
+      ),
+    ),
+    true,
+  );
+
+  assert.equal(check(seriesAuthority, exact(rows[0])), true);
+  assert.equal(
+    await activate("stale", movie, [sourceB], { [sourceB]: movieReview }),
+    false,
+  );
+  const freshReview = await store.additionConsentRevision(
+    "owner",
+    sourceB,
+    "movie-addition",
+    digestA,
+  );
+  assert.notEqual(freshReview, movieReview);
+  assert.equal(
+    await activate("new", movie, [sourceB], { [sourceB]: freshReview }),
+    true,
+  );
+  const fresh = mint(sourceB, "movie-addition", "new");
+  assert.equal(
+    check(fresh, { ...exact(rows[1]), writeEpoch: nextEpoch }),
+    true,
+  );
+  assert.equal(await store.revokeGrant(chatgpt, "both", "owner"), true);
+  assert.equal(check(seriesAuthority, exact(rows[0])), false);
+  assert.equal(
+    check(fresh, { ...exact(rows[1]), writeEpoch: nextEpoch }),
+    true,
+  );
+  assert.equal(
+    f.sql(
+      (db) =>
+        db.prepare("SELECT count(*) AS n FROM arr_movie_addition_intents").get()
+          .n,
+    ),
+    1,
+  );
+  assert.equal(
+    f.sql(
+      (db) =>
+        db
+          .prepare("SELECT count(*) AS n FROM arr_series_addition_intents")
+          .get().n,
+    ),
+    1,
+  );
+  disabled.close();
   store.close();
 });

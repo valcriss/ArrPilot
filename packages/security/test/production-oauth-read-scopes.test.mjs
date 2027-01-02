@@ -229,3 +229,68 @@ test("native monitoring write is separately gated and cannot be inferred from pr
     false,
   );
 });
+
+test("explicit production movie and series addition consent is independent of monitoring and preference writes, and requires metadata read", () => {
+  const read = "library:read media:search",
+    movie = read + " media:add",
+    series = read + " series:add",
+    both = movie + " series:add";
+  for (const scope of [movie, series, both]) {
+    assert.equal(parseProductionOAuthReadScopes(scope), null);
+    assert.equal(parseProductionOAuthGrantScopes(scope, true, true), null);
+    assert.deepEqual(
+      parseProductionOAuthGrantScopes(scope, false, false, true),
+      scope.split(" "),
+    );
+  }
+  assert.deepEqual(
+    parseProductionOAuthGrantScopes(
+      "series:add media:add media:search library:read",
+      false,
+      false,
+      true,
+    ),
+    both.split(" "),
+  );
+  for (const invalid of [
+    "library:read media:add",
+    "library:read series:add",
+    "media:search series:add",
+    movie + " media:add",
+    movie + " downloads:write",
+    series + " monitoring:write",
+  ])
+    assert.equal(
+      parseProductionOAuthGrantScopes(invalid, false, false, true),
+      null,
+    );
+  assert.equal(
+    productionOAuthGrantScopeSubset(movie, read, true, true, true),
+    false,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(series, movie, true, true, true),
+    false,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(movie, both, true, true, true),
+    true,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(series, both, true, true, true),
+    true,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(read, both, true, true, true),
+    true,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(movie, movie, true, true),
+    false,
+  );
+  const monitor = read + " monitoring:write";
+  assert.equal(
+    productionOAuthGrantScopeSubset(movie, monitor, true, true, true),
+    false,
+  );
+});

@@ -22,6 +22,7 @@ const supported = new Set([
   "ARRPILOT_PRODUCTION_MCP",
   "ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE",
   "ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE",
+  "ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE",
   "ARRPILOT_PRODUCTION_OBSERVATIONS",
   "ARRPILOT_PRODUCTION_NATIVE_ADDITIONS",
   "ARRPILOT_PRODUCTION_NATIVE_MONITORING",
@@ -56,6 +57,7 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const approvalPath = env.ARRPILOT_SOURCE_APPROVAL_FILE;
   const mcp = env.ARRPILOT_PRODUCTION_MCP;
   const mcpPreferenceWrite = env.ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE;
+  const mcpAdditionWrite = env.ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE;
   const mcpMonitoringWrite = env.ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE;
   const observations = env.ARRPILOT_PRODUCTION_OBSERVATIONS;
   const nativeAdditions = env.ARRPILOT_PRODUCTION_NATIVE_ADDITIONS;
@@ -73,6 +75,11 @@ export function readProductionWebRuntimeConfig(env: Env) {
       mcpPreferenceWrite !== "0" &&
       mcpPreferenceWrite !== "1") ||
     (mcpPreferenceWrite === "1" && (mcp !== "1" || !approvalPath)) ||
+    (mcpAdditionWrite !== undefined &&
+      mcpAdditionWrite !== "0" &&
+      mcpAdditionWrite !== "1") ||
+    (mcpAdditionWrite === "1" &&
+      (mcp !== "1" || nativeAdditions !== "1" || !approvalPath)) ||
     (mcpMonitoringWrite !== undefined &&
       mcpMonitoringWrite !== "0" &&
       mcpMonitoringWrite !== "1") ||
@@ -168,6 +175,9 @@ export function readProductionWebRuntimeConfig(env: Env) {
     ...(mcp === "1" ? { mcpEnabled: true as const } : {}),
     ...(mcpPreferenceWrite === "1"
       ? { mcpPreferenceWriteEnabled: true as const }
+      : {}),
+    ...(mcpAdditionWrite === "1"
+      ? { mcpAdditionWriteEnabled: true as const }
       : {}),
     ...(mcpMonitoringWrite === "1"
       ? { mcpMonitoringWriteEnabled: true as const }

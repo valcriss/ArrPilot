@@ -87,4 +87,6 @@ export async function createPasskeyRelyingParty(origin) {
 export {
   isProductionNativeMonitoringAuthority,
   productionNativeMonitoringStamp,
+  isProductionNativeAdditionAuthority,
+  productionNativeAdditionStamp,
 } from "./production-oauth-read-grant.mjs";

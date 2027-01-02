@@ -53,6 +53,7 @@ test("same real browser actor selects only displayed current revision, one-time 
     actor = "owner",
     revision = "a".repeat(64),
     monitoringRevision = "c".repeat(64),
+    additionRevision: string | undefined = "e".repeat(64),
     admitted = true,
     time = 1000;
   const browser = {
@@ -77,6 +78,11 @@ test("same real browser actor selects only displayed current revision, one-time 
         ...(requested.includes("monitoring:write")
           ? { monitoringRevision }
           : {}),
+        ...((requested.includes("media:add") ||
+          requested.includes("series:add")) &&
+        additionRevision !== undefined
+          ? { additionRevision }
+          : {}),
       },
     ],
     grants: { activate, revokeGrant },
@@ -84,6 +90,7 @@ test("same real browser actor selects only displayed current revision, one-time 
     now: () => time,
     enablePreferenceWrite: true,
     enableMonitoringWrite: true,
+    enableAdditionWrite: true,
   });
   const server = createServer(
     (req, res) =>
@@ -241,6 +248,48 @@ test("same real browser actor selects only displayed current revision, one-time 
         scope: requested,
         revisions: { [source]: revision },
         monitoringRevisions: { [source]: monitoringRevision },
+      }),
+    );
+    requested = "library:read media:search media:add";
+    const additionPreview = await send();
+    expect(additionPreview.status).toBe(200);
+    expect(additionPreview.body).toContain("ajouts natifs");
+    csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(
+      additionPreview.body,
+    )![1]!;
+    const prior = activate.mock.calls.length;
+    additionRevision = "f".repeat(64);
+    expect((await send(form(csrf))).status).toBe(204);
+    expect(activate.mock.calls.length).toBe(prior);
+    expect(finished).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { error: "access_denied" },
+      expect.anything(),
+    );
+    additionRevision = undefined;
+    expect((await send()).status).toBe(403);
+    additionRevision = "malformed";
+    expect((await send()).status).toBe(403);
+    additionRevision = "e".repeat(64);
+    const freshAddition = await send();
+    csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(freshAddition.body)![1]!;
+    expect((await send(form(csrf))).status).toBe(204);
+    expect(activate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scope: requested,
+        additionRevisions: { [source]: additionRevision },
+      }),
+    );
+    requested = "library:read media:search series:add";
+    const seriesAddition = await send();
+    expect(seriesAddition.body).toContain("series:add");
+    csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(seriesAddition.body)![1]!;
+    expect((await send(form(csrf))).status).toBe(204);
+    expect(activate).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        scope: requested,
+        additionRevisions: { [source]: additionRevision },
       }),
     );
     const expired = await send();

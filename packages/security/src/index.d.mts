@@ -22,6 +22,8 @@ export {
   productionOAuthReadScopeSubset,
   productionOAuthPreferenceWriteScope,
   productionOAuthMonitoringWriteScope,
+  productionOAuthMovieAdditionScope,
+  productionOAuthSeriesAdditionScope,
   parseProductionOAuthGrantScopes,
   productionOAuthGrantScopeSubset,
 } from "./production-oauth-read-scopes.mjs";
