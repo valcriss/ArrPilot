@@ -483,7 +483,10 @@ type BlockedDatabase = {
 
 export type StartupDatabaseCheck = VerifiedDatabase | BlockedDatabase;
 
-export function acquireStartupDatabase(databasePath: string, schedulerRealm?: "local" | "production"): Promise<
+export function acquireStartupDatabase(
+  databasePath: string,
+  schedulerRealm?: "local" | "production",
+): Promise<
   | (VerifiedDatabase & {
       readonly release: () => Promise<void>;
       readonly validateLiveBackup: (
