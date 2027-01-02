@@ -1,7 +1,9 @@
+import { productionNativeCommandBinding } from "@arrpilot/database";
 import {
-  productionNativeCommandBinding,
-  type ProductionNativeCommandAuthority,
-} from "@arrpilot/database";
+  nativeCommandAccess,
+  type NativeCommandAuthority,
+  type NativeCommandStore,
+} from "./native-command-access.js";
 import { customPreferenceReadArgs } from "./custom-web-action-policy.js";
 import { customCommandWebProof } from "./custom-web-action-policy.js";
 import { createPrivateLookupPages } from "./private-lookup-pagination.js";
@@ -159,11 +161,12 @@ type Store = Pick<
       | "readProductionNativeCommandBinding"
       | "readProductionNativeCommandKey"
     >
-  >;
+  > &
+  NativeCommandStore;
 
 type Permission = Readonly<{
   customRead?: Parameters<Store["readPrivateArrDraftBinding"]>[5];
-  productionCommandAuthority?: ProductionNativeCommandAuthority;
+  productionCommandAuthority?: NativeCommandAuthority;
   signal: AbortSignal;
   selectionScope?: string;
   includeLibraryMetadata?: true;
@@ -213,7 +216,8 @@ export function createPrivateRead({
   ) => {
     const selected = approval.find(draftId);
     const native = permission.productionCommandAuthority;
-    const nativeBinding = productionNativeCommandBinding(native);
+    const access = nativeCommandAccess(store, native);
+    const nativeBinding = access?.identity;
     if (
       native !== undefined &&
       (!nativeBinding ||
@@ -223,8 +227,8 @@ export function createPrivateRead({
         !selected ||
         selected.allowPlainHttp === true ||
         !selected.baseUrl.startsWith("https://") ||
-        !store.readProductionNativeCommandBinding ||
-        !store.readProductionNativeCommandKey)
+        !access?.hasBinding ||
+        !access.hasKey)
     )
       return { state: "not-approved" } as const;
     if (selected === null) return { state: "not-approved" } as const;
@@ -241,14 +245,13 @@ export function createPrivateRead({
     const digest = Buffer.from(selected.keySha256, "hex");
     try {
       const binding = () =>
-        nativeBinding && native
-          ? store.readProductionNativeCommandBinding!(
+        nativeBinding && access
+          ? access.binding(
               actor,
               draftId,
               selected.baseUrl,
               selected.address,
               digest,
-              native,
               nativeBinding.operation,
               openEnvelope,
             )
@@ -289,14 +292,13 @@ export function createPrivateRead({
         readKey: (id: string, readSignal: AbortSignal) =>
           id !== draftId || readSignal.aborted
             ? Promise.resolve(null)
-            : nativeBinding && native
-              ? store.readProductionNativeCommandKey!(
+            : nativeBinding && access
+              ? access.key(
                   actor,
                   draftId,
                   selected.baseUrl,
                   selected.address,
                   digest,
-                  native,
                   nativeBinding.operation,
                   openEnvelope,
                   snapshot.revision,
@@ -1851,12 +1853,13 @@ export function createPrivateArrDraftInspection(
           );
           const journal =
             permission.productionCommandAuthority !== undefined
-              ? await options.store.runProductionNativeCommandLedger?.(
-                  actor,
-                  "preflight",
-                  { sourceId: query.data.source, targets },
+              ? await nativeCommandAccess(
+                  options.store,
                   permission.productionCommandAuthority,
-                )
+                )?.ledger(actor, "preflight", {
+                  sourceId: query.data.source,
+                  targets,
+                })
               : custom === null
                 ? null
                 : await options.store.runArrCommandLedger?.(

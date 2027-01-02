@@ -15,6 +15,7 @@ export type ProductionOAuthReadGrantOptions = Readonly<{
   enableAdditionBulk?: boolean;
   enablePolicyWrite?: boolean;
   enableModeWrite?: boolean;
+  enableTargetedSearchBulk?: boolean;
 }>;
 export type ProductionReadGrant = Readonly<{
   id: string;
@@ -35,6 +36,7 @@ export type ProductionReadGrant = Readonly<{
     | "series:policy"
     | "season:policy"
     | "monitoring:mode"
+    | "downloads:bulk"
   )[];
   sources: readonly string[];
   expiresAtMs: number;
@@ -65,6 +67,7 @@ export type ProductionReadGrantList = Readonly<{
       | "series:policy"
       | "season:policy"
       | "monitoring:mode"
+      | "downloads:bulk"
     )[];
     createdAtMs: number;
     refreshedAtMs: number;
@@ -188,6 +191,63 @@ export function nativeCommandLedgerAttribution(
 export function productionNativeCommandBinding(
   value: unknown,
 ): NativeCommandExactBinding | null;
+export type NativeTargetedBatchTarget = Readonly<
+  | { kind: "film"; movieId: number; tmdbId: number }
+  | {
+      kind: "episode";
+      seriesId: number;
+      episodeId: number;
+      seasonNumber: number;
+      episodeNumber: number;
+    }
+>;
+export type NativeTargetedBatchContext = Readonly<
+  | { stage: "review" }
+  | {
+      stage: "child" | "receipt";
+      batchRef: string;
+      planDigest: string;
+      childId: string;
+      position: number;
+      size: number;
+      target: NativeTargetedBatchTarget;
+    }
+>;
+declare const nativeTargetedBatchAuthorityMarker: unique symbol;
+export type ProductionNativeTargetedBatchAuthority = Readonly<{
+  kind: "production-native-targeted-batch";
+  [nativeTargetedBatchAuthorityMarker]: true;
+}>;
+export function isProductionNativeTargetedBatchAuthority(
+  value: unknown,
+): value is ProductionNativeTargetedBatchAuthority;
+export function productionNativeTargetedBatchContext(
+  value: unknown,
+): NativeTargetedBatchContext | null;
+export function productionNativeTargetedBatchStamp(
+  value: unknown,
+): string | null;
+export function productionNativeTargetedBatchBinding(
+  value: unknown,
+): NativeCommandExactBinding | null;
+export function checkProductionNativeTargetedBatchAuthority(
+  value: unknown,
+  db: DatabaseSync,
+  exact: NativeCommandExactBinding,
+  now: number,
+): boolean;
+export function nativeTargetedBatchLedgerAttribution(
+  value: unknown,
+  exact: NativeCommandExactBinding,
+  entry: Readonly<{
+    intentId: string;
+    batchRef: string;
+    planDigest: string;
+    position: number;
+    size: number;
+    target: NativeTargetedBatchTarget;
+  }>,
+): Readonly<{ stamp: string; groupStamp: string; mac: string }> | null;
 export type NativePolicyOperation = "series-policy" | "season-policy";
 export type NativePolicyExactBinding = Readonly<{
   actor: string;
@@ -329,6 +389,15 @@ export interface ProductionOAuthReadGrantStore {
     operation: NativeCommandOperation,
     sessionDigest: Uint8Array,
   ): Promise<string | null>;
+  nativeTargetedBatchAuthority(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+    source: string,
+    expiresAtSeconds: number,
+    signal: AbortSignal,
+    context: NativeTargetedBatchContext,
+  ): ProductionNativeTargetedBatchAuthority | null;
   nativeCommandAuthority(
     clientId: string,
     grantId: string,

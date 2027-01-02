@@ -22,6 +22,8 @@ import { createServer } from "node:https";
 import { request, createServer as createHttpServer } from "node:http";
 import { createHash, randomBytes, createSecretKey } from "node:crypto";
 import { createProductionNativeCommandService } from "../dist/application/production-native-command-service.js";
+import { createProductionTargetedBatchService } from "../dist/application/production-targeted-batch-service.js";
+import { targetedBatchChildId } from "../dist/application/active-arr-targeted-batch-execution.js";
 import { createReleaseEvidenceFingerprints } from "../dist/application/private-release-evidence-fingerprint.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
@@ -78,13 +80,18 @@ export async function assertTargetedSearchNativeContract(
     dropFirstResponse = false,
     scheduler = false,
     productionOAuth = false,
+    productionBatchOAuth = false,
   } = {},
 ) {
   await fixtureOnly();
   assert.ok(["sonarr", "radarr"].includes(kind));
   assert.ok(!dropFirstResponse || batch);
   assert.ok(!scheduler || (batch && !dropFirstResponse));
-  assert.ok(!productionOAuth || (!batch && !scheduler && !dropFirstResponse));
+  assert.ok(
+    !productionOAuth ||
+      (!batch && !scheduler && !dropFirstResponse && !productionBatchOAuth),
+  );
+  assert.ok(!productionBatchOAuth || (batch && !scheduler && !productionOAuth));
   feed.change("empty");
   const catalogue = await native.populate(feed, { destination: true, batch });
   const localOrigin = "http://127.0.0.1:" + native.port + "/compat";
@@ -392,7 +399,7 @@ export async function assertTargetedSearchNativeContract(
         (await call({ action: "list" })).items[0].state,
         "active-targeted-search",
       );
-      if (productionOAuth) {
+      if (productionOAuth || productionBatchOAuth) {
         const actor = fixture.adminId,
           clientId = "arrpilot-manual-native-targeted-proof",
           grantId = "native-targeted-proof";
@@ -400,6 +407,7 @@ export async function assertTargetedSearchNativeContract(
           issuer: "https://arrpilot.example.com",
           grantKey: createSecretKey(Buffer.alloc(32, 92)),
           enableTargetedSearchWrite: true,
+          ...(productionBatchOAuth ? { enableTargetedSearchBulk: true } : {}),
         });
         consent = store;
         const sessionDigest = readWebSessionDigest(fixture.previous);
@@ -432,13 +440,321 @@ export async function assertTargetedSearchNativeContract(
               revisions: { [draft.id]: binding.revision },
               commandRevisions: { [draft.id]: { "targeted-search": revision } },
               scope:
-                "library:read quality:read downloads:read releases:search preferences:read downloads:write",
+                "library:read quality:read downloads:read releases:search preferences:read downloads:write" +
+                (productionBatchOAuth ? " downloads:bulk" : ""),
             }),
             true,
           );
         } finally {
           sessionDigest.fill(0);
           pinDigest.fill(0);
+        }
+        if (productionBatchOAuth) {
+          const service = createProductionTargetedBatchService({
+            store: lease,
+            approval,
+            openEnvelope: envelope.open,
+            readConnect: createLocalVerifiedArrChannel(ca),
+            targetedConnect: createLocalVerifiedTargetedSearchChannel(ca),
+          });
+          const expiry = Math.floor(Date.now() / 1000) + 180;
+          const mint = (signal, context) =>
+            store.nativeTargetedBatchAuthority(
+              clientId,
+              grantId,
+              actor,
+              draft.id,
+              expiry,
+              signal,
+              context,
+            );
+          const run = async (action, input) => {
+            const signal = globalThis.AbortSignal.timeout(
+              action === "execute" ? 70000 : 30000,
+            );
+            const stillAuthorized = async () =>
+              !signal.aborted && !!(await store.read(clientId, grantId));
+            const context =
+              action === "receipt" || action === "reconcile"
+                ? {
+                    stage: "receipt",
+                    batchRef: input.batchRef,
+                    planDigest: input.planDigest,
+                    childId: targetedBatchChildId(
+                      input.batchRef,
+                      draft.id,
+                      input.position - 1,
+                      input.target,
+                    ),
+                    position: input.position,
+                    size: input.size,
+                    target: input.target,
+                  }
+                : { stage: "review" };
+            const authority = await mint(signal, context);
+            return authority
+              ? service(
+                  {
+                    actor,
+                    authority,
+                    signal,
+                    stillAuthorized,
+                    mintChild: async (c) =>
+                      action === "execute" &&
+                      c.stage === "child" &&
+                      (await stillAuthorized())
+                        ? mint(signal, c)
+                        : null,
+                  },
+                  action,
+                  input,
+                )
+              : null;
+          };
+          const selection = { source: draft.id, targets, page: 1 };
+          const prepared = await run("review", selection);
+          assert.equal(
+            prepared?.page?.targetedSearchPlan?.state,
+            "prepared",
+            JSON.stringify(prepared),
+          );
+          const preparationRef =
+            prepared.page.targetedSearchPlan.preparationRef;
+          assert.equal(prepared.planDigest, null);
+          const prematurely = await run("execute", {
+            ...selection,
+            preparationRef,
+            planDigest: "a".repeat(64),
+            confirmedByUser: true,
+          });
+          assert.equal(prematurely?.state, "not-submitted");
+          const reviewed = await run("review", {
+            ...selection,
+            preparationRef,
+          });
+          assert.equal(
+            reviewed?.page?.targetedSearchPlan?.state,
+            "confirmed-preview",
+            JSON.stringify(reviewed),
+          );
+          assert.match(reviewed.planDigest, /^[a-f0-9]{64}$/u);
+          const planDigest = reviewed.planDigest,
+            launch = {
+              ...selection,
+              preparationRef,
+              planDigest,
+              confirmedByUser: true,
+            };
+          assert.equal(
+            await run("execute", { ...launch, confirmedByUser: false }),
+            null,
+          );
+          assert.equal(
+            await run("execute", {
+              ...launch,
+              source: "arr-00000000-0000-0000-0000-000000000001",
+            }),
+            null,
+          );
+          assert.deepEqual(seen, []);
+          const submitted = await run("execute", launch);
+          assert.equal(
+            submitted?.state,
+            "batch-result",
+            JSON.stringify(submitted),
+          );
+          assert.equal(submitted.batchRef, preparationRef);
+          assert.equal(submitted.planDigest, planDigest);
+          assert.equal(submitted.transfer, "not-checked");
+          assert.equal(submitted.file, "not-checked");
+          assert.deepEqual(
+            submitted.entries.map((e) => e.outcome),
+            dropFirstResponse
+              ? ["outcome-unknown", "not-attempted"]
+              : ["accepted", "accepted"],
+            JSON.stringify(submitted),
+          );
+          assert.deepEqual(
+            submitted.entries.map((e) => e.target),
+            targets,
+          );
+          assert.deepEqual(
+            seen,
+            dropFirstResponse ? [expectedCommands[0]] : expectedCommands,
+          );
+          assert.equal((await run("execute", launch))?.state, "not-submitted");
+          const receipts = [];
+          for (let index = 0; index < targets.length; index++) {
+            const t = targets[index],
+              e = submitted.entries[index];
+            const q = {
+              source: draft.id,
+              batchRef: preparationRef,
+              planDigest,
+              position: index + 1,
+              size: targets.length,
+              target: t,
+            };
+            const op = targetedBatchChildId(preparationRef, draft.id, index, t);
+            assert.equal(e.operationId, op);
+            if (dropFirstResponse && index === 1) {
+              assert.equal(await run("receipt", q), null);
+              assert.equal(e.nativeCommandId, undefined);
+              continue;
+            }
+            const result = await run("receipt", q);
+            const row = result?.receipt;
+            assert.equal(
+              row?.state,
+              dropFirstResponse ? "outcome-unknown" : "accepted",
+              JSON.stringify(result),
+            );
+            assert.equal(row.channel, "mcp");
+            assert.equal(row.operationId, op);
+            assert.deepEqual(row.batch, {
+              reference: preparationRef,
+              position: index + 1,
+              size: targets.length,
+            });
+            assert.equal(row.transfer, "not-checked");
+            assert.equal(row.file, "not-checked");
+            assert.equal(
+              await run("receipt", { ...q, planDigest: "b".repeat(64) }),
+              null,
+            );
+            const standalone = await store.nativeCommandAuthority(
+              clientId,
+              grantId,
+              actor,
+              draft.id,
+              "targeted-search",
+              expiry,
+              globalThis.AbortSignal.timeout(10000),
+            );
+            assert.ok(standalone);
+            assert.equal(
+              (
+                await lease.runProductionNativeCommandLedger(
+                  actor,
+                  "read",
+                  { sourceId: draft.id, operationId: op },
+                  standalone,
+                )
+              ).state,
+              "not-visible",
+            );
+            const local = await lease.runArrCommandLedger(actor, "read", {
+              sourceId: draft.id,
+              operationId: op,
+            });
+            assert.equal(local.receipt.operationId, op);
+            if (dropFirstResponse) {
+              assert.equal(row.nativeCommandId, null);
+              assert.ok(
+                Number.isSafeInteger(droppedNativeId) && droppedNativeId > 0,
+              );
+              const actual = await get("/api/v3/command/" + droppedNativeId);
+              assert.equal(actual.id, droppedNativeId);
+              assert.equal(actual.name, expectedCommands[index].name);
+              assert.deepEqual(
+                actual.body[kind === "radarr" ? "movieIds" : "episodeIds"],
+                expectedCommands[index][
+                  kind === "radarr" ? "movieIds" : "episodeIds"
+                ],
+              );
+              assert.equal(
+                (await run("reconcile", q))?.state,
+                "not-reconciled",
+              );
+            } else {
+              assert.equal(row.nativeCommandId, e.nativeCommandId);
+              let command;
+              for (let n = 0; n < 60; n++) {
+                command = await get("/api/v3/command/" + row.nativeCommandId);
+                if (
+                  ["completed", "failed", "aborted", "cancelled"].includes(
+                    command.status,
+                  )
+                )
+                  break;
+                await delay(250);
+              }
+              assert.ok(
+                ["completed", "failed", "aborted", "cancelled"].includes(
+                  command.status,
+                ),
+              );
+              assert.equal(command.name, expectedCommands[index].name);
+              assert.deepEqual(
+                command.body[kind === "radarr" ? "movieIds" : "episodeIds"],
+                expectedCommands[index][
+                  kind === "radarr" ? "movieIds" : "episodeIds"
+                ],
+              );
+              allowedReads.add("/api/v3/command/" + row.nativeCommandId);
+              const reconciled = await run("reconcile", q);
+              assert.equal(
+                reconciled?.state,
+                "reconciled",
+                JSON.stringify(reconciled),
+              );
+              assert.equal(
+                reconciled.receipt.reconciliation.status,
+                command.status,
+              );
+            }
+            receipts.push({ q, op });
+          }
+          const local = await lease.runArrCommandLedger(actor, "list", {
+            sourceId: draft.id,
+            batchRef: preparationRef,
+          });
+          assert.equal(local.state, "listed");
+          assert.equal(local.receipts.length, dropFirstResponse ? 1 : 2);
+          const revoke = await call({
+            action: "targeted-access-prepare",
+            draftId: draft.id,
+            enable: false,
+          });
+          assert.equal(revoke.state, "targeted-access-preview");
+          assert.equal(
+            (
+              await call({
+                action: "targeted-access-confirm",
+                draftId: draft.id,
+                enable: false,
+                proof: revoke.proof,
+              })
+            ).state,
+            "targeted-access-changed",
+          );
+          assert.equal(await run("execute", launch), null);
+          for (const { q, op } of receipts) {
+            assert.equal(await run("receipt", q), null);
+            const owner = await lease.runArrCommandLedger(actor, "read", {
+              sourceId: draft.id,
+              operationId: op,
+            });
+            assert.equal(owner.receipt.operationId, op);
+          }
+          assert.deepEqual(
+            seen,
+            dropFirstResponse ? [expectedCommands[0]] : expectedCommands,
+          );
+          assert.equal(
+            (await get("/api/v3/queue?page=1&pageSize=25")).totalRecords,
+            0,
+          );
+          assert.equal(feed.stats().downloads, 0);
+          process.stdout.write(
+            "Verified production group consent, exact ordered native commands, receipts, revocation and no downloads on pinned " +
+              kind +
+              (dropFirstResponse
+                ? " (lost first response, no second POST)"
+                : " (two terminal reconciliations)") +
+              ".\n",
+          );
+          return;
         }
         const service = createProductionNativeCommandService({
           store: lease,

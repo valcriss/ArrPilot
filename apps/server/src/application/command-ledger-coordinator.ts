@@ -1,7 +1,9 @@
 import {
-  productionNativeCommandBinding,
-  type ProductionNativeCommandAuthority,
-} from "@arrpilot/database";
+  nativeCommandAccess,
+  matchesNativeBatchIntent,
+  type NativeCommandAuthority,
+  type NativeCommandStore,
+} from "./native-command-access.js";
 import type {
   acquireStartupDatabase,
   CommandReceipt,
@@ -27,7 +29,8 @@ type Journal = Pick<
       >,
       "runProductionNativeCommandLedger"
     >
-  >;
+  > &
+  NativeCommandStore;
 type Intent = Readonly<{
   sourceId: string;
   operationId: string;
@@ -60,8 +63,9 @@ export function createCommandLedgerCoordinator(
   stillAuthorized: () => Promise<boolean>,
   transport: (intent: Intent) => Promise<TransportResult>,
   custom?: CustomCommandWebProof,
-  native?: ProductionNativeCommandAuthority,
+  native?: NativeCommandAuthority,
 ) {
+  const access = nativeCommandAccess(journal, native);
   async function allowed() {
     try {
       return await stillAuthorized();
@@ -76,13 +80,8 @@ export function createCommandLedgerCoordinator(
   ): Promise<CommandLedgerResult> {
     try {
       if (native !== undefined)
-        return journal.runProductionNativeCommandLedger
-          ? await journal.runProductionNativeCommandLedger(
-              actor,
-              action,
-              candidate,
-              native,
-            )
+        return access
+          ? await access.ledger(actor, action, candidate)
           : { state: "unavailable" };
       return await journal.runArrCommandLedger(
         actor,
@@ -133,14 +132,14 @@ export function createCommandLedgerCoordinator(
           }
         : {}),
     });
-    const nativeBinding = productionNativeCommandBinding(native);
+    const nativeBinding = access?.identity;
     if (
       (native !== undefined &&
         (!nativeBinding ||
           custom ||
-          !journal.runProductionNativeCommandLedger ||
+          !access.hasLedger ||
           requested.channel !== "mcp" ||
-          requested.batch ||
+          !matchesNativeBatchIntent(access.context, requested) ||
           nativeBinding.actor !== actor ||
           nativeBinding.source !== requested.sourceId ||
           nativeBinding.operation !== requested.operation)) ||

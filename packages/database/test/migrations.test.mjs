@@ -168,6 +168,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20270102062000_oauth_production_group_scope_capacity",
           "20270102085000_oauth_native_policy_bindings",
           "20270102092000_oauth_native_episode_mode",
+          "20270102105000_oauth_native_targeted_batch",
         ],
       );
       assert.deepEqual(readSettings(rerun), {
@@ -1029,6 +1030,231 @@ test("episode mode scope capacity preserves existing consent text and MAC, immut
         .prepare("SELECT * FROM oauth_prod_scope_sets WHERE grant_digest=?")
         .get(grantA),
       before,
+    );
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  } finally {
+    db.close();
+    await rm(sandbox, { recursive: true, force: true });
+  }
+});
+
+test("targeted batch scope capacity preserves prior consent and constrains exact immutable child attribution", async () => {
+  const sandbox = await mkdtemp(
+    join(tmpdir(), "arrpilot-targeted-batch-migration-"),
+  );
+  const file = join(sandbox, "fixture.db"),
+    root = new URL("../prisma/migrations/", import.meta.url),
+    name = "20270102105000_oauth_native_targeted_batch";
+  const db = new DatabaseSync(file, { allowExtension: false });
+  try {
+    db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL");
+    const migrations = readdirSync(root, { withFileTypes: true })
+      .filter((x) => x.isDirectory())
+      .map((x) => x.name)
+      .sort();
+    assert.ok(migrations.includes(name));
+    for (const migration of migrations.filter((x) => x < name))
+      db.exec(
+        readFileSync(new URL(migration + "/migration.sql", root), "utf8"),
+      );
+    db.prepare(
+      "INSERT INTO user_accounts VALUES('fixture-owner','owner@fixture.invalid',1,'administrator',CURRENT_TIMESTAMP)",
+    ).run();
+    const grantA = "a".repeat(64),
+      grantB = "b".repeat(64),
+      issuer = "c".repeat(64),
+      client = "d".repeat(64),
+      mac = "e".repeat(64);
+    for (const id of [grantA, grantB]) {
+      db.prepare(
+        "INSERT INTO oauth_production_read_grants VALUES(?,?,?,'manual-client',?,?,'library:read',?,?,?,0)",
+      ).run(
+        id,
+        issuer,
+        client,
+        "fixture-session",
+        "fixture-owner",
+        1,
+        1,
+        7776000001,
+      );
+    }
+    const existing =
+      "library:read monitoring:write monitoring:bulk series:policy season:policy";
+    db.prepare("INSERT INTO oauth_prod_scope_sets VALUES(?,?,?)").run(
+      grantA,
+      existing,
+      mac,
+    );
+    const before = db
+      .prepare("SELECT * FROM oauth_prod_scope_sets WHERE grant_digest=?")
+      .get(grantA);
+    const full = [
+      "library:read",
+      "calendar:read",
+      "statistics:read",
+      "downloads:read",
+      "history:read",
+      "health:read",
+      "diagnostics:read",
+      "preferences:read",
+      "media:search",
+      "supervision:read",
+      "quality:read",
+      "releases:search",
+      "preferences:write",
+      "monitoring:write",
+      "media:add",
+      "series:add",
+      "downloads:write",
+      "release:grab",
+      "monitoring:bulk",
+      "media:bulk",
+      "series:bulk",
+      "series:policy",
+      "season:policy",
+      "monitoring:mode",
+      "downloads:bulk",
+    ].join(" ");
+    assert.equal(full.length, 358);
+    assert.throws(
+      () =>
+        db
+          .prepare("INSERT INTO oauth_prod_scope_sets VALUES(?,?,?)")
+          .run(grantB, full, mac),
+      /CHECK constraint failed/,
+    );
+    db.exec(readFileSync(new URL(name + "/migration.sql", root), "utf8"));
+    assert.deepEqual(
+      db
+        .prepare("SELECT * FROM oauth_prod_scope_sets WHERE grant_digest=?")
+        .get(grantA),
+      before,
+    );
+    assert.equal(
+      db
+        .prepare(
+          "SELECT revoked FROM oauth_production_read_grants WHERE grant_digest=?",
+        )
+        .get(grantA).revoked,
+      0,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare("INSERT INTO oauth_prod_scope_sets VALUES(?,?,?)")
+          .run(grantB, full + " ", mac),
+      /CHECK constraint failed/,
+    );
+    db.prepare("INSERT INTO oauth_prod_scope_sets VALUES(?,?,?)").run(
+      grantB,
+      full,
+      mac,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "UPDATE oauth_prod_scope_sets SET scope_set=? WHERE grant_digest=?",
+          )
+          .run(existing, grantB),
+      /OAUTH_SCOPE_CONSENT_IMMUTABLE/,
+    );
+    db.prepare(
+      "DELETE FROM oauth_production_read_grants WHERE grant_digest=?",
+    ).run(grantB);
+    assert.equal(
+      db
+        .prepare("SELECT * FROM oauth_prod_scope_sets WHERE grant_digest=?")
+        .get(grantB),
+      undefined,
+    );
+    assert.deepEqual(
+      db
+        .prepare("SELECT * FROM oauth_prod_scope_sets WHERE grant_digest=?")
+        .get(grantA),
+      before,
+    );
+    const source = "arr-11111111-2222-4333-8444-555555555555",
+      batch = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001",
+      child = "aaaaaaaa-bbbb-4ccc-8ddd-000000000002",
+      web = "aaaaaaaa-bbbb-4ccc-8ddd-000000000003",
+      singleton = "aaaaaaaa-bbbb-4ccc-8ddd-000000000004",
+      activation = "11111111-2222-4333-8444-555555555555",
+      epoch = "44444444-4444-4444-8444-444444444444";
+    db.prepare(
+      "INSERT INTO arr_instances(id,kind,name,is_enabled) VALUES(?,'radarr','Fixture',1)",
+    ).run(source);
+    const add = (id, channel, position, group) =>
+      db
+        .prepare(
+          "INSERT INTO arr_command_intents(id,creator_id,instance_id,operation,channel,target_kind,media_id,item_id,tmdb_id,state,reason,created_at_ms,updated_at_ms,source_activation_id,targeted_write_epoch,batch_ref,batch_position,batch_size) VALUES(?,'fixture-owner',?,'targeted-search',?,'film',?,?,?,'reserved','confirmed-intent',1,1,?,?,?,?,?)",
+        )
+        .run(
+          id,
+          source,
+          channel,
+          position ?? 3,
+          position ?? 3,
+          (position ?? 3) + 100,
+          activation,
+          epoch,
+          group ? batch : null,
+          position,
+          group ? 2 : null,
+        );
+    add(child, "mcp", 1, true);
+    add(web, "web", 2, true);
+    add(singleton, "mcp", null, false);
+    const bind = (id, position, size = 2) =>
+      db
+        .prepare(
+          "INSERT INTO oauth_prod_native_targeted_batch_intents VALUES(?,?,?,?,?,?,?,?,?)",
+        )
+        .run(id, mac, mac, mac, mac, batch, mac, position, size);
+    assert.throws(
+      () => bind(child, 2),
+      /OAUTH_NATIVE_TARGETED_BATCH_INTENT_NOT_RESERVED/,
+    );
+    assert.throws(
+      () => bind(child, 1, 3),
+      /OAUTH_NATIVE_TARGETED_BATCH_INTENT_NOT_RESERVED/,
+    );
+    assert.throws(
+      () => bind(web, 2),
+      /OAUTH_NATIVE_TARGETED_BATCH_INTENT_NOT_RESERVED/,
+    );
+    assert.throws(
+      () => bind(singleton, 1),
+      /OAUTH_NATIVE_TARGETED_BATCH_INTENT_NOT_RESERVED/,
+    );
+    bind(child, 1);
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "UPDATE oauth_prod_native_targeted_batch_intents SET plan_digest=? WHERE intent_id=?",
+          )
+          .run("f".repeat(64), child),
+      /OAUTH_NATIVE_TARGETED_BATCH_INTENT_IMMUTABLE/,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "DELETE FROM oauth_prod_native_targeted_batch_intents WHERE intent_id=?",
+          )
+          .run(child),
+      /OAUTH_NATIVE_TARGETED_BATCH_INTENT_IMMUTABLE/,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "INSERT INTO oauth_prod_native_command_intents VALUES(?,?,?,?)",
+          )
+          .run(child, mac, mac, mac),
+      /OAUTH_NATIVE_TARGETED_BATCH_INTENT_IMMUTABLE|OAUTH_NATIVE_COMMAND_INTENT_NOT_RESERVED/,
     );
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   } finally {

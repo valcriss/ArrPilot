@@ -92,7 +92,13 @@ const nativeAdditionQualification =
   process.env.ARRPILOT_PRODUCTION_ADDITION_CONSENT_QUALIFICATION === "1";
 const nativeCommandLoopback =
   process.env.ARRPILOT_PRODUCTION_COMMAND_LOOPBACK_FIXTURE === "1";
+const targetedBatchQualification =
+  process.env.ARRPILOT_PRODUCTION_TARGETED_BATCH_MCP_QUALIFICATION === "1";
+const targetedBatchLostResponse =
+  targetedBatchQualification &&
+  process.env.ARRPILOT_PRODUCTION_TARGETED_BATCH_LOST_RESPONSE === "1";
 const targetedQualification =
+  targetedBatchQualification ||
   process.env.ARRPILOT_PRODUCTION_TARGETED_MCP_QUALIFICATION === "1";
 const releaseGrabQualification =
   process.env.ARRPILOT_PRODUCTION_RELEASE_GRAB_MCP_QUALIFICATION === "1";
@@ -152,6 +158,7 @@ const requestedScope = [
     : releaseGrabQualification
       ? ["releases:search", "release:grab"]
       : []),
+  ...(targetedBatchQualification ? ["downloads:bulk"] : []),
   "library:read",
   ...(extraScope
     ? extraScopes
@@ -170,6 +177,7 @@ const requestedScope = [
   ...(nativeAdditionGroupQualification ? ["media:bulk"] : []),
 ].join(" ");
 const advertisedScopes = [
+  ...(targetedBatchQualification ? ["downloads:bulk"] : []),
   ...(targetedQualification ? ["downloads:write"] : []),
   ...(releaseGrabQualification ? ["release:grab"] : []),
   "library:read",
@@ -227,6 +235,7 @@ test(
     const nativeMonitorWrites = [];
     const nativeAdditionWrites = [];
     const nativeCommandWrites = [];
+    const batchCommands = new Map();
     let commandAt = 0;
     const addedMovies = new Map();
     let secondMovieMonitored = true;
@@ -328,6 +337,31 @@ test(
           for await (const chunk of req) chunks.push(chunk);
           const command = JSON.parse(Buffer.concat(chunks).toString("utf8"));
           if (targetedQualification && req.url === "/private/api/v3/command") {
+            if (targetedBatchQualification) {
+              const index = nativeCommandWrites.length,
+                movieId = [42, 43][index];
+              assert.ok(movieId);
+              assert.deepEqual(command, {
+                name: "MoviesSearch",
+                movieIds: [movieId],
+              });
+              const id = 102 + index,
+                queued = new Date().toISOString();
+              nativeCommandWrites.push(command);
+              const row = {
+                id,
+                name: "MoviesSearch",
+                body: { movieIds: [movieId] },
+                queued,
+                status: "queued",
+              };
+              batchCommands.set(id, row);
+              if (targetedBatchLostResponse && index === 0) {
+                req.socket.destroy();
+                return;
+              }
+              return res.writeHead(201).end(JSON.stringify(row));
+            }
             assert.deepEqual(command, { name: "MoviesSearch", movieIds: [42] });
             assert.equal(nativeCommandWrites.length, 0);
             nativeCommandWrites.push(command);
@@ -354,6 +388,14 @@ test(
             nativeCommandWrites.push(command);
             return res.end(JSON.stringify(command));
           }
+        }
+        if (
+          targetedBatchQualification &&
+          /^\/private\/api\/v3\/command\/[0-9]+$/u.test(req.url)
+        ) {
+          const row = batchCommands.get(Number(req.url.split("/").at(-1)));
+          if (row)
+            return res.end(JSON.stringify({ ...row, status: "completed" }));
         }
         if (
           req.url === "/private/api/v3/command/102" &&
@@ -463,7 +505,7 @@ test(
         )
           return res.end(JSON.stringify([]));
         if (
-          nativeMonitoringGroupQualification &&
+          (nativeMonitoringGroupQualification || targetedBatchQualification) &&
           req.url === "/private/api/v3/movie?tmdbId=12348"
         )
           return res.end(
@@ -513,7 +555,7 @@ test(
             JSON.stringify({
               page: 1,
               pageSize: 25,
-              totalRecords: 1,
+              totalRecords: targetedBatchQualification ? 2 : 1,
               records: [
                 {
                   id: 42,
@@ -525,6 +567,20 @@ test(
                   qualityProfileId: 11,
                   isAvailable: true,
                 },
+                ...(targetedBatchQualification
+                  ? [
+                      {
+                        id: 43,
+                        tmdbId: 12348,
+                        title: "Second synthetic missing movie",
+                        monitored: true,
+                        hasFile: false,
+                        movieFileId: 0,
+                        qualityProfileId: 11,
+                        isAvailable: true,
+                      },
+                    ]
+                  : []),
               ],
             }),
           );
@@ -1044,6 +1100,9 @@ test(
         ? {
             ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1",
             ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE: "1",
+            ...(targetedBatchQualification
+              ? { ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_BULK_WRITE: "1" }
+              : {}),
           }
         : {}),
       ...(releaseGrabQualification
@@ -1579,7 +1638,142 @@ test(
             };
             const target = { kind: "film", movieId: 42, tmdbId: 12345 };
             assert.equal(nativeCommandWrites.length, 0);
-            if (targetedQualification) {
+            if (targetedBatchQualification) {
+              const targets = [
+                  target,
+                  { kind: "film", movieId: 43, tmdbId: 12348 },
+                ],
+                args = { source, targets, page: 1 };
+              assert.ok(
+                tools.body.includes('"name":"launch_targeted_search_batch"'),
+              );
+              const p = await call("review_targeted_search_batch", args);
+              assert.equal(
+                p.result?.structuredContent?.page?.targetedSearchPlan?.state,
+                "prepared",
+                JSON.stringify(p),
+              );
+              const preparationRef =
+                p.result.structuredContent.page.targetedSearchPlan
+                  .preparationRef;
+              const c = await call("review_targeted_search_batch", {
+                ...args,
+                preparationRef,
+              });
+              assert.equal(
+                c.result?.structuredContent?.page?.targetedSearchPlan?.state,
+                "confirmed-preview",
+                JSON.stringify(c),
+              );
+              const planDigest = c.result.structuredContent.planDigest;
+              assert.match(planDigest, /^[a-f0-9]{64}$/u);
+              const launch = {
+                ...args,
+                preparationRef,
+                planDigest,
+                confirmedByUser: true,
+              };
+              await call("launch_targeted_search_batch", {
+                ...launch,
+                confirmedByUser: false,
+              });
+              await call("launch_targeted_search_batch", {
+                ...launch,
+                source: foreign,
+              });
+              assert.equal(nativeCommandWrites.length, 0);
+              const launchAt = globalThis.performance.now();
+              const launched = await call(
+                "launch_targeted_search_batch",
+                launch,
+              );
+              const launchElapsedMs = Math.round(
+                globalThis.performance.now() - launchAt,
+              );
+              const result = launched.result?.structuredContent;
+              assert.equal(
+                result?.state,
+                "batch-result",
+                JSON.stringify(launched),
+              );
+              assert.equal(result.planDigest, planDigest);
+              const expectedOutcomes = targetedBatchLostResponse
+                ? ["outcome-unknown", "not-attempted"]
+                : ["accepted", "accepted"];
+              const outcomes = result.entries.map((e) => e.outcome);
+              if (
+                JSON.stringify(outcomes) !== JSON.stringify(expectedOutcomes)
+              ) {
+                const db = new DatabaseSync(file, { readOnly: true });
+                try {
+                  const rows = db
+                    .prepare(
+                      "SELECT batch_position,state,reason,dispatch_admitted_at_ms IS NOT NULL AS admitted FROM arr_command_intents WHERE batch_ref=? ORDER BY batch_position",
+                    )
+                    .all(preparationRef);
+                  assert.deepEqual(
+                    outcomes,
+                    expectedOutcomes,
+                    JSON.stringify({
+                      result,
+                      launchElapsedMs,
+                      nativeWriteCount: nativeCommandWrites.length,
+                      rows,
+                    }),
+                  );
+                } finally {
+                  db.close();
+                }
+              }
+              assert.deepEqual(outcomes, expectedOutcomes);
+              assert.equal(
+                nativeCommandWrites.length,
+                targetedBatchLostResponse ? 1 : 2,
+              );
+              await call("launch_targeted_search_batch", launch);
+              assert.equal(
+                nativeCommandWrites.length,
+                targetedBatchLostResponse ? 1 : 2,
+              );
+              for (const [i, t] of targets.entries()) {
+                const req = {
+                  source,
+                  batchRef: preparationRef,
+                  planDigest,
+                  position: i + 1,
+                  size: 2,
+                  target: t,
+                };
+                const r = await call("get_targeted_search_batch_receipt", req);
+                if (targetedBatchLostResponse && i === 1) {
+                  assert.equal(r.result?.isError, true, JSON.stringify(r));
+                  continue;
+                }
+                assert.equal(
+                  r.result?.structuredContent?.receipt?.state,
+                  targetedBatchLostResponse ? "outcome-unknown" : "accepted",
+                  JSON.stringify(r),
+                );
+                const wrong = await call("get_targeted_search_batch_receipt", {
+                  ...req,
+                  planDigest: "b".repeat(64),
+                });
+                assert.equal(
+                  wrong.result?.isError,
+                  true,
+                  JSON.stringify(wrong),
+                );
+                const reconciled = await call(
+                  "reconcile_targeted_search_batch_receipt",
+                  req,
+                );
+                assert.equal(
+                  reconciled.result?.structuredContent?.state,
+                  targetedBatchLostResponse ? "not-reconciled" : "reconciled",
+                  JSON.stringify(reconciled),
+                );
+              }
+            } else if (targetedQualification) {
               const args = { source, target, page: 1 };
               const review = await call("review_targeted_search", args);
               assert.equal(
@@ -1733,7 +1927,10 @@ test(
                 JSON.stringify(observation),
               );
             }
-            assert.equal(nativeCommandWrites.length, 1);
+            assert.equal(
+              nativeCommandWrites.length,
+              targetedBatchQualification && !targetedBatchLostResponse ? 2 : 1,
+            );
             await finishGrant();
             return;
           }

@@ -4,6 +4,7 @@ import {
   isProductionNativePolicyAuthority,
   isProductionNativeAdditionAuthority,
   isProductionNativeCommandAuthority,
+  isProductionNativeTargetedBatchAuthority,
 } from "./production-oauth-read-grant.mjs";
 import { captureCustomCommandWebProof } from "./custom-native-authority.mjs";
 import {
@@ -334,6 +335,7 @@ export async function acquireStartupDatabase(databasePath) {
       revision,
       activationId,
       writeEpoch,
+      batch = false,
     ) => {
       if (
         typeof actor !== "string" ||
@@ -342,7 +344,9 @@ export async function acquireStartupDatabase(databasePath) {
         typeof address !== "string" ||
         !(keyDigest instanceof Uint8Array) ||
         keyDigest.length !== 32 ||
-        !isProductionNativeCommandAuthority(credential) ||
+        !(batch
+          ? isProductionNativeTargetedBatchAuthority(credential)
+          : isProductionNativeCommandAuthority(credential)) ||
         !["targeted-search", "release-grab"].includes(operation) ||
         typeof open !== "function" ||
         (revision === undefined
@@ -614,6 +618,8 @@ export async function acquireStartupDatabase(databasePath) {
             scope.run(() => state.nativeAdditionAuthority(...args)),
           commandConsentRevision: (...args) =>
             scope.run(() => state.commandConsentRevision(...args)),
+          nativeTargetedBatchAuthority: (...args) =>
+            scope.run(() => state.nativeTargetedBatchAuthority(...args)),
           nativeCommandAuthority: (...args) =>
             scope.run(() => state.nativeCommandAuthority(...args)),
           preferenceWriteAuthority: (...args) =>
@@ -1769,6 +1775,55 @@ export async function acquireStartupDatabase(databasePath) {
           revision,
           activationId,
           writeEpoch,
+        ),
+      readProductionNativeTargetedBatchBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+      ) =>
+        readNativeCommandMaterial(
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          "targeted-search",
+          open,
+          undefined,
+          undefined,
+          undefined,
+          true,
+        ),
+      readProductionNativeTargetedBatchKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) =>
+        readNativeCommandMaterial(
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          "targeted-search",
+          open,
+          revision,
+          activationId,
+          writeEpoch,
+          true,
         ),
       readProductionSeriesAdditionBinding: (
         actor,
@@ -3929,6 +3984,26 @@ export async function acquireStartupDatabase(databasePath) {
       ) => {
         const captured = parseCommandLedgerRequest(action, actor, candidate);
         if (!captured || !isProductionNativeCommandAuthority(credential))
+          return Promise.resolve({ state: "invalid" });
+        return scope
+          .run(() =>
+            runCommandLedgerUnderLease(
+              lease.database,
+              captured,
+              undefined,
+              credential,
+            ),
+          )
+          .catch(() => ({ state: "unavailable" }));
+      },
+      runProductionNativeTargetedBatchLedger: (
+        actor,
+        action,
+        candidate,
+        credential,
+      ) => {
+        const captured = parseCommandLedgerRequest(action, actor, candidate);
+        if (!captured || !isProductionNativeTargetedBatchAuthority(credential))
           return Promise.resolve({ state: "invalid" });
         return scope
           .run(() =>

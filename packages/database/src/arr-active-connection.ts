@@ -12,6 +12,10 @@ import type { CustomSourceReadAuthorization } from "./web-business-role-contract
 import {
   productionNativeCommandBinding,
   checkProductionNativeCommandAuthority,
+  productionNativeTargetedBatchBinding,
+  checkProductionNativeTargetedBatchAuthority,
+  isProductionNativeTargetedBatchAuthority,
+  type ProductionNativeTargetedBatchAuthority,
   type ProductionNativeCommandAuthority,
   type NativeCommandOperation,
   isProductionNativeAdditionAuthority,
@@ -2610,14 +2614,21 @@ export function readProductionNativeCommandMaterialUnderLease(
   url: string,
   address: string,
   keyDigest: Uint8Array,
-  credential: ProductionNativeCommandAuthority,
+  credential:
+    ProductionNativeCommandAuthority | ProductionNativeTargetedBatchAuthority,
   operation: NativeCommandOperation,
   open: Open,
   revision?: string,
   activationId?: string,
   writeEpoch?: string,
 ): ProductionNativeCommandMaterial | Buffer | null {
-  const identity = productionNativeCommandBinding(credential);
+  const isBatch = isProductionNativeTargetedBatchAuthority(credential);
+  const identity = isBatch
+    ? productionNativeTargetedBatchBinding(credential)
+    : productionNativeCommandBinding(credential);
+  const check = isBatch
+    ? checkProductionNativeTargetedBatchAuthority
+    : checkProductionNativeCommandAuthority;
   if (
     !identity ||
     identity.actor !== actor ||
@@ -2639,15 +2650,7 @@ export function readProductionNativeCommandMaterialUnderLease(
   let handed: Buffer | null = null;
   try {
     return read(canonical, (db) => {
-      if (
-        !checkProductionNativeCommandAuthority(
-          credential,
-          db,
-          identity,
-          Date.now(),
-        )
-      )
-        return null;
+      if (!check(credential, db, identity, Date.now())) return null;
       const row = db
         .prepare(
           "SELECT i.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId FROM arr_instance_connections c JOIN arr_instances i ON i.id=c.instance_id WHERE i.id=? AND c.base_url=? AND c.address=? AND c.activation_id=?",
@@ -2684,15 +2687,7 @@ export function readProductionNativeCommandMaterialUnderLease(
           !timingSafeEqual(createHash("sha256").update(key).digest(), keyDigest)
         )
           return null;
-        if (
-          !checkProductionNativeCommandAuthority(
-            credential,
-            db,
-            identity,
-            Date.now(),
-          )
-        )
-          return null;
+        if (!check(credential, db, identity, Date.now())) return null;
         if (revision !== undefined) {
           handed = key;
           return key;

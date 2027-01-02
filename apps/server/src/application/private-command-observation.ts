@@ -1,7 +1,8 @@
 import {
-  productionNativeCommandBinding,
-  type ProductionNativeCommandAuthority,
-} from "@arrpilot/database";
+  nativeCommandAccess,
+  type NativeCommandAuthority,
+  type NativeCommandStore,
+} from "./native-command-access.js";
 import type { ReleaseEvidenceFingerprints } from "./private-release-evidence-fingerprint.js";
 import {
   projectReleaseLifecycleHistory,
@@ -46,10 +47,11 @@ type Ledger = Pick<
       >,
       "runProductionNativeCommandLedger"
     >
-  >;
+  > &
+  NativeCommandStore;
 type Permission = {
   signal: AbortSignal;
-  productionCommandAuthority?: ProductionNativeCommandAuthority;
+  productionCommandAuthority?: NativeCommandAuthority;
   stillSignedIn: () => Promise<boolean>;
 };
 /** The command identity comes exclusively from the caller's own local receipt.
@@ -69,26 +71,23 @@ export function createPrivateCommandObservation(
     if (!parsed.success || permission.signal.aborted) return null;
     const query = parsed.data;
     const native = permission.productionCommandAuthority,
-      binding = productionNativeCommandBinding(native);
+      access = nativeCommandAccess(ledger, native),
+      binding = access?.identity;
     if (
       native !== undefined &&
       (!binding ||
         binding.actor !== actor ||
         binding.source !== query.source ||
-        !ledger.runProductionNativeCommandLedger)
+        !access.hasLedger ||
+        (access.context !== null && access.context.stage !== "receipt"))
     )
       return null;
     const call = (
       action: "read" | "read-release-evidence",
       candidate: { sourceId: string; operationId: string },
     ) =>
-      native
-        ? ledger.runProductionNativeCommandLedger!(
-            actor,
-            action,
-            candidate,
-            native,
-          )
+      access
+        ? access.ledger(actor, action, candidate)
         : ledger.runArrCommandLedger(actor, action, candidate);
 
     const receipt = async () => {

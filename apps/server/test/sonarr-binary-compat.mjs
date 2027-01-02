@@ -2552,6 +2552,42 @@ if (kind === "mixed") {
     await withVendor("radarr", peerBinary, peerVersion, (native) =>
       assertTargetedSearchNativeContract("radarr", native, radarrCommandFeed),
     );
+    await using sonarrProductionBatchFeed = await startNativeReleaseFeedFixture(
+      "sonarr",
+      { batch: true },
+    );
+    await using radarrProductionBatchFeed = await startNativeReleaseFeedFixture(
+      "radarr",
+      { batch: true },
+    );
+    await using radarrProductionLostFeed = await startNativeReleaseFeedFixture(
+      "radarr",
+      { batch: true },
+    );
+    await withVendor("sonarr", binary, version, (native) =>
+      assertTargetedSearchNativeContract(
+        "sonarr",
+        native,
+        sonarrProductionBatchFeed,
+        { batch: true, productionBatchOAuth: true },
+      ),
+    );
+    await withVendor("radarr", peerBinary, peerVersion, (native) =>
+      assertTargetedSearchNativeContract(
+        "radarr",
+        native,
+        radarrProductionBatchFeed,
+        { batch: true, productionBatchOAuth: true },
+      ),
+    );
+    await withVendor("radarr", peerBinary, peerVersion, (native) =>
+      assertTargetedSearchNativeContract(
+        "radarr",
+        native,
+        radarrProductionLostFeed,
+        { batch: true, productionBatchOAuth: true, dropFirstResponse: true },
+      ),
+    );
     await using sonarrBatchFeed = await startNativeReleaseFeedFixture(
       "sonarr",
       { batch: true },
