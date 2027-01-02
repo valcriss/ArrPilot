@@ -34,6 +34,24 @@ export const productionOAuthMcpStatisticsScopes: readonly [
 export function parseProductionOAuthMcpStatisticsScopes(
   value: unknown,
 ): typeof productionOAuthMcpStatisticsScopes | null;
+export const productionOAuthGoalWriteScopes: readonly [
+  "library:read",
+  "preferences:read",
+  "quality:read",
+  "quality:goals:write",
+];
+export function parseProductionOAuthGoalWriteScopes(
+  value: unknown,
+): typeof productionOAuthGoalWriteScopes | null;
+export const productionOAuthUpgradeDraftScopes: readonly [
+  "library:read",
+  "quality:read",
+  "supervision:read",
+  "quality:rules:write",
+];
+export function parseProductionOAuthUpgradeDraftScopes(
+  value: unknown,
+): typeof productionOAuthUpgradeDraftScopes | null;
 export function parseProductionOAuthReadScopes(
   value: unknown,
 ): readonly ProductionOAuthReadScope[] | null;
@@ -57,6 +75,8 @@ export type ProductionOAuthGrantScope =
   | ProductionOAuthReadScope
   | "supervision:global"
   | "supervision:statistics"
+  | "quality:goals:write"
+  | "quality:rules:write"
   | "preferences:write"
   | "monitoring:write"
   | "media:add"
@@ -86,6 +106,8 @@ export function parseProductionOAuthGrantScopes(
   enableReleaseGrabBulk?: boolean,
   enableGlobalSupervision?: boolean,
   enableMcpStatistics?: boolean,
+  enableGoalWrite?: boolean,
+  enableUpgradeDraft?: boolean,
 ): readonly ProductionOAuthGrantScope[] | null;
 export function productionOAuthGrantScopeSubset(
   requested: unknown,
@@ -103,4 +125,6 @@ export function productionOAuthGrantScopeSubset(
   enableReleaseGrabBulk?: boolean,
   enableGlobalSupervision?: boolean,
   enableMcpStatistics?: boolean,
+  enableGoalWrite?: boolean,
+  enableUpgradeDraft?: boolean,
 ): boolean;

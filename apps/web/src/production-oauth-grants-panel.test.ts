@@ -182,3 +182,37 @@ test("production MCP statistics is an individual read-only administrative consen
       }),
     ).toThrow();
 });
+
+test("owner goal write consent is visible and revocable, with only its exact scopes", () => {
+  const valid = ["preferences:read", "quality:read", "quality:goals:write"];
+  const parse = (additionalScopes: string[]) =>
+    parseProductionOAuthGrantView({
+      ...view,
+      items: [{ ...item, additionalScopes }],
+    }).items[0]!;
+  expect(productionGrantHasLimitedWrite(parse(valid))).toBe(true);
+  for (const invalid of [
+    ["quality:goals:write"],
+    ["quality:read", "quality:goals:write"],
+    [...valid, "preferences:write"],
+    [...valid, "supervision:read"],
+  ])
+    expect(() => parse(invalid)).toThrow();
+});
+
+test("upgrade draft grant is visible as limited local write and cannot be combined with immediate command scopes", () => {
+  const parse = (additionalScopes: string[]) =>
+    parseProductionOAuthGrantView({
+      ...view,
+      items: [{ ...item, additionalScopes }],
+    }).items[0]!;
+  const scopes = ["quality:read", "supervision:read", "quality:rules:write"];
+  expect(productionGrantHasLimitedWrite(parse(scopes))).toBe(true);
+  for (const invalid of [
+    ["quality:rules:write"],
+    [...scopes, "quality:goals:write"],
+    [...scopes, "downloads:write"],
+    [...scopes, "preferences:write"],
+  ])
+    expect(() => parse(invalid)).toThrow();
+});

@@ -3718,3 +3718,263 @@ test("production statistics grant is distinct from global supervision and requir
     false,
   );
 });
+
+test("dedicated goal writes bind an exact HTTPS Radarr source epoch, live MFA, client and bearer expiry", async (t) => {
+  const f = await fixture(t);
+  const closed = f.create();
+  const store = f.create({ enableGoalWrite: true });
+  const scope =
+    "library:read preferences:read quality:read quality:goals:write";
+  const activate = (s, id, stamp, source = sourceB, sessionDigest = digestA) =>
+    s.activate({
+      clientId: chatgpt,
+      grantId: id,
+      accountId: "owner",
+      sessionDigest,
+      sources: [source],
+      revisions: { [source]: stamp },
+      scope,
+    });
+  const stamp = await store.qualityGoalConsentRevision(
+    "owner",
+    sourceB,
+    digestA,
+  );
+  assert.match(stamp, /^[0-9a-f]{64}$/u);
+  assert.equal(
+    await closed.qualityGoalConsentRevision("owner", sourceB, digestA),
+    null,
+  );
+  assert.equal(
+    await store.qualityGoalConsentRevision("owner", sourceA, digestA),
+    null,
+  );
+  assert.equal(
+    await store.qualityGoalConsentRevision("owner", sourceB, digestOther),
+    null,
+  );
+  assert.equal(await activate(closed, "off", stamp), false);
+  assert.equal(
+    await activate(store, "wrong-session", stamp, sourceB, digestB),
+    false,
+  );
+  assert.equal(await activate(store, "wrong-source", stamp, sourceA), false);
+  assert.equal(
+    await f.activate(
+      store,
+      "ordinary-read",
+      chatgpt,
+      [sourceB],
+      digestA,
+      "owner",
+      "library:read preferences:read quality:read",
+    ),
+    true,
+  );
+  assert.equal(await activate(store, "goal-write", stamp), true);
+  const saved = f.sql((db) =>
+    db.prepare("SELECT * FROM oauth_prod_goal_write_bindings").get(),
+  );
+  assert.equal(saved.source_id, sourceB);
+  assert.match(saved.source_grant_revision, /^[0-9a-f]{32}$/u);
+  assert.throws(
+    () =>
+      f.sql((db) =>
+        db
+          .prepare(
+            "UPDATE oauth_prod_goal_write_bindings SET binding_revision=?",
+          )
+          .run("a".repeat(64)),
+      ),
+    /OAUTH_GOAL_WRITE_BINDING_IMMUTABLE/,
+  );
+  const abort = new globalThis.AbortController();
+  const expiry = Math.floor(start / 1000) + 60;
+  const authority = (id = "goal-write", client = chatgpt) =>
+    store.qualityGoalWriteAuthority(
+      client,
+      id,
+      "owner",
+      sourceB,
+      expiry,
+      abort.signal,
+    );
+  const check = (
+    a = authority(),
+    actor = "owner",
+    source = sourceB,
+    revision = saved.binding_revision,
+    now = start,
+  ) => f.sql((db) => a?.(db, actor, source, revision, now) ?? null);
+  assert.equal(check()?.length, 32);
+  assert.equal(check(authority("ordinary-read")), null);
+  assert.equal(check(authority("goal-write", registered)), null);
+  assert.equal(check(authority(), "other"), null);
+  assert.equal(check(authority(), "owner", sourceA), null);
+  assert.equal(check(authority(), "owner", sourceB, "0".repeat(64)), null);
+  assert.equal(
+    check(authority(), "owner", sourceB, saved.binding_revision, expiry * 1000),
+    null,
+  );
+  assert.equal(
+    (await store.read(chatgpt, "goal-write"))?.additionalScopes.includes(
+      "quality:goals:write",
+    ),
+    true,
+  );
+  f.sql((db) => {
+    db.prepare(
+      "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+    ).run("owner", sourceB);
+    db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,?)").run(
+      "owner",
+      sourceB,
+      "read",
+    );
+  });
+  assert.equal(check(), null);
+  assert.equal(await store.read(chatgpt, "goal-write"), null);
+  assert.equal(await activate(store, "stale-consent", stamp), false);
+  const current = await store.qualityGoalConsentRevision(
+    "owner",
+    sourceB,
+    digestA,
+  );
+  assert.notEqual(current, stamp);
+  assert.equal(await activate(store, "new-consent", current), true);
+  const live = authority("new-consent");
+  assert.equal(check(live)?.length, 32);
+  abort.abort();
+  assert.equal(check(live), null);
+  f.sql((db) => {
+    db.prepare("DELETE FROM arr_instance_connections WHERE instance_id=?").run(
+      sourceB,
+    );
+    db.prepare(
+      "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+    ).run(
+      sourceB,
+      "http://synthetic.invalid/",
+      "fixture-envelope",
+      "192.168.244.1",
+      "7.0.3.10918",
+      start,
+      "44444444-4444-4444-8444-444444444444",
+    );
+  });
+  assert.equal(
+    await store.qualityGoalConsentRevision("owner", sourceB, digestA),
+    null,
+  );
+  assert.equal(await store.read(chatgpt, "new-consent"), null);
+});
+
+test("upgrade draft consent is separate from target-search execution and invalidates on grant epoch change", async (t) => {
+  const f = await fixture(t);
+  const scope =
+    "library:read quality:read supervision:read quality:rules:write";
+  const epoch = "22222222-2222-4222-8222-222222222222",
+    activation = "11111111-1111-4111-8111-111111111112";
+  const store = f.create({
+    enableUpgradeDraft: true,
+    enableTargetedSearchWrite: true,
+  });
+  const disabled = f.create({ enableTargetedSearchWrite: true });
+  assert.equal(
+    await store.qualityUpgradeDraftConsentRevision("owner", sourceB, digestA),
+    null,
+  );
+  f.sql((db) => {
+    db.prepare(
+      "UPDATE arr_instance_grants SET level='write' WHERE user_id='owner' AND instance_id=?",
+    ).run(sourceB);
+    db.prepare("INSERT INTO arr_targeted_search_grants VALUES(?,?,?,?,?)").run(
+      "owner",
+      sourceB,
+      activation,
+      epoch,
+      start,
+    );
+  });
+  const stamp = await store.qualityUpgradeDraftConsentRevision(
+    "owner",
+    sourceB,
+    digestA,
+  );
+  assert.match(stamp, /^[0-9a-f]{64}$/u);
+  const activate = (s, id, review, sessionDigest = digestA) =>
+    s.activate({
+      clientId: chatgpt,
+      grantId: id,
+      accountId: "owner",
+      sessionDigest,
+      sources: [sourceB],
+      revisions: { [sourceB]: review },
+      scope,
+    });
+  assert.equal(
+    await disabled.qualityUpgradeDraftConsentRevision(
+      "owner",
+      sourceB,
+      digestA,
+    ),
+    null,
+  );
+  assert.equal(await activate(disabled, "disabled", stamp), false);
+  assert.equal(await activate(store, "wrong-session", stamp, digestB), false);
+  assert.equal(await activate(store, "upgrade-draft", stamp), true);
+  const abort = new globalThis.AbortController(),
+    expiry = Math.floor(start / 1000) + 60;
+  const proof = store.qualityUpgradeDraftAuthority(
+    chatgpt,
+    "upgrade-draft",
+    "owner",
+    sourceB,
+    expiry,
+    abort.signal,
+  );
+  assert.ok(proof);
+  const check = (actor = "owner", source = sourceB, now = start) =>
+    f.sql((db) => proof(db, actor, source, now));
+  const live = check();
+  assert.equal(live?.activationId, activation);
+  assert.equal(live?.writeEpoch, epoch);
+  assert.equal(check("other"), null);
+  assert.equal(check("owner", sourceA), null);
+  assert.equal(check("owner", sourceB, expiry * 1000), null);
+  assert.equal(
+    await store.nativeCommandAuthority(
+      chatgpt,
+      "upgrade-draft",
+      "owner",
+      sourceB,
+      "targeted-search",
+      expiry,
+      abort.signal,
+    ),
+    null,
+  );
+  assert.equal(isProductionNativeCommandAuthority(proof), false);
+  const count = f.sql(
+    (db) =>
+      db
+        .prepare("SELECT count(*) AS n FROM oauth_prod_native_command_bindings")
+        .get().n,
+  );
+  assert.equal(count, 0);
+  f.sql((db) => {
+    db.prepare(
+      "DELETE FROM arr_targeted_search_grants WHERE user_id=? AND instance_id=?",
+    ).run("owner", sourceB);
+    db.prepare("INSERT INTO arr_targeted_search_grants VALUES(?,?,?,?,?)").run(
+      "owner",
+      sourceB,
+      activation,
+      "33333333-3333-4333-8333-333333333333",
+      start,
+    );
+  });
+  assert.equal(check(), null);
+  assert.equal(await store.read(chatgpt, "upgrade-draft"), null);
+  assert.equal(await activate(store, "stale", stamp), false);
+});

@@ -15,6 +15,10 @@ import {
   readScheduledSearchDraftUnderLease as read,
   listScheduledSearchDraftsUnderLease as list,
   cancelScheduledSearchDraftUnderLease as cancel,
+  createProductionQualityUpgradeDraftUnderLease as createUpgrade,
+  readProductionQualityUpgradeDraftBindingUnderLease as bindUpgrade,
+  readProductionQualityUpgradeDraftUnderLease as readUpgrade,
+  listProductionQualityUpgradeDraftsUnderLease as listUpgrade,
 } from "./arr-active-connection.js";
 import {
   parseScheduledSearchDraft,
@@ -214,6 +218,70 @@ test("SQLite disabled draft lifecycle: exact binding, persistence, stale cancell
         session,
       ),
     ).toBeNull();
+    const webBinding = binding(file, "admin", source, session)!;
+    const scopedProof = (_db: DatabaseSync, actor: string, id: string) =>
+      actor === "admin" && id === source
+        ? {
+            ...webBinding,
+            kind: "radarr" as const,
+            epoch: "1".repeat(32),
+            stamp: "2".repeat(64),
+          }
+        : null;
+    const upgrade = { ...input, mode: "upgrade", perRun: 1, perDay: 1 };
+    expect(bindUpgrade(file, "admin", source, scopedProof)).toEqual(webBinding);
+    expect(bindUpgrade(file, "reader", source, scopedProof)).toBeNull();
+    expect(createUpgrade(file, "admin", input, scopedProof)).toBeNull();
+    expect(
+      createUpgrade(
+        file,
+        "admin",
+        { ...upgrade, perRun: 2, perDay: 2 },
+        scopedProof,
+      ),
+    ).toBeNull();
+    expect(
+      createUpgrade(
+        file,
+        "admin",
+        {
+          ...upgrade,
+          targets: [
+            upgrade.targets[0],
+            {
+              ...upgrade.targets[0],
+              target: { ...film, movieId: 9, tmdbId: 402 },
+            },
+          ],
+        },
+        scopedProof,
+      ),
+    ).toBeNull();
+    const unstable = vi
+      .fn(scopedProof)
+      .mockImplementationOnce(scopedProof)
+      .mockReturnValueOnce(null);
+    expect(() => createUpgrade(file, "admin", upgrade, unstable)).toThrow(
+      "ARR_UPGRADE_DRAFT_AUTHORITY_CHANGED",
+    );
+    expect(listUpgrade(file, "admin", source, scopedProof)).toEqual([]);
+    const staged = createUpgrade(file, "admin", upgrade, scopedProof)!;
+    expect(staged).toMatchObject({
+      status: "draft",
+      execution: "not-attempted",
+      mode: "upgrade",
+    });
+    expect(readUpgrade(file, "admin", source, staged.id, scopedProof)).toEqual(
+      staged,
+    );
+    expect(
+      readUpgrade(file, "reader", source, staged.id, scopedProof),
+    ).toBeNull();
+    expect(listUpgrade(file, "admin", source, scopedProof)).toEqual([
+      { id: staged.id, createdAtMs: now, visibility: "current" },
+    ]);
+    expect(cancel(file, "admin", staged.id, session)).toBe(true);
+    expect(listUpgrade(file, "admin", source, scopedProof)).toEqual([]);
     const d = create(file, "admin", input, session)!;
     expect(d.status).toBe("draft");
     expect(read(file, "admin", d.id, session)).toEqual(d);

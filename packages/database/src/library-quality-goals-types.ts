@@ -67,8 +67,13 @@ export type LibraryQualityGoalAuthorization =
         revision: string,
       ) => Uint8Array | null;
     };
-/** Local Web quality-goal mutation, never a production OAuth save grant. */
+/** Dedicated internal authority for the narrowly scoped production OAuth writer. */
+export type ProductionGoalWriteAuth = {
+  productionGoalWrite: import("./production-oauth-read-grant.mjs").ProductionGoalWriteAuthority;
+};
+/** Local Web mutation or explicitly scoped production singleton writer. */
 export type LibraryQualityGoalMutationAuthorization =
+  | ProductionGoalWriteAuth
   | LibraryQualityGoalAuthorization
   | {
       sessionDigest: Uint8Array;

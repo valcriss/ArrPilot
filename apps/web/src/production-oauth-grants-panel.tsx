@@ -54,6 +54,8 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
               "supervision:global",
               "supervision:statistics",
               "quality:read",
+              "quality:goals:write",
+              "quality:rules:write",
               "releases:search",
               "preferences:write",
               "monitoring:write",
@@ -75,6 +77,14 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
             additionalScopes.includes("supervision:statistics")) &&
             (additionalScopes.length !== 2 ||
               !additionalScopes.includes("supervision:read"))) ||
+          (additionalScopes.includes("quality:rules:write") &&
+            (additionalScopes.length !== 3 ||
+              !additionalScopes.includes("quality:read") ||
+              !additionalScopes.includes("supervision:read"))) ||
+          (additionalScopes.includes("quality:goals:write") &&
+            (additionalScopes.length !== 3 ||
+              !additionalScopes.includes("quality:read") ||
+              !additionalScopes.includes("preferences:read"))) ||
           (additionalScopes.includes("preferences:write") &&
             !additionalScopes.includes("preferences:read")) ||
           ((additionalScopes.includes("media:add") ||
@@ -125,6 +135,8 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
   return { items, truncated: value.truncated, csrf: value.csrf };
 }
 const productionWriteScopeLabels = new Set([
+  "quality:rules:write",
+  "quality:goals:write",
   "preferences:write",
   "monitoring:write",
   "media:add",

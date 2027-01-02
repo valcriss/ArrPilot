@@ -119,6 +119,27 @@ import {
   parseProductionOAuthGlobalSupervisionScopes,
   parseProductionOAuthMcpStatisticsScopes,
 } from "@arrpilot/security";
+import {
+  createPrivateLibraryQualityGoals,
+  qualityGoalCreateInput,
+  qualityGoalRefreshInput,
+  qualityGoalManageInput,
+  qualityGoalCreatedOutput,
+  qualityGoalVisibleOutput,
+  qualityGoalManagedOutput,
+  qualityGoalListedOutput,
+  qualityGoalListInput,
+  qualityGoalReadInput,
+  qualityGoalView,
+} from "./private-library-quality-goals.js";
+import { createPrivateArrDraftInspection } from "./private-arr-draft-inspection.js";
+import {
+  createProductionQualityUpgradeDraftReview,
+  productionUpgradeDraftPrepareInput,
+  productionUpgradeDraftSaveInput,
+  productionUpgradeDraftListInput,
+  productionUpgradeDraftReadInput,
+} from "./production-quality-upgrade-draft.js";
 import type { createPrivateSystemHealth } from "./private-system-health.js";
 import {
   createBoundedProductionMcpRecorder,
@@ -229,6 +250,8 @@ export async function assembleProductionOAuthRuntime({
   manualClient,
   metadata,
   enablePreferenceWrite = false,
+  enableGoalWrite = false,
+  enableUpgradeDraft = false,
   enableMonitoringWrite = false,
   enableAdditionWrite = false,
   enableTargetedSearchWrite = false,
@@ -258,6 +281,8 @@ export async function assembleProductionOAuthRuntime({
   manualClient?: Readonly<{ id: string; redirectUri: string }>;
   metadata?: ReturnType<typeof createProductionClientMetadataReader>;
   enablePreferenceWrite?: boolean;
+  enableGoalWrite?: boolean;
+  enableUpgradeDraft?: boolean;
   enableMonitoringWrite?: boolean;
   enableAdditionWrite?: boolean;
   enableTargetedSearchWrite?: boolean;
@@ -359,6 +384,8 @@ export async function assembleProductionOAuthRuntime({
       ...(enableReleaseGrabBulk ? { enableReleaseGrabBulk: true } : {}),
       ...(enableGlobalSupervision ? { enableGlobalSupervision: true } : {}),
       ...(enableMcpStatistics ? { enableMcpStatistics: true } : {}),
+      ...(enableGoalWrite ? { enableGoalWrite: true } : {}),
+      ...(enableUpgradeDraft ? { enableUpgradeDraft: true } : {}),
     });
     const consent = grants;
     const policy = createProductionOAuthProviderConfig({
@@ -378,6 +405,8 @@ export async function assembleProductionOAuthRuntime({
       ...(enableReleaseGrabBulk ? { enableReleaseGrabBulk: true } : {}),
       ...(enableGlobalSupervision ? { enableGlobalSupervision: true } : {}),
       ...(enableMcpStatistics ? { enableMcpStatistics: true } : {}),
+      ...(enableGoalWrite ? { enableGoalWrite: true } : {}),
+      ...(enableUpgradeDraft ? { enableUpgradeDraft: true } : {}),
       isKnownAccount: async (actor) => (await consent.list(actor)) !== null,
       ...(manualClient ? { manualClient } : {}),
       ...(metadata ? { metadata } : {}),
@@ -443,6 +472,8 @@ export async function assembleProductionOAuthRuntime({
       ...(enableReleaseGrabBulk ? { enableReleaseGrabBulk: true } : {}),
       ...(enableGlobalSupervision ? { enableGlobalSupervision: true } : {}),
       ...(enableMcpStatistics ? { enableMcpStatistics: true } : {}),
+      ...(enableGoalWrite ? { enableGoalWrite: true } : {}),
+      ...(enableUpgradeDraft ? { enableUpgradeDraft: true } : {}),
       async readSources(actor, sessionDigest, requestedScopes) {
         const identity = await lease.readWebBusinessRoleProof(
           actor,
@@ -494,6 +525,14 @@ export async function assembleProductionOAuthRuntime({
             (!enableAdditionWrite ||
               identity.kind !== "builtin" ||
               identity.roleKey !== "administrator")) ||
+          (requestedScopes.includes("quality:rules:write") &&
+            (!enableUpgradeDraft ||
+              identity.kind !== "builtin" ||
+              identity.roleKey !== "administrator")) ||
+          (requestedScopes.includes("quality:goals:write") &&
+            (!enableGoalWrite ||
+              identity.kind !== "builtin" ||
+              identity.roleKey === "observer")) ||
           (requestedScopes.includes("preferences:write") &&
             (!enablePreferenceWrite ||
               identity.kind !== "builtin" ||
@@ -526,9 +565,17 @@ export async function assembleProductionOAuthRuntime({
             (!enableModeWrite || row.kind !== "sonarr")
           )
             continue;
+          if (
+            (requestedScopes.includes("quality:goals:write") ||
+              requestedScopes.includes("quality:rules:write")) &&
+            row.kind !== "radarr"
+          )
+            continue;
           const pin = approval.find(row.id);
           if (
-            (requestedScopes.includes("preferences:write") ||
+            (requestedScopes.includes("quality:rules:write") ||
+              requestedScopes.includes("quality:goals:write") ||
+              requestedScopes.includes("preferences:write") ||
               requestedScopes.includes("monitoring:write") ||
               addition ||
               commands.length > 0 ||
@@ -538,7 +585,21 @@ export async function assembleProductionOAuthRuntime({
               !pin.baseUrl.startsWith("https://"))
           )
             continue;
-          const revision = await readRevision(actor, row.id, customRead);
+          const baseRevision = await readRevision(actor, row.id, customRead);
+          if (!baseRevision) continue;
+          const revision = requestedScopes.includes("quality:rules:write")
+            ? await consent.qualityUpgradeDraftConsentRevision(
+                actor,
+                row.id,
+                sessionDigest,
+              )
+            : requestedScopes.includes("quality:goals:write")
+              ? await consent.qualityGoalConsentRevision(
+                  actor,
+                  row.id,
+                  sessionDigest,
+                )
+              : baseRevision;
           if (!revision) continue;
           const monitoringRevision = requestedScopes.includes(
             "monitoring:write",
@@ -631,6 +692,8 @@ export async function assembleProductionOAuthRuntime({
       ...(enableReleaseGrabBulk ? { enableReleaseGrabBulk: true } : {}),
       ...(enableGlobalSupervision ? { enableGlobalSupervision: true } : {}),
       ...(enableMcpStatistics ? { enableMcpStatistics: true } : {}),
+      ...(enableGoalWrite ? { enableGoalWrite: true } : {}),
+      ...(enableUpgradeDraft ? { enableUpgradeDraft: true } : {}),
     });
     const sourceOptions = {
       approval,
@@ -914,6 +977,323 @@ export async function assembleProductionOAuthRuntime({
           value,
           { signal, stillSignedIn: permitted },
           authority,
+        );
+        return (await permitted()) ? result : null;
+      } finally {
+        productionRequests.delete(initial.actor);
+      }
+    };
+    const goalWriteService = enableGoalWrite
+      ? createPrivateLibraryQualityGoals({
+          ...sourceOptions,
+          ...(nativeReadConnect ? { connect: nativeReadConnect } : {}),
+          productionSingleFilmGoals: true,
+        })
+      : null;
+    const goalWriteScopes = [
+      "library:read",
+      "preferences:read",
+      "quality:read",
+      "quality:goals:write",
+    ] as const;
+    const exactGoalWriteToken = async (
+      auth: AuthInfo,
+      source: string,
+      signal: AbortSignal,
+    ) => {
+      const match = (a: AuthInfo) =>
+        a.scopes.length === goalWriteScopes.length &&
+        goalWriteScopes.every((s) => a.scopes.includes(s)) &&
+        !a.extra?.["customRole"];
+      const pin = approval.find(source);
+      if (
+        !goalWriteService ||
+        closing ||
+        signal.aborted ||
+        !match(auth) ||
+        !pin ||
+        pin.allowPlainHttp === true ||
+        !pin.baseUrl.startsWith("https://")
+      )
+        return null;
+      const fresh = await readToken(auth.token);
+      if (
+        !fresh ||
+        !match(fresh) ||
+        fresh.token !== auth.token ||
+        fresh.clientId !== auth.clientId ||
+        fresh.resource?.href !== auth.resource?.href ||
+        fresh.expiresAt !== auth.expiresAt ||
+        fresh.extra?.["accountId"] !== auth.extra?.["accountId"] ||
+        fresh.extra?.["consentId"] !== auth.extra?.["consentId"] ||
+        signal.aborted
+      )
+        return null;
+      const actor = fresh.extra?.["accountId"],
+        id = fresh.extra?.["consentId"],
+        expiry = fresh.expiresAt;
+      if (
+        typeof actor !== "string" ||
+        typeof id !== "string" ||
+        typeof expiry !== "number"
+      )
+        return null;
+      const grant = await readConsent(id, fresh.clientId);
+      return grant?.accountId === actor &&
+        grant.sources.includes(source) &&
+        grant.additionalScopes?.includes("quality:goals:write") &&
+        !grant.customRole &&
+        !signal.aborted
+        ? { actor, id, expiry, client: fresh.clientId }
+        : null;
+    };
+    const mutateGoal = async (
+      auth: AuthInfo,
+      raw: unknown,
+      signal: AbortSignal,
+      action: "create" | "refresh" | "manage",
+    ) => {
+      if (!goalWriteService) return null;
+      const create =
+        action === "create" ? qualityGoalCreateInput.safeParse(raw) : null;
+      const existing =
+        action === "refresh"
+          ? qualityGoalRefreshInput.safeParse(raw)
+          : action === "manage"
+            ? qualityGoalManageInput.safeParse(raw)
+            : null;
+      const source =
+        create?.success &&
+        !create.data.group &&
+        create.data.targets.length === 1 &&
+        create.data.targets[0]?.target.kind === "film"
+          ? create.data.targets[0].source
+          : existing?.success && existing.data.sources.length === 1
+            ? existing.data.sources[0]
+            : undefined;
+      if (!source) return null;
+      const initial = await exactGoalWriteToken(auth, source, signal);
+      if (
+        !initial ||
+        !admitWrite(initial.actor) ||
+        !(await productionRequests.acquire(initial.actor, signal))
+      )
+        return null;
+      try {
+        const permitted = async () =>
+          !signal.aborted &&
+          !!(await exactGoalWriteToken(auth, source, signal));
+        if (!(await permitted())) return null;
+        const authority = consent.qualityGoalWriteAuthority(
+          initial.client,
+          initial.id,
+          initial.actor,
+          source,
+          initial.expiry,
+          signal,
+        );
+        if (!authority) return null;
+        const permission = { signal, stillSignedIn: permitted };
+        const authz = { productionGoalWrite: authority };
+        const result = await goalWriteService[action](
+          initial.actor,
+          raw,
+          permission,
+          authz,
+        );
+        return (await permitted()) ? result : null;
+      } finally {
+        productionRequests.delete(initial.actor);
+      }
+    };
+    /** A write tool being mounted is not itself proof that a particular
+     * historical goal can be edited. Check the same transaction authority
+     * and unscheduled-singleton condition used by mutations. */
+    const projectGoalEditability = async (
+      auth: AuthInfo,
+      sources: string[],
+      goals: z.infer<typeof qualityGoalView>[],
+      signal: AbortSignal,
+    ) => {
+      const editable = new Set<string>();
+      const actor = auth.extra?.["accountId"];
+      if (
+        !goalWriteService ||
+        typeof actor !== "string" ||
+        !auth.scopes.includes("quality:goals:write") ||
+        signal.aborted ||
+        !(await productionRequests.acquire(actor, signal))
+      )
+        return { editable, canEdit: false };
+      try {
+        const admitted = new Map<
+          string,
+          NonNullable<Awaited<ReturnType<typeof exactGoalWriteToken>>>
+        >();
+        for (const source of sources) {
+          const token = await exactGoalWriteToken(auth, source, signal);
+          if (token) admitted.set(source, token);
+        }
+        for (const goal of goals) {
+          if (signal.aborted) break;
+          const source =
+            !goal.group &&
+            goal.targets.length === 1 &&
+            goal.targets[0]?.target.kind === "film"
+              ? goal.targets[0].source
+              : null;
+          const t = source ? admitted.get(source) : undefined;
+          if (!t || !source) continue;
+          const proof = consent.qualityGoalWriteAuthority(
+            t.client,
+            t.id,
+            t.actor,
+            source,
+            t.expiry,
+            signal,
+          );
+          if (!proof) continue;
+          const found = await lease.loadLibraryQualityGoal(actor, goal.id, {
+            productionGoalWrite: proof,
+          });
+          if (
+            found.state === "loaded" &&
+            found.definition.version === goal.version &&
+            found.definition.canEdit
+          )
+            editable.add(goal.id);
+        }
+        for (const source of admitted.keys()) {
+          if (!(await exactGoalWriteToken(auth, source, signal))) {
+            admitted.delete(source);
+            for (const goal of goals)
+              if (goal.targets.some((t) => t.source === source))
+                editable.delete(goal.id);
+          }
+        }
+        return signal.aborted
+          ? { editable: new Set<string>(), canEdit: false }
+          : { editable, canEdit: admitted.size > 0 };
+      } finally {
+        productionRequests.delete(actor);
+      }
+    };
+    const upgradeDraftService = enableUpgradeDraft
+      ? createProductionQualityUpgradeDraftReview(
+          lease,
+          createPrivateArrDraftInspection(
+            {
+              ...sourceOptions,
+              ...(nativeReadConnect ? { connect: nativeReadConnect } : {}),
+            },
+            "private-web",
+          ).inspectQualityProfiles,
+          readRevision,
+        )
+      : null;
+    const exactUpgradeDraftToken = async (
+      auth: AuthInfo,
+      source: string,
+      signal: AbortSignal,
+    ) => {
+      const expected = [
+        "library:read",
+        "quality:read",
+        "supervision:read",
+        "quality:rules:write",
+      ];
+      const matches = (a: AuthInfo) =>
+        a.scopes.length === expected.length &&
+        expected.every((s) => a.scopes.includes(s)) &&
+        !a.extra?.["customRole"];
+      const pin = approval.find(source);
+      if (
+        !upgradeDraftService ||
+        closing ||
+        signal.aborted ||
+        !matches(auth) ||
+        !pin ||
+        pin.allowPlainHttp === true ||
+        !pin.baseUrl.startsWith("https://")
+      )
+        return null;
+      const fresh = await readToken(auth.token);
+      if (
+        !fresh ||
+        !matches(fresh) ||
+        fresh.token !== auth.token ||
+        fresh.clientId !== auth.clientId ||
+        fresh.resource?.href !== auth.resource?.href ||
+        fresh.expiresAt !== auth.expiresAt ||
+        fresh.extra?.["accountId"] !== auth.extra?.["accountId"] ||
+        fresh.extra?.["consentId"] !== auth.extra?.["consentId"] ||
+        signal.aborted
+      )
+        return null;
+      const actor = fresh.extra?.["accountId"],
+        id = fresh.extra?.["consentId"],
+        expiry = fresh.expiresAt;
+      if (
+        typeof actor !== "string" ||
+        typeof id !== "string" ||
+        typeof expiry !== "number"
+      )
+        return null;
+      const grant = await readConsent(id, fresh.clientId);
+      return grant?.accountId === actor &&
+        grant.sources.length === 1 &&
+        grant.sources[0] === source &&
+        grant.additionalScopes?.includes("quality:rules:write") &&
+        !grant.customRole &&
+        !signal.aborted
+        ? { actor, id, expiry, client: fresh.clientId }
+        : null;
+    };
+    const useUpgradeDraft = async (
+      auth: AuthInfo,
+      raw: unknown,
+      signal: AbortSignal,
+      action: "prepare" | "save" | "list" | "read",
+    ) => {
+      if (!upgradeDraftService) return null;
+      const schema =
+        action === "prepare"
+          ? productionUpgradeDraftPrepareInput
+          : action === "save"
+            ? productionUpgradeDraftSaveInput
+            : action === "list"
+              ? productionUpgradeDraftListInput
+              : productionUpgradeDraftReadInput;
+      const q = schema.safeParse(raw);
+      if (!q.success) return null;
+      const source = q.data.source,
+        initial = await exactUpgradeDraftToken(auth, source, signal);
+      if (
+        !initial ||
+        ((action === "prepare" || action === "save") &&
+          !admitWrite(initial.actor)) ||
+        !(await productionRequests.acquire(initial.actor, signal))
+      )
+        return null;
+      try {
+        const permitted = async () =>
+          !signal.aborted &&
+          !!(await exactUpgradeDraftToken(auth, source, signal));
+        if (!(await permitted())) return null;
+        const proof = consent.qualityUpgradeDraftAuthority(
+          initial.client,
+          initial.id,
+          initial.actor,
+          source,
+          initial.expiry,
+          signal,
+        );
+        if (!proof) return null;
+        const result = await upgradeDraftService[action](
+          { actor: initial.actor, client: initial.client, consent: initial.id },
+          q.data,
+          { signal, stillSignedIn: permitted },
+          proof,
         );
         return (await permitted()) ? result : null;
       } finally {
@@ -2767,10 +3147,101 @@ export async function assembleProductionOAuthRuntime({
       readSonarrSeriesPreparation: gateMediaSearch(
         mediaPage.readSonarrSeriesPreparation,
       ),
+      ...(goalWriteService
+        ? {
+            productionGoalWrites: {
+              create: async (auth, input, signal) => {
+                const out = qualityGoalCreatedOutput.safeParse(
+                  await mutateGoal(auth, input, signal, "create"),
+                );
+                return out.success ? out.data : null;
+              },
+              refresh: async (auth, input, signal) => {
+                const out = qualityGoalVisibleOutput.safeParse(
+                  await mutateGoal(auth, input, signal, "refresh"),
+                );
+                return out.success ? out.data : null;
+              },
+              manage: async (auth, input, signal) => {
+                const out = qualityGoalManagedOutput.safeParse(
+                  await mutateGoal(auth, input, signal, "manage"),
+                );
+                return out.success ? out.data : null;
+              },
+            },
+          }
+        : {}),
+      ...(upgradeDraftService
+        ? {
+            productionUpgradeDrafts: {
+              prepare: (auth, input, signal) =>
+                useUpgradeDraft(auth, input, signal, "prepare"),
+              save: (auth, input, signal) =>
+                useUpgradeDraft(auth, input, signal, "save"),
+              list: (auth, input, signal) =>
+                useUpgradeDraft(auth, input, signal, "list"),
+              read: (auth, input, signal) =>
+                useUpgradeDraft(auth, input, signal, "read"),
+            },
+          }
+        : {}),
       libraryQualityGoalReads: {
         previewGroup: gateQualityPreference(qualityGoalReads.previewGroup),
-        list: gateQualityPreference(qualityGoalReads.list),
-        read: gateQualityPreference(qualityGoalReads.read),
+        list: async (auth, input, signal) => {
+          const result = await gateQualityPreference(qualityGoalReads.list)(
+            auth,
+            input,
+            signal,
+          );
+          if (!goalWriteService || !auth.scopes.includes("quality:goals:write"))
+            return result;
+          const query = qualityGoalListInput.safeParse(input),
+            out = qualityGoalListedOutput.safeParse(result);
+          if (!query.success || !out.success || signal.aborted) return null;
+          const edit = await projectGoalEditability(
+            auth,
+            query.data.sources,
+            out.data.goals,
+            signal,
+          );
+          return signal.aborted
+            ? null
+            : {
+                ...out.data,
+                canEdit: edit.canEdit,
+                goals: out.data.goals.map((g) => ({
+                  ...g,
+                  canEdit: edit.editable.has(g.id),
+                })),
+              };
+        },
+        read: async (auth, input, signal) => {
+          const result = await gateQualityPreference(qualityGoalReads.read)(
+            auth,
+            input,
+            signal,
+          );
+          if (!goalWriteService || !auth.scopes.includes("quality:goals:write"))
+            return result;
+          const query = qualityGoalReadInput.safeParse(input),
+            out = qualityGoalVisibleOutput.safeParse(result);
+          if (!query.success || !out.success || signal.aborted) return null;
+          const edit = await projectGoalEditability(
+            auth,
+            query.data.sources,
+            [out.data.goal],
+            signal,
+          );
+          return signal.aborted
+            ? null
+            : {
+                ...out.data,
+                goal: {
+                  ...out.data.goal,
+                  canEdit: edit.editable.has(out.data.goal.id),
+                },
+              };
+        },
         schedule: gateQualityPreference(qualityGoalReads.schedule),
         noticePreference: gateQualityPreference(
           qualityGoalReads.noticePreference,
@@ -3070,6 +3541,7 @@ export async function assembleProductionOAuthRuntime({
         closing = true;
         if (refreshTimer) clearInterval(refreshTimer);
         endpoint.close();
+        upgradeDraftService?.close();
         interaction.close();
         consent.close();
         material.close();

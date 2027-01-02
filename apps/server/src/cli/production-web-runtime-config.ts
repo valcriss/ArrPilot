@@ -31,6 +31,8 @@ const supported = new Set([
   "ARRPILOT_SOURCE_APPROVAL_FILE",
   "ARRPILOT_PRODUCTION_MCP",
   "ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE",
+  "ARRPILOT_PRODUCTION_MCP_QUALITY_GOAL_WRITE",
+  "ARRPILOT_PRODUCTION_MCP_QUALITY_UPGRADE_DRAFT",
   "ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE",
   "ARRPILOT_PRODUCTION_MCP_POLICY_WRITE",
   "ARRPILOT_PRODUCTION_MCP_MODE_WRITE",
@@ -107,6 +109,8 @@ export function readProductionWebRuntimeConfig(env: Env) {
 
   const mcp = env.ARRPILOT_PRODUCTION_MCP;
   const mcpPreferenceWrite = env.ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE;
+  const mcpGoalWrite = env.ARRPILOT_PRODUCTION_MCP_QUALITY_GOAL_WRITE;
+  const mcpUpgradeDraft = env.ARRPILOT_PRODUCTION_MCP_QUALITY_UPGRADE_DRAFT;
   const mcpAdditionWrite = env.ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE;
   const mcpTargetedSearchWrite =
     env.ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE;
@@ -149,6 +153,15 @@ export function readProductionWebRuntimeConfig(env: Env) {
       mcpPreferenceWrite !== "0" &&
       mcpPreferenceWrite !== "1") ||
     (mcpPreferenceWrite === "1" && (mcp !== "1" || !approvalPath)) ||
+    (mcpGoalWrite !== undefined &&
+      mcpGoalWrite !== "0" &&
+      mcpGoalWrite !== "1") ||
+    (mcpGoalWrite === "1" && (mcp !== "1" || !approvalPath)) ||
+    (mcpUpgradeDraft !== undefined &&
+      mcpUpgradeDraft !== "0" &&
+      mcpUpgradeDraft !== "1") ||
+    (mcpUpgradeDraft === "1" &&
+      (mcp !== "1" || nativeTargetedSearch !== "1" || !approvalPath)) ||
     (mcpTargetedSearchWrite !== undefined &&
       mcpTargetedSearchWrite !== "0" &&
       mcpTargetedSearchWrite !== "1") ||
@@ -318,6 +331,10 @@ export function readProductionWebRuntimeConfig(env: Env) {
     ...(mcp === "1" ? { mcpEnabled: true as const } : {}),
     ...(mcpPreferenceWrite === "1"
       ? { mcpPreferenceWriteEnabled: true as const }
+      : {}),
+    ...(mcpGoalWrite === "1" ? { mcpGoalWriteEnabled: true as const } : {}),
+    ...(mcpUpgradeDraft === "1"
+      ? { mcpUpgradeDraftEnabled: true as const }
       : {}),
     ...(mcpTargetedSearchWrite === "1"
       ? { mcpTargetedSearchWriteEnabled: true as const }

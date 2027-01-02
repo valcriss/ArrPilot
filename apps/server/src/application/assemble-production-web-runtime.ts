@@ -858,6 +858,8 @@ export async function assembleProductionWebRuntime(
         vault,
         resolveSession: resolveAuthenticatedSession,
         enablePreferenceWrite: config.mcpPreferenceWriteEnabled === true,
+        enableGoalWrite: config.mcpGoalWriteEnabled === true,
+        enableUpgradeDraft: config.mcpUpgradeDraftEnabled === true,
         enableMonitoringWrite: config.mcpMonitoringWriteEnabled === true,
         enableAdditionWrite: config.mcpAdditionWriteEnabled === true,
         enableTargetedSearchWrite:

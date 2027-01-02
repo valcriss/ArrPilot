@@ -176,6 +176,8 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20270102174500_production_quality_goal_group_schedule",
           "20270102193000_production_quality_goal_named_schedule",
           "20270102212000_production_quality_goal_aggregate_schedule",
+          "20270102220500_oauth_quality_goal_write_bindings",
+          "20270102231500_oauth_quality_upgrade_draft_bindings",
         ],
       );
       assert.deepEqual(readSettings(rerun), {

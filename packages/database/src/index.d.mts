@@ -209,6 +209,8 @@ export type {
   ProductionNativeAdditionAuthority,
   NativeAdditionOperation,
   ProductionNativeCommandAuthority,
+  ProductionUpgradeDraftAuthority,
+  ProductionUpgradeDraftBinding,
   ProductionNativeTargetedBatchAuthority,
   NativeTargetedBatchTarget,
   NativeTargetedBatchContext,

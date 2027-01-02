@@ -19,6 +19,8 @@ render() {
     ARRPILOT_PRODUCTION_NATIVE_ADDITIONS="${ARRPILOT_PRODUCTION_NATIVE_ADDITIONS:-0}" \
     ARRPILOT_PRODUCTION_NATIVE_MONITORING="${ARRPILOT_PRODUCTION_NATIVE_MONITORING:-0}" \
     ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE="${ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE:-0}" \
+    ARRPILOT_PRODUCTION_MCP_QUALITY_GOAL_WRITE="${ARRPILOT_PRODUCTION_MCP_QUALITY_GOAL_WRITE:-0}" \
+    ARRPILOT_PRODUCTION_MCP_QUALITY_UPGRADE_DRAFT="${ARRPILOT_PRODUCTION_MCP_QUALITY_UPGRADE_DRAFT:-0}" \
     ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY="${ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY:-0}" \
     ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE="${ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE:-0}" \
     ARRPILOT_PRODUCTION_MCP_POLICY_WRITE="${ARRPILOT_PRODUCTION_MCP_POLICY_WRITE:-0}" \
@@ -174,6 +176,8 @@ PYTHON
 mcp_overlay=("${source_overlay[@]}" -f "$root/docker/production/compose.web-mcp.example.yml")
 render "${mcp_overlay[@]}" > "$scratch/mcp-off.json"
 ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-write.json"
+ARRPILOT_PRODUCTION_MCP_QUALITY_GOAL_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-goal-write.json"
+ARRPILOT_PRODUCTION_TARGETED_SEARCH=1 ARRPILOT_PRODUCTION_MCP_QUALITY_UPGRADE_DRAFT=1 render "${mcp_overlay[@]}" > "$scratch/mcp-upgrade-draft.json"
 ARRPILOT_PRODUCTION_NATIVE_MONITORING=1 ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-monitoring.json"
 ARRPILOT_PRODUCTION_NATIVE_ADDITIONS=1 ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-addition.json"
 ARRPILOT_PRODUCTION_TARGETED_SEARCH=1 ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-targeted.json"
@@ -184,13 +188,15 @@ ARRPILOT_PRODUCTION_NATIVE_MONITORING=1 ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE
 ARRPILOT_PRODUCTION_NATIVE_ADDITIONS=1 ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE=1 ARRPILOT_PRODUCTION_MCP_ADDITION_BULK_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-add-group.json"
 ARRPILOT_PRODUCTION_NATIVE_MONITORING=1 ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY=1 ARRPILOT_PRODUCTION_MCP_POLICY_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-policy.json"
 ARRPILOT_PRODUCTION_NATIVE_MONITORING=1 ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE=1 ARRPILOT_PRODUCTION_MCP_MODE_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-mode.json"
-python3 - "$scratch/source-off.json" "$scratch/mcp-off.json" "$scratch/mcp-write.json" "$scratch/mcp-monitoring.json" "$scratch/mcp-addition.json" "$scratch/mcp-targeted.json" "$scratch/mcp-targeted-bulk.json" "$scratch/mcp-grab.json" "$scratch/mcp-grab-bulk.json" "$scratch/mcp-monitor-group.json" "$scratch/mcp-add-group.json" "$scratch/mcp-policy.json" "$scratch/mcp-mode.json" <<'PYTHON'
+python3 - "$scratch/source-off.json" "$scratch/mcp-off.json" "$scratch/mcp-write.json" "$scratch/mcp-goal-write.json" "$scratch/mcp-upgrade-draft.json" "$scratch/mcp-monitoring.json" "$scratch/mcp-addition.json" "$scratch/mcp-targeted.json" "$scratch/mcp-targeted-bulk.json" "$scratch/mcp-grab.json" "$scratch/mcp-grab-bulk.json" "$scratch/mcp-monitor-group.json" "$scratch/mcp-add-group.json" "$scratch/mcp-policy.json" "$scratch/mcp-mode.json" <<'PYTHON'
 import json, sys
-base, off, on, monitoring, addition, targeted, targeted_bulk, grabbing, grabbing_bulk, monitoring_group, addition_group, policy, mode = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:]]
-for model, enabled, monitor, add in ((off, "0", "0","0"), (on, "1", "0","0"), (monitoring, "0", "1","0"), (addition,"0","0","1"),(targeted,"0","0","0"),(targeted_bulk,"0","0","0"),(grabbing,"0","0","0"),(grabbing_bulk,"0","0","0"),(monitoring_group,"0","1","0"),(addition_group,"0","0","1"),(policy,"0","0","0"),(mode,"0","1","0")):
+base, off, on, goal_write, upgrade_draft, monitoring, addition, targeted, targeted_bulk, grabbing, grabbing_bulk, monitoring_group, addition_group, policy, mode = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:]]
+for model, enabled, monitor, add in ((off, "0", "0","0"), (on, "1", "0","0"), (goal_write,"0","0","0"), (upgrade_draft,"0","0","0"), (monitoring, "0", "1","0"), (addition,"0","0","1"),(targeted,"0","0","0"),(targeted_bulk,"0","0","0"),(grabbing,"0","0","0"),(grabbing_bulk,"0","0","0"),(monitoring_group,"0","1","0"),(addition_group,"0","0","1"),(policy,"0","0","0"),(mode,"0","1","0")):
     runtime=model["services"]["arrpilot"]
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP") == "1"
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE") == enabled
+    assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_QUALITY_GOAL_WRITE") == ("1" if model is goal_write else "0")
+    assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_QUALITY_UPGRADE_DRAFT") == ("1" if model is upgrade_draft else "0")
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE") == monitor
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_POLICY_WRITE") == ("1" if model is policy else "0")
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_MODE_WRITE") == ("1" if model is mode else "0")
@@ -206,7 +212,7 @@ for model, enabled, monitor, add in ((off, "0", "0","0"), (on, "1", "0","0"), (m
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_BULK_WRITE") == ("1" if model is targeted_bulk else "0")
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE") == ("1" if model is grabbing or model is grabbing_bulk else "0")
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_BULK_WRITE") == ("1" if model is grabbing_bulk else "0")
-    if model is targeted or model is targeted_bulk:
+    if model is targeted or model is targeted_bulk or model is upgrade_draft:
         assert runtime["environment"]["ARRPILOT_PRODUCTION_TARGETED_SEARCH"] == "1"
         runtime["environment"]["ARRPILOT_PRODUCTION_TARGETED_SEARCH"] = "0"
     if model is grabbing or model is grabbing_bulk:

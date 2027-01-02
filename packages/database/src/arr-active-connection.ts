@@ -21,6 +21,7 @@ import {
   isProductionNativeReleaseGroupAuthority,
   type ProductionNativeReleaseGroupAuthority,
   type ProductionNativeCommandAuthority,
+  type ProductionUpgradeDraftAuthority,
   type NativeCommandOperation,
   isProductionNativeAdditionAuthority,
   checkProductionNativeAdditionAuthority,
@@ -206,6 +207,32 @@ export function readScheduledSearchDraftBindingUnderLease(
   });
 }
 
+export function readProductionQualityUpgradeDraftBindingUnderLease(
+  canonical: string,
+  actor: string,
+  source: string,
+  authority: ProductionUpgradeDraftAuthority,
+): ScheduledSearchDraftBinding | null {
+  if (
+    typeof actor !== "string" ||
+    !idPattern.test(source) ||
+    typeof authority !== "function"
+  )
+    return null;
+  return read(canonical, (db) => {
+    const first = authority(db, actor, source, Date.now()),
+      last = authority(db, actor, source, Date.now());
+    if (!first || !last || JSON.stringify(first) !== JSON.stringify(last))
+      return null;
+    return {
+      sourceId: source,
+      kind: "radarr",
+      activationId: first.activationId,
+      writeEpoch: first.writeEpoch,
+      revision: first.revision,
+    };
+  });
+}
 /** Saving a disabled draft creates no scheduled-search authorization. Recheck
  * the current account, MFA session, activation and interactive write grant
  * before persisting. The draft is deliberately not exposed through a route. */
@@ -215,19 +242,48 @@ export function createScheduledSearchDraftUnderLease(
   raw: unknown,
   digest: Uint8Array,
 ): ScheduledSearchDraft | null {
+  return persistScheduledSearchDraft(canonical, actor, raw, digest);
+}
+/** Internal dedicated OAuth entry point: only one disabled film upgrade draft. */
+export function createProductionQualityUpgradeDraftUnderLease(
+  canonical: string,
+  actor: string,
+  raw: unknown,
+  authority: ProductionUpgradeDraftAuthority,
+): ScheduledSearchDraft | null {
+  if (typeof authority !== "function") return null;
+  return persistScheduledSearchDraft(canonical, actor, raw, authority);
+}
+function persistScheduledSearchDraft(
+  canonical: string,
+  actor: string,
+  raw: unknown,
+  auth: Uint8Array | ProductionUpgradeDraftAuthority,
+): ScheduledSearchDraft | null {
   const config = parseScheduledSearchDraft(raw);
+  const production = typeof auth === "function";
   if (
     !config ||
     typeof actor !== "string" ||
-    !(digest instanceof Uint8Array) ||
-    digest.length !== 32
+    (!production && (!(auth instanceof Uint8Array) || auth.length !== 32)) ||
+    (production &&
+      (config.mode !== "upgrade" ||
+        config.targets.length !== 1 ||
+        config.targets[0]?.target.kind !== "film" ||
+        config.perRun !== 1 ||
+        config.perDay !== 1))
   )
     return null;
   return write(canonical, (db) => {
     const now = Date.now();
+    const first = production ? auth(db, actor, config.sourceId, now) : null;
     if (
       config.nextRunMs <= now ||
-      !signedInAdministrator(db, actor, digest, now)
+      (production
+        ? !first ||
+          first.activationId !== config.activationId ||
+          first.writeEpoch !== config.writeEpoch
+        : !signedInAdministrator(db, actor, auth, now))
     )
       return null;
     const binding = db
@@ -313,6 +369,11 @@ export function createScheduledSearchDraftUnderLease(
           profileRevision,
           priority,
         );
+    }
+    if (production) {
+      const last = auth(db, actor, config.sourceId, Date.now());
+      if (!first || !last || JSON.stringify(first) !== JSON.stringify(last))
+        throw Error("ARR_UPGRADE_DRAFT_AUTHORITY_CHANGED");
     }
     return {
       ...config,
@@ -421,6 +482,90 @@ export function readScheduledSearchDraftSnapshot(
   };
 }
 
+/** Dedicated OAuth draft views expose only current owner-local singleton
+ * upgrades, never active rules, other users or unbound sources. */
+export function readProductionQualityUpgradeDraftUnderLease(
+  canonical: string,
+  actor: string,
+  source: string,
+  id: string,
+  authority: ProductionUpgradeDraftAuthority,
+): ScheduledSearchDraft | null {
+  if (
+    typeof actor !== "string" ||
+    !idPattern.test(source) ||
+    !epochPattern.test(id) ||
+    typeof authority !== "function"
+  )
+    return null;
+  return read(canonical, (db) => {
+    const first = authority(db, actor, source, Date.now());
+    if (!first) return null;
+    const draft = readScheduledSearchDraftSnapshot(db, actor, id);
+    if (
+      !draft ||
+      draft.sourceId !== source ||
+      draft.mode !== "upgrade" ||
+      draft.targets.length !== 1 ||
+      draft.targets[0]?.target.kind !== "film" ||
+      draft.perRun !== 1 ||
+      draft.perDay !== 1 ||
+      draft.activationId !== first.activationId ||
+      draft.writeEpoch !== first.writeEpoch
+    )
+      return null;
+    const last = authority(db, actor, source, Date.now());
+    return last && JSON.stringify(first) === JSON.stringify(last)
+      ? draft
+      : null;
+  });
+}
+export function listProductionQualityUpgradeDraftsUnderLease(
+  canonical: string,
+  actor: string,
+  source: string,
+  authority: ProductionUpgradeDraftAuthority,
+): ScheduledSearchDraftList | null {
+  if (
+    typeof actor !== "string" ||
+    !idPattern.test(source) ||
+    typeof authority !== "function"
+  )
+    return null;
+  return read(canonical, (db) => {
+    const first = authority(db, actor, source, Date.now());
+    if (!first) return null;
+    const rows = db
+      .prepare(
+        `SELECT d.id,d.created_at_ms AS createdAtMs
+      FROM arr_scheduled_search_drafts d WHERE creator_id=? AND instance_id=? AND status='draft'
+      AND mode='upgrade' AND activation_id=? AND write_epoch=? AND per_run=1 AND per_day=1
+      AND (SELECT count(*) FROM arr_scheduled_search_draft_targets WHERE draft_id=d.id)=1
+      AND EXISTS(SELECT 1 FROM arr_scheduled_search_draft_targets WHERE draft_id=d.id AND target_kind='film')
+      ORDER BY created_at_ms,id LIMIT 21`,
+      )
+      .all(actor, source, first.activationId, first.writeEpoch);
+    if (rows.length > 20) return null;
+    const result = [];
+    for (const row of rows) {
+      if (
+        typeof row.id !== "string" ||
+        !epochPattern.test(row.id) ||
+        typeof row.createdAtMs !== "number"
+      )
+        return null;
+      result.push({
+        id: row.id,
+        createdAtMs: row.createdAtMs,
+        visibility: "current" as const,
+      });
+    }
+    const last = authority(db, actor, source, Date.now());
+    return last && JSON.stringify(first) === JSON.stringify(last)
+      ? result
+      : null;
+  });
+}
 /** An owner can find and cancel their own stale drafts after a grant change.
  * The stale listing contains only an opaque ID and creation time, never
  * target/profile details, permissions or source credentials. */

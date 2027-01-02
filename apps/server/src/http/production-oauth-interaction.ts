@@ -227,6 +227,8 @@ export function createProductionOAuthInteraction({
   enableReleaseGrabBulk = false,
   enableGlobalSupervision = false,
   enableMcpStatistics = false,
+  enableGoalWrite = false,
+  enableUpgradeDraft = false,
   now = Date.now,
 }: Readonly<{
   provider: Provider;
@@ -255,6 +257,8 @@ export function createProductionOAuthInteraction({
   enableReleaseGrabBulk?: boolean;
   enableGlobalSupervision?: boolean;
   enableMcpStatistics?: boolean;
+  enableGoalWrite?: boolean;
+  enableUpgradeDraft?: boolean;
   now?: () => number;
 }>) {
   if (
@@ -367,6 +371,8 @@ export function createProductionOAuthInteraction({
       enableReleaseGrabBulk,
       enableGlobalSupervision,
       enableMcpStatistics,
+      enableGoalWrite,
+      enableUpgradeDraft,
     );
     const scope = requestedScopes?.join(" ");
     const commands: NativeCommandOperation[] = [
@@ -505,24 +511,28 @@ export function createProductionOAuthInteraction({
           )
           .join("");
         const writing = requestedScopes.includes("preferences:write");
-        const explanation = requestedScopes.includes("supervision:statistics")
-          ? "Vous autorisez ce client à lire les statistiques agrégées des callbacks MCP de toute l’installation, dont les codes stables pseudonymisés des acteurs et clients OAuth, sans nom, e-mail, conversation, paramètre ni résultat. Les erreurs de transport avant exécution ne sont pas incluses. Choisissez au plus deux sources déjà autorisées comme ancrage. Cet accès distinct est révocable, sans modification technique."
-          : requestedScopes.includes("supervision:global")
-            ? "Vous autorisez ce client à lire la santé administrative et les agrégats de toute l’installation, y compris les instances qui ne figurent pas dans les sources sélectionnées, ainsi que l’état des sauvegardes et les notifications internes. Choisissez au plus deux sources déjà autorisées comme ancrage de consentement. Aucune clé API, restauration ni modification technique. Accès révocable."
-            : policies.length
-              ? "Choisissez au plus deux sources Sonarr HTTPS déjà autorisées séparément pour chaque politique demandée. La surveillance globale, future ou saisonnière ne change qu’après aperçu et confirmation explicite ; aucune recherche ni modification implicite des épisodes. Une activation peut autoriser des recherches automatiques futures dans Arr. Cet accès est révocable, aucune clé API transmise."
-              : commands.length
-                ? "Choisissez au plus deux sources HTTPS déjà autorisées pour chacune des commandes natives demandées. Chaque recherche ou saisie de release requiert votre confirmation explicite, peut provoquer un téléchargement et ne doit jamais être relancée automatiquement. Aucune clé API ne sera transmise. Les autres autorisations éventuelles sont décrites ci-dessus. Cet accès est révocable."
-                : addition
-                  ? "Choisissez au plus deux sources HTTPS déjà autorisées séparément pour les ajouts natifs. Ce client pourra préparer un ajout exact et le soumettre uniquement après votre confirmation explicite de la destination et du mode. Une recherche peut être déclenchée uniquement si elle figure dans le choix confirmé. Vos clés API ne sont jamais transmises. Cet accès est révocable."
-                  : monitoring
-                    ? "Choisissez au plus deux sources HTTPS déjà autorisées séparément pour la surveillance native. Ce client pourra préparer puis modifier la surveillance d’un film ou d’un épisode précis seulement après votre confirmation explicite. Aucune recherche ou commande de téléchargement ne sera déclenchée directement, mais une activation peut autoriser des recherches automatiques futures dans Arr. Vos clés API ne sont jamais transmises. Cet accès est révocable." +
-                      (writing
-                        ? " Vos préférences locales pourront également être modifiées après confirmation."
-                        : "")
-                    : writing
-                      ? "Choisissez au plus deux sources HTTPS. Vous autorisez ce client à lire et à modifier vos préférences locales d’un titre ou épisode précis après votre confirmation explicite. Vous pouvez révoquer cet accès. Aucune clé API ni commande d’écriture Arr ne sera transmise."
-                      : "Choisissez au plus deux sources. Aucune clé API ni action d’écriture ne sera transmise.";
+        const explanation = requestedScopes.includes("quality:rules:write")
+          ? "Choisissez une source Radarr HTTPS autorisée pour la recherche ciblée. Le client peut préparer puis enregistrer, après votre confirmation explicite, un brouillon désactivé de règle d’amélioration pour un film. Aucune activation planifiée, recherche ou écriture native Arr. L’activation reste une décision Web distincte."
+          : requestedScopes.includes("quality:goals:write")
+            ? "Choisissez au plus deux sources Radarr HTTPS. Après votre confirmation explicite, ce client peut créer, évaluer, mettre en pause, reprendre ou supprimer uniquement vos objectifs personnels non planifiés pour un seul film. Ce consentement est révocable. Aucune modification Arr, recherche, téléchargement, planification ou notification."
+            : requestedScopes.includes("supervision:statistics")
+              ? "Vous autorisez ce client à lire les statistiques agrégées des callbacks MCP de toute l’installation, dont les codes stables pseudonymisés des acteurs et clients OAuth, sans nom, e-mail, conversation, paramètre ni résultat. Les erreurs de transport avant exécution ne sont pas incluses. Choisissez au plus deux sources déjà autorisées comme ancrage. Cet accès distinct est révocable, sans modification technique."
+              : requestedScopes.includes("supervision:global")
+                ? "Vous autorisez ce client à lire la santé administrative et les agrégats de toute l’installation, y compris les instances qui ne figurent pas dans les sources sélectionnées, ainsi que l’état des sauvegardes et les notifications internes. Choisissez au plus deux sources déjà autorisées comme ancrage de consentement. Aucune clé API, restauration ni modification technique. Accès révocable."
+                : policies.length
+                  ? "Choisissez au plus deux sources Sonarr HTTPS déjà autorisées séparément pour chaque politique demandée. La surveillance globale, future ou saisonnière ne change qu’après aperçu et confirmation explicite ; aucune recherche ni modification implicite des épisodes. Une activation peut autoriser des recherches automatiques futures dans Arr. Cet accès est révocable, aucune clé API transmise."
+                  : commands.length
+                    ? "Choisissez au plus deux sources HTTPS déjà autorisées pour chacune des commandes natives demandées. Chaque recherche ou saisie de release requiert votre confirmation explicite, peut provoquer un téléchargement et ne doit jamais être relancée automatiquement. Aucune clé API ne sera transmise. Les autres autorisations éventuelles sont décrites ci-dessus. Cet accès est révocable."
+                    : addition
+                      ? "Choisissez au plus deux sources HTTPS déjà autorisées séparément pour les ajouts natifs. Ce client pourra préparer un ajout exact et le soumettre uniquement après votre confirmation explicite de la destination et du mode. Une recherche peut être déclenchée uniquement si elle figure dans le choix confirmé. Vos clés API ne sont jamais transmises. Cet accès est révocable."
+                      : monitoring
+                        ? "Choisissez au plus deux sources HTTPS déjà autorisées séparément pour la surveillance native. Ce client pourra préparer puis modifier la surveillance d’un film ou d’un épisode précis seulement après votre confirmation explicite. Aucune recherche ou commande de téléchargement ne sera déclenchée directement, mais une activation peut autoriser des recherches automatiques futures dans Arr. Vos clés API ne sont jamais transmises. Cet accès est révocable." +
+                          (writing
+                            ? " Vos préférences locales pourront également être modifiées après confirmation."
+                            : "")
+                        : writing
+                          ? "Choisissez au plus deux sources HTTPS. Vous autorisez ce client à lire et à modifier vos préférences locales d’un titre ou épisode précis après votre confirmation explicite. Vous pouvez révoquer cet accès. Aucune clé API ni commande d’écriture Arr ne sera transmise."
+                          : "Choisissez au plus deux sources. Aucune clé API ni action d’écriture ne sera transmise.";
         const groupExplanation = requestedScopes.some(
           (value) =>
             value === "monitoring:bulk" ||

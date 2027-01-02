@@ -8,6 +8,8 @@ services:
       # Separate optional owner-local personal preference write, only on approved HTTPS.
       # Never grants native Arr mutations; fresh explicit preferences:write consent required.
       ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE: "${ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE:-0}"
+      ARRPILOT_PRODUCTION_MCP_QUALITY_GOAL_WRITE: "${ARRPILOT_PRODUCTION_MCP_QUALITY_GOAL_WRITE:-0}"
+      ARRPILOT_PRODUCTION_MCP_QUALITY_UPGRADE_DRAFT: "${ARRPILOT_PRODUCTION_MCP_QUALITY_UPGRADE_DRAFT:-0}"
       # Independent singleton native monitoring; requires ARRPILOT_PRODUCTION_NATIVE_MONITORING=1
       # and separately consented monitoring:write, approved source and explicit confirmation.
       ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE: "${ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE:-0}"
