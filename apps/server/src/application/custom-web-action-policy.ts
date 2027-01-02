@@ -432,6 +432,11 @@ export function projectProductionBusinessCapabilities(
   qualityGoalSchedulerEnabled = false,
   qualityGoalGroupsEnabled = false,
   qualityGoalGroupSchedulerEnabled = false,
+  qualityGoalSeriesEnabled = false,
+  qualityGoalFilmReferencesEnabled = false,
+  qualityGoalNamedSchedulerEnabled = false,
+  qualityGoalSeriesAggregatesEnabled = false,
+  qualityGoalSeriesAggregateSchedulerEnabled = false,
 ) {
   const allows = (action: string, review?: string, category?: string) => {
     if (!configured) return false;
@@ -576,6 +581,43 @@ export function projectProductionBusinessCapabilities(
     identity.kind === "builtin" &&
     ["administrator", "user"].includes(identity.roleKey)
       ? { qualityGoalGroupScheduler: true as const }
+      : {}),
+    ...(configured &&
+    qualityGoalSeriesEnabled &&
+    identity.kind === "builtin" &&
+    ["administrator", "user"].includes(identity.roleKey)
+      ? { qualityGoalSeries: true as const }
+      : {}),
+    ...(configured &&
+    qualityGoalFilmReferencesEnabled &&
+    identity.kind === "builtin" &&
+    ["administrator", "user"].includes(identity.roleKey)
+      ? { qualityGoalFilmReferences: true as const }
+      : {}),
+    ...(configured &&
+    qualityGoalSeriesEnabled &&
+    qualityGoalSeriesAggregatesEnabled &&
+    identity.kind === "builtin" &&
+    ["administrator", "user"].includes(identity.roleKey)
+      ? { qualityGoalSeriesAggregates: true as const }
+      : {}),
+    ...(configured &&
+    qualityGoalSeriesAggregateSchedulerEnabled &&
+    qualityGoalSeriesAggregatesEnabled &&
+    qualityGoalSeriesEnabled &&
+    qualityGoalNamedSchedulerEnabled &&
+    qualityGoalSchedulerEnabled &&
+    identity.kind === "builtin" &&
+    ["administrator", "user"].includes(identity.roleKey)
+      ? { qualityGoalSeriesAggregateScheduler: true as const }
+      : {}),
+    ...(configured &&
+    qualityGoalNamedSchedulerEnabled &&
+    qualityGoalSchedulerEnabled &&
+    (qualityGoalSeriesEnabled || qualityGoalFilmReferencesEnabled) &&
+    identity.kind === "builtin" &&
+    ["administrator", "user"].includes(identity.roleKey)
+      ? { qualityGoalNamedScheduler: true as const }
       : {}),
     goals: allows("quality-goal-list"),
     goalsWrite:

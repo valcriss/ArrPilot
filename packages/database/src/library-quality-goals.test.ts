@@ -26,6 +26,7 @@ import {
   manageLibraryQualityGoalUnderLease as manage,
   configureLibraryQualityGoalScheduleUnderLease as configure,
   revokeDisabledProductionGoalGroupsUnderLease as revokeDisabledGroups,
+  revokeDisabledProductionNamedGoalSchedulesUnderLease as revokeDisabledNamed,
   readLibraryQualityGoalScheduleUnderLease as readSchedule,
   claimLibraryQualityGoalScheduleUnderLease as claim,
   preflightLibraryQualityGoalScheduleUnderLease as preflight,
@@ -2998,6 +2999,443 @@ test("selected production group schedule needs distinct realm, exact digest, and
         "production-group",
       ),
     ).toMatchObject({ state: "conflict" });
+  } finally {
+    f.close();
+  }
+});
+
+test("production named series list stays separate from aggregate and from scheduled film permissions", () => {
+  const f = fixture();
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner")! },
+      target = f.draft.targets[1]!;
+    if (target.target.kind !== "episode") throw Error("episode expected");
+    const reference = {
+      kind: "sonarr-series" as const,
+      source: target.source,
+      seriesId: target.target.seriesId,
+      tvdbId: 401,
+    };
+    const named = create(
+      f.file,
+      "owner",
+      { ...f.draft, targets: [target], group: reference },
+      auth,
+    );
+    if (named.state !== "created") throw Error("goal fixture");
+    const aggregate = create(
+      f.file,
+      "owner",
+      {
+        ...f.draft,
+        targets: [target],
+        group: {
+          kind: "sonarr-instance",
+          source: target.source,
+          series: [{ seriesId: target.target.seriesId, tvdbId: 401 }],
+        },
+      },
+      auth,
+    );
+    if (aggregate.state !== "created") throw Error("aggregate fixture");
+    const listId = randomUUID(),
+      now = Date.now();
+    f.db
+      .prepare(
+        "INSERT INTO library_personal_lists VALUES(?,?,'Fixture','custom',1,?,?)",
+      )
+      .run(listId, "owner", now, now);
+    f.db
+      .prepare(
+        "INSERT INTO library_personal_list_items VALUES(?,'series',?,NULL,?,?)",
+      )
+      .run(listId, 401, 1, now);
+    f.db
+      .prepare(
+        "INSERT INTO library_personal_list_items VALUES(?,'series',?,NULL,?,?)",
+      )
+      .run(listId, 402, 2, now);
+    const aggregateList = create(
+      f.file,
+      "owner",
+      {
+        ...f.draft,
+        targets: [target],
+        group: {
+          kind: "sonarr-personal-list",
+          source: target.source,
+          listId,
+          series: [
+            { seriesId: target.target.seriesId, tvdbId: 401 },
+            { seriesId: target.target.seriesId + 1, tvdbId: 402 },
+          ],
+        },
+      },
+      auth,
+    );
+    if (aggregateList.state !== "created") throw Error("list fixture");
+    const query = { sources: [target.source], page: 1 };
+    expect(list(f.file, "owner", query, auth, true, 10)).toMatchObject({
+      state: "listed",
+      total: 0,
+    });
+    expect(list(f.file, "owner", query, auth, true, 10, true)).toMatchObject({
+      state: "listed",
+      total: 1,
+      definitions: [{ id: named.goalId, group: { reference } }],
+    });
+    const included = list(
+      f.file,
+      "owner",
+      query,
+      auth,
+      true,
+      10,
+      true,
+      false,
+      true,
+    );
+    expect(included).toMatchObject({ state: "listed", total: 3 });
+    if (included.state !== "listed") throw Error("list");
+    expect(included.definitions.map((d) => d.id).sort()).toEqual(
+      [named.goalId, aggregate.goalId, aggregateList.goalId].sort(),
+    );
+    expect(
+      list(f.file, "owner", query, auth, true, 10, false, false, true),
+    ).toMatchObject({ state: "invalid" });
+    expect(
+      configure(
+        f.file,
+        "owner",
+        {
+          goalId: aggregate.goalId,
+          expectedDefinitionVersion: 1,
+          expectedScheduleVersion: 0,
+          mode: "daily",
+          confirmedByUser: true,
+        },
+        auth,
+        {
+          kind: "production-named",
+          explicitGroups: false,
+          films: false,
+          series: true,
+        },
+      ),
+    ).toMatchObject({ state: "not-visible" });
+    const aggregateRealm = {
+      kind: "production-named" as const,
+      explicitGroups: false,
+      films: false,
+      series: true,
+      aggregates: true,
+    };
+    const aggregateRule = {
+      goalId: aggregateList.goalId,
+      expectedDefinitionVersion: 1,
+      expectedScheduleVersion: 0,
+      mode: "daily",
+      confirmedByUser: true,
+    };
+    expect(
+      configure(f.file, "owner", aggregateRule, auth, aggregateRealm),
+    ).toMatchObject({ state: "configured" });
+    expect(
+      f.db
+        .prepare(
+          "SELECT reference_kind,selection_digest FROM library_production_quality_goal_aggregate_consents WHERE goal_id=?",
+        )
+        .get(aggregateList.goalId),
+    ).toMatchObject({
+      reference_kind: "sonarr-personal-list",
+      selection_digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_named_consents",
+        )
+        .get()?.n,
+    ).toBe(0);
+    due(f, aggregateList.goalId);
+    const aggregateClaim = claim(f.file, aggregateRealm);
+    if (aggregateClaim.state !== "claimed") throw Error("aggregate claim");
+    expect(
+      preflight(f.file, aggregateClaim.claim, aggregateRealm),
+    ).toMatchObject({ state: "authorized" });
+    expect(
+      preflight(f.file, aggregateClaim.claim, {
+        ...aggregateRealm,
+        aggregates: false,
+      }),
+    ).toMatchObject({ state: "not-visible" });
+    // Removing a zero-episode series from both the owner list and manifest must
+    // not silently keep an older consent or allow its delayed execution.
+    f.db
+      .prepare(
+        "DELETE FROM library_personal_list_items WHERE list_id=? AND canonical_id=402",
+      )
+      .run(listId);
+    f.db
+      .prepare(
+        "UPDATE library_quality_goal_groups SET series_json=? WHERE goal_id=?",
+      )
+      .run(
+        JSON.stringify([{ seriesId: target.target.seriesId, tvdbId: 401 }]),
+        aggregateList.goalId,
+      );
+    expect(
+      preflight(f.file, aggregateClaim.claim, aggregateRealm),
+    ).toMatchObject({ state: "not-visible" });
+    expect(claim(f.file, aggregateRealm)).toMatchObject({ state: "suspended" });
+    expect(
+      configure(
+        f.file,
+        "owner",
+        { ...aggregateRule, goalId: named.goalId },
+        auth,
+        aggregateRealm,
+      ),
+    ).toMatchObject({ state: "configured" });
+    expect(revokeDisabledNamed(f.file, true, false, false)).toBe(true);
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_aggregate_consents",
+        )
+        .get()?.n,
+    ).toBe(0);
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_named_consents WHERE goal_id=?",
+        )
+        .get(named.goalId)?.n,
+    ).toBe(1);
+    expect(
+      f.db
+        .prepare(
+          "SELECT status FROM library_quality_goal_schedules WHERE goal_id=?",
+        )
+        .get(named.goalId)?.status,
+    ).toBe("enabled");
+    expect(claim(f.file, aggregateRealm)).toMatchObject({ state: "idle" });
+    const input = {
+      goalId: named.goalId,
+      expectedDefinitionVersion: 1,
+      expectedScheduleVersion: 0,
+      mode: "daily",
+      confirmedByUser: true,
+    };
+    expect(
+      configure(f.file, "owner", input, auth, "production-group"),
+    ).toMatchObject({ state: "not-visible" });
+    expect(configure(f.file, "owner", input, auth, "production")).toMatchObject(
+      { state: "not-visible" },
+    );
+    expect(
+      list(
+        f.file,
+        "owner",
+        query,
+        { authorizeRead: () => true },
+        true,
+        10,
+        true,
+      ),
+    ).toMatchObject({ state: "invalid" });
+  } finally {
+    f.close();
+  }
+});
+
+test("production named film references filter before pagination and never acquire scheduling authority", () => {
+  const f = fixture();
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner")! },
+      target = f.draft.targets[0]!,
+      source = target.source;
+    const group = { kind: "radarr-instance" as const, source };
+    const named = create(
+      f.file,
+      "owner",
+      { ...f.draft, targets: [target], group },
+      auth,
+    );
+    if (named.state !== "created") throw Error("fixture");
+    const single = create(
+      f.file,
+      "owner",
+      { ...f.draft, targets: [target] },
+      auth,
+    );
+    if (single.state !== "created") throw Error("fixture");
+    const query = { sources: [source], page: 1 };
+    expect(
+      list(f.file, "owner", query, auth, true, 10, true, false),
+    ).toMatchObject({
+      state: "listed",
+      total: 1,
+      definitions: [{ id: single.goalId }],
+    });
+    const listed = list(f.file, "owner", query, auth, true, 1, false, true);
+    expect(listed).toMatchObject({ state: "listed", total: 2 });
+    expect(
+      listed.state === "listed" ? listed.definitions.map((d) => d.id) : [],
+    ).toEqual(expect.arrayContaining([named.goalId, single.goalId]));
+    expect(
+      list(
+        f.file,
+        "owner",
+        query,
+        { authorizeRead: () => true },
+        true,
+        10,
+        false,
+        true,
+      ),
+    ).toMatchObject({ state: "invalid" });
+    const input = {
+      goalId: named.goalId,
+      expectedDefinitionVersion: 1,
+      expectedScheduleVersion: 0,
+      mode: "daily",
+      confirmedByUser: true,
+    };
+    expect(
+      configure(f.file, "owner", input, auth, "production-group"),
+    ).toMatchObject({ state: "not-visible" });
+  } finally {
+    f.close();
+  }
+});
+
+test("named production schedule binds the exact reference with distinct scope and revokes each disabled type", () => {
+  const f = fixture();
+  try {
+    const auth = { sessionDigest: f.sessions.get("owner")! },
+      film = f.draft.targets[0]!,
+      episode = f.draft.targets[1]!;
+    if (episode.target.kind !== "episode") throw Error("fixture");
+    const c = create(
+      f.file,
+      "owner",
+      {
+        ...f.draft,
+        targets: [film],
+        group: {
+          kind: "radarr-collection",
+          source: film.source,
+          collectionId: 3,
+          tmdbId: 777,
+        },
+      },
+      auth,
+    );
+    const s = create(
+      f.file,
+      "owner",
+      {
+        ...f.draft,
+        targets: [episode],
+        group: {
+          kind: "sonarr-series",
+          source: episode.source,
+          seriesId: episode.target.seriesId,
+          tvdbId: 401,
+        },
+      },
+      auth,
+    );
+    if (c.state !== "created" || s.state !== "created") throw Error("fixture");
+    const q = (goalId: string) => ({
+      goalId,
+      expectedDefinitionVersion: 1,
+      expectedScheduleVersion: 0,
+      mode: "daily",
+      confirmedByUser: true,
+    });
+    const films = {
+        kind: "production-named" as const,
+        explicitGroups: false,
+        films: true,
+        series: false,
+      },
+      both = { ...films, series: true };
+    expect(
+      configure(f.file, "owner", q(c.goalId), auth, "production-group"),
+    ).toMatchObject({ state: "not-visible" });
+    expect(configure(f.file, "owner", q(s.goalId), auth, films)).toMatchObject({
+      state: "not-visible",
+    });
+    expect(configure(f.file, "owner", q(c.goalId), auth, films)).toMatchObject({
+      state: "configured",
+    });
+    expect(configure(f.file, "owner", q(s.goalId), auth, both)).toMatchObject({
+      state: "configured",
+    });
+    expect(
+      f.db
+        .prepare(
+          "SELECT reference_kind,selection_digest FROM library_production_quality_goal_named_consents WHERE goal_id=?",
+        )
+        .get(c.goalId),
+    ).toMatchObject({
+      reference_kind: "radarr-collection",
+      selection_digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+    });
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_group_consents",
+        )
+        .get()?.n,
+    ).toBe(0);
+    due(f, c.goalId);
+    const current = claim(f.file, films);
+    if (current.state !== "claimed") throw Error(JSON.stringify(current));
+    expect(preflight(f.file, current.claim, films)).toMatchObject({
+      state: "authorized",
+    });
+    expect(preflight(f.file, current.claim, "production-group")).toMatchObject({
+      state: "not-visible",
+    });
+    f.db
+      .prepare(
+        "UPDATE library_quality_goal_groups SET provider_id=778 WHERE goal_id=?",
+      )
+      .run(c.goalId);
+    expect(preflight(f.file, current.claim, films)).toMatchObject({
+      state: "not-visible",
+    });
+    expect(claim(f.file, films)).toMatchObject({ state: "suspended" });
+    // The series consent survives operator disabling films and no group approval
+    // is promoted. Re-enabling film references alone cannot restore the old rule.
+    expect(revokeDisabledNamed(f.file, true, false)).toBe(true);
+    expect(
+      f.db
+        .prepare(
+          "SELECT reference_kind FROM library_production_quality_goal_named_consents",
+        )
+        .all(),
+    ).toMatchObject([{ reference_kind: "sonarr-series" }]);
+    expect(claim(f.file, both)).toMatchObject({ state: "idle" });
+    expect(revokeDisabledNamed(f.file, false, false)).toBe(true);
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM library_production_quality_goal_named_consents",
+        )
+        .get()?.n,
+    ).toBe(0);
+    expect(
+      f.db
+        .prepare(
+          "SELECT status FROM library_quality_goal_schedules WHERE goal_id=?",
+        )
+        .get(s.goalId)?.status,
+    ).toBe("suspended");
+    expect(claim(f.file, both)).toMatchObject({ state: "idle" });
   } finally {
     f.close();
   }

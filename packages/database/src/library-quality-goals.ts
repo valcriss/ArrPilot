@@ -1182,9 +1182,22 @@ export function listLibraryQualityGoalsUnderLease(
   auth: unknown,
   singleFilmOnly = false,
   maxExplicitFilmTargets = 1,
+  includeNamedSeries = false,
+  includeNamedFilms = false,
+  includeNamedSeriesAggregates = false,
 ): LibraryQualityGoalListedResult {
   if (
     !int(maxExplicitFilmTargets, 1, 10) ||
+    typeof includeNamedSeries !== "boolean" ||
+    typeof includeNamedFilms !== "boolean" ||
+    typeof includeNamedSeriesAggregates !== "boolean" ||
+    (includeNamedSeriesAggregates && !includeNamedSeries) ||
+    ((includeNamedSeries ||
+      includeNamedFilms ||
+      includeNamedSeriesAggregates) &&
+      (!singleFilmOnly ||
+        !validAuthorization(auth) ||
+        !("sessionDigest" in auth))) ||
     !validActor(actor) ||
     (!validAuthorization(auth) &&
       !isReadAuthorization(auth) &&
@@ -1270,6 +1283,21 @@ export function listLibraryQualityGoalsUnderLease(
         if (custom) continue;
         return unavailable;
       }
+      const filmRef =
+        value.group?.reference.kind === "radarr-collection" ||
+        value.group?.reference.kind === "radarr-instance" ||
+        value.group?.reference.kind === "radarr-personal-list"
+          ? value.group.reference
+          : null;
+      const seriesRef =
+        value.group?.reference.kind === "sonarr-series"
+          ? value.group.reference
+          : null;
+      const seriesAggregateRef =
+        value.group?.reference.kind === "sonarr-instance" ||
+        value.group?.reference.kind === "sonarr-personal-list"
+          ? value.group.reference
+          : null;
       if (
         (!singleFilmOnly ||
           (!value.group &&
@@ -1289,7 +1317,47 @@ export function listLibraryQualityGoalsUnderLease(
               value.targets.map((t) =>
                 t.target.kind === "film" ? t.target.tmdbId : 0,
               ),
-            ).size === value.targets.length)) &&
+            ).size === value.targets.length) ||
+          (includeNamedSeries &&
+            !custom &&
+            ["administrator", "user"].includes(String(role.key)) &&
+            sources.size === 1 &&
+            seriesRef &&
+            value.targets.length >= 1 &&
+            value.targets.length <= 25 &&
+            value.targets.every(
+              (t) =>
+                t.target.kind === "episode" &&
+                t.source === seriesRef.source &&
+                t.target.seriesId === seriesRef.seriesId,
+            )) ||
+          (includeNamedSeriesAggregates &&
+            !custom &&
+            ["administrator", "user"].includes(String(role.key)) &&
+            sources.size === 1 &&
+            seriesAggregateRef &&
+            value.targets.length >= 1 &&
+            value.targets.length <= 25 &&
+            value.targets.every(
+              (t) =>
+                t.target.kind === "episode" &&
+                t.source === seriesAggregateRef.source &&
+                seriesAggregateRef.series?.some(
+                  (row) =>
+                    row.seriesId ===
+                    (t.target.kind === "episode" ? t.target.seriesId : 0),
+                ),
+            )) ||
+          (includeNamedFilms &&
+            !custom &&
+            ["administrator", "user"].includes(String(role.key)) &&
+            sources.size === 1 &&
+            filmRef &&
+            value.targets.length >= 1 &&
+            value.targets.length <= 25 &&
+            value.targets.every(
+              (t) => t.target.kind === "film" && t.source === filmRef.source,
+            ))) &&
         checked(value)
       )
         visible.push(value);
@@ -1647,7 +1715,44 @@ function scheduleRead<T>(
     db?.close();
   }
 }
-type GoalScheduleRealm = "local" | "production" | "production-group";
+type NamedGoalScheduleRealm = Readonly<{
+  kind: "production-named";
+  explicitGroups: boolean;
+  series: boolean;
+  films: boolean;
+  aggregates?: boolean;
+}>;
+type GoalScheduleRealm =
+  "local" | "production" | "production-group" | NamedGoalScheduleRealm;
+type NamedScheduleKind =
+  | "sonarr-series"
+  | "radarr-collection"
+  | "radarr-instance"
+  | "radarr-personal-list"
+  | "sonarr-instance"
+  | "sonarr-personal-list";
+const aggregateScheduleKind = (kind: unknown) =>
+  kind === "sonarr-instance" || kind === "sonarr-personal-list";
+const explicitGroupsAllowed = (realm: GoalScheduleRealm) =>
+  realm === "production-group" ||
+  (typeof realm === "object" && realm.explicitGroups === true);
+function namedScheduleKindAllowed(
+  realm: GoalScheduleRealm,
+  kind: unknown,
+): kind is NamedScheduleKind {
+  return (
+    typeof realm === "object" &&
+    realm.kind === "production-named" &&
+    (kind === "sonarr-series"
+      ? realm.series === true
+      : aggregateScheduleKind(kind)
+        ? realm.series === true && realm.aggregates === true
+        : (kind === "radarr-collection" ||
+            kind === "radarr-instance" ||
+            kind === "radarr-personal-list") &&
+          realm.films === true)
+  );
+}
 const productionRealm = (realm: GoalScheduleRealm) => realm !== "local";
 function productionGoalConsent(db: DatabaseSync, goalId: string) {
   return db
@@ -1663,6 +1768,20 @@ function productionGroupGoalConsent(db: DatabaseSync, goalId: string) {
     )
     .get(goalId);
 }
+function productionNamedGoalConsent(db: DatabaseSync, goalId: string) {
+  return db
+    .prepare(
+      "SELECT reference_kind,selection_digest FROM library_production_quality_goal_named_consents WHERE goal_id=?",
+    )
+    .get(goalId);
+}
+function productionAggregateGoalConsent(db: DatabaseSync, goalId: string) {
+  return db
+    .prepare(
+      "SELECT reference_kind,selection_digest FROM library_production_quality_goal_aggregate_consents WHERE goal_id=?",
+    )
+    .get(goalId);
+}
 function explicitProductionFilmSelection(
   d: LibraryQualityGoalDefinition,
   realm: GoalScheduleRealm,
@@ -1670,7 +1789,7 @@ function explicitProductionFilmSelection(
   if (
     d.group ||
     d.targets.length < 1 ||
-    d.targets.length > (realm === "production-group" ? 10 : 1)
+    d.targets.length > (explicitGroupsAllowed(realm) ? 10 : 1)
   )
     return false;
   const native = new Set<number>(),
@@ -1687,6 +1806,62 @@ function explicitProductionFilmSelection(
     canonical.add(t.target.tmdbId);
     return true;
   });
+}
+function productionNamedSelection(
+  d: LibraryQualityGoalDefinition,
+  realm: GoalScheduleRealm,
+  requireReviewed = true,
+): NamedScheduleKind | null {
+  const ref = d.group?.reference;
+  if (
+    !ref ||
+    ref.kind === "mixed-personal-list" ||
+    !namedScheduleKindAllowed(realm, ref.kind) ||
+    (requireReviewed && d.group?.state !== "reviewed") ||
+    d.targets.length < 1 ||
+    d.targets.length > 25
+  )
+    return null;
+  const ids = new Set<number>(),
+    positions = new Set<string>();
+  for (const row of d.targets) {
+    const t = row.target;
+    if (row.source !== ref.source) return null;
+    if (
+      ref.kind === "sonarr-series" ||
+      ref.kind === "sonarr-instance" ||
+      ref.kind === "sonarr-personal-list"
+    ) {
+      if (
+        t.kind !== "episode" ||
+        !(ref.kind === "sonarr-series"
+          ? t.seriesId === ref.seriesId
+          : ref.series.some(
+              (s) => s.seriesId === (t.kind === "episode" ? t.seriesId : 0),
+            )) ||
+        ids.has(t.episodeId) ||
+        positions.has(`${t.seriesId}:${t.seasonNumber}:${t.episodeNumber}`)
+      )
+        return null;
+      ids.add(t.episodeId);
+      positions.add(`${t.seriesId}:${t.seasonNumber}:${t.episodeNumber}`);
+    } else {
+      if (
+        t.kind !== "film" ||
+        ids.has(t.movieId) ||
+        positions.has(String(t.tmdbId))
+      )
+        return null;
+      ids.add(t.movieId);
+      positions.add(String(t.tmdbId));
+    }
+  }
+  return ref.kind;
+}
+function namedSelectionDigest(d: LibraryQualityGoalDefinition) {
+  return createHash("sha256")
+    .update(JSON.stringify([d.group?.reference, selectionDigest(d)]))
+    .digest("hex");
 }
 function selectionDigest(d: LibraryQualityGoalDefinition) {
   return createHash("sha256")
@@ -1719,17 +1894,55 @@ export function revokeDisabledProductionGoalGroupsUnderLease(
     }) === true
   );
 }
+export function revokeDisabledProductionNamedGoalSchedulesUnderLease(
+  canonical: string,
+  series = false,
+  films = false,
+  aggregates = false,
+) {
+  return (
+    scheduleTx(canonical, (db) => {
+      const selection =
+        "SELECT goal_id FROM library_production_quality_goal_named_consents WHERE (reference_kind='sonarr-series' AND ?=0) OR (reference_kind<>'sonarr-series' AND ?=0)";
+      db.prepare(
+        "UPDATE library_quality_goal_schedules SET status='suspended',reason='authority-changed',version=min(2147483647,version+1),next_due_at_ms=NULL,claim_id=NULL,claimed_at_ms=NULL WHERE status='enabled' AND goal_id IN (" +
+          selection +
+          ")",
+      ).run(series ? 1 : 0, films ? 1 : 0);
+      db.prepare(
+        "DELETE FROM library_production_quality_goal_named_consents WHERE goal_id IN (" +
+          selection +
+          ")",
+      ).run(series ? 1 : 0, films ? 1 : 0);
+      if (!series || !aggregates) {
+        db.exec(
+          "UPDATE library_quality_goal_schedules SET status='suspended',reason='authority-changed',version=min(2147483647,version+1),next_due_at_ms=NULL,claim_id=NULL,claimed_at_ms=NULL WHERE status='enabled' AND goal_id IN (SELECT goal_id FROM library_production_quality_goal_aggregate_consents)",
+        );
+        db.exec(
+          "DELETE FROM library_production_quality_goal_aggregate_consents",
+        );
+      }
+      return true as const;
+    }) === true
+  );
+}
 function goalRealmMatches(
   db: DatabaseSync,
   goalId: string,
   realm: GoalScheduleRealm,
 ) {
   const consent = productionGoalConsent(db, goalId);
-  return productionRealm(realm)
-    ? !!consent &&
-        (realm === "production-group" ||
-          !productionGroupGoalConsent(db, goalId))
-    : !consent;
+  if (!productionRealm(realm)) return !consent;
+  if (!consent) return false;
+  const group = productionGroupGoalConsent(db, goalId),
+    named = productionNamedGoalConsent(db, goalId),
+    aggregate = productionAggregateGoalConsent(db, goalId);
+  if ([group, named, aggregate].filter(Boolean).length > 1) return false;
+  return (
+    (!group || explicitGroupsAllowed(realm)) &&
+    (!named || namedScheduleKindAllowed(realm, named.reference_kind)) &&
+    (!aggregate || namedScheduleKindAllowed(realm, aggregate.reference_kind))
+  );
 }
 /** Single-film production schedule approval excludes historical groups and
  * binds role assignment, exact confirmed MFA factor and source grant epoch. */
@@ -1740,7 +1953,9 @@ function productionGoalAuthority(
   realm: GoalScheduleRealm,
 ) {
   const target = d.targets[0];
-  if (!target || !explicitProductionFilmSelection(d, realm)) return null;
+  const namedKind = productionNamedSelection(d, realm);
+  if (!target || (!namedKind && !explicitProductionFilmSelection(d, realm)))
+    return null;
   const row = db
     .prepare(
       `SELECT ar.revision,f.id AS factor_id,f.confirmed_at_ms,gr.revision AS grant_revision,c.base_url
@@ -1768,7 +1983,10 @@ function productionGoalAuthority(
         factorId: row.factor_id,
         factorAt: row.confirmed_at_ms,
         grantRevision: row.grant_revision,
-        groupDigest: d.targets.length > 1 ? selectionDigest(d) : null,
+        groupDigest:
+          !namedKind && d.targets.length > 1 ? selectionDigest(d) : null,
+        namedKind,
+        namedDigest: namedKind ? namedSelectionDigest(d) : null,
       }
     : null;
 }
@@ -1813,7 +2031,11 @@ function scheduleOwner(
   if (productionRealm(realm)) {
     const authority = productionGoalAuthority(db, owner, d, realm),
       consent = productionGoalConsent(db, row.goalId),
-      group = productionGroupGoalConsent(db, row.goalId);
+      group = productionGroupGoalConsent(db, row.goalId),
+      named = productionNamedGoalConsent(db, row.goalId),
+      aggregate = productionAggregateGoalConsent(db, row.goalId);
+    const aggregateKind = aggregateScheduleKind(authority?.namedKind);
+    const actualNamed = aggregateKind ? aggregate : named;
     if (
       !authority ||
       !consent ||
@@ -1825,7 +2047,13 @@ function scheduleOwner(
       consent.source_grant_revision !== authority.grantRevision ||
       (authority.groupDigest === null
         ? !!group
-        : group?.selection_digest !== authority.groupDigest)
+        : group?.selection_digest !== authority.groupDigest) ||
+      (aggregateKind ? !!named : !!aggregate) ||
+      (authority.namedDigest === null
+        ? !!actualNamed
+        : !actualNamed ||
+          actualNamed.selection_digest !== authority.namedDigest ||
+          actualNamed.reference_kind !== authority.namedKind)
     )
       return null;
   }
@@ -2012,6 +2240,31 @@ export function configureLibraryQualityGoalScheduleUnderLease(
             db.prepare(
               "DELETE FROM library_production_quality_goal_group_consents WHERE goal_id=?",
             ).run(goalId);
+          const aggregateKind = aggregateScheduleKind(authority.namedKind);
+          if (
+            authority.namedDigest !== null &&
+            authority.namedKind &&
+            aggregateKind
+          )
+            db.prepare(
+              "INSERT INTO library_production_quality_goal_aggregate_consents VALUES(?,?,?) ON CONFLICT(goal_id) DO UPDATE SET reference_kind=excluded.reference_kind,selection_digest=excluded.selection_digest",
+            ).run(goalId, authority.namedKind, authority.namedDigest);
+          else
+            db.prepare(
+              "DELETE FROM library_production_quality_goal_aggregate_consents WHERE goal_id=?",
+            ).run(goalId);
+          if (
+            authority.namedDigest !== null &&
+            authority.namedKind &&
+            !aggregateKind
+          ) {
+            db.prepare(
+              "INSERT INTO library_production_quality_goal_named_consents VALUES(?,?,?) ON CONFLICT(goal_id) DO UPDATE SET reference_kind=excluded.reference_kind,selection_digest=excluded.selection_digest",
+            ).run(goalId, authority.namedKind, authority.namedDigest);
+          } else
+            db.prepare(
+              "DELETE FROM library_production_quality_goal_named_consents WHERE goal_id=?",
+            ).run(goalId);
         }
       }
       const row = scheduleFor(db, goalId);
@@ -2080,6 +2333,12 @@ export function readLibraryQualityGoalScheduleUnderLease(
         }
       } else return denied;
       const row = scheduleFor(db, id);
+      const namedKind = productionNamedSelection(d, realm, false);
+      const namedConsent = productionRealm(realm)
+        ? aggregateScheduleKind(namedKind)
+          ? productionAggregateGoalConsent(db, id)
+          : productionNamedGoalConsent(db, id)
+        : null;
       // Preserve CAS version so an owner can explicitly configure a legacy
       // schedule, but never present it as enabled in a different realm.
       return {
@@ -2087,9 +2346,13 @@ export function readLibraryQualityGoalScheduleUnderLease(
         schedule: row
           ? goalRealmMatches(db, id, realm) &&
             (!productionRealm(realm) ||
-              d.targets.length === 1 ||
-              productionGroupGoalConsent(db, id)?.selection_digest ===
-                selectionDigest(d))
+              (namedKind
+                ? namedConsent?.reference_kind === namedKind &&
+                  namedConsent.selection_digest === namedSelectionDigest(d)
+                : !d.group &&
+                  (d.targets.length === 1 ||
+                    productionGroupGoalConsent(db, id)?.selection_digest ===
+                      selectionDigest(d))))
             ? showSchedule(row)
             : {
                 ...showSchedule(row),
@@ -2447,7 +2710,13 @@ function visibleNoticeGoal(
   if (
     !d ||
     (productionRealm(realm) &&
-      (!explicitProductionFilmSelection(d, realm) ||
+      ((!explicitProductionFilmSelection(d, realm) &&
+        !(
+          productionNamedSelection(d, realm, false) &&
+          !custom &&
+          validAuthorization(auth) &&
+          "sessionDigest" in auth
+        )) ||
         (custom && d.targets.length > 1))) ||
     !d.targets.every(
       (t) =>

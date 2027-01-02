@@ -1127,6 +1127,11 @@ export function createActiveArrConnections(
     qualityGoalSchedulerAvailable?: () => boolean;
     productionSingleFilmGoals?: boolean;
     productionMultiFilmGoals?: boolean;
+    productionSeriesAggregateGoalSchedules?: boolean;
+    productionSeriesAggregateGoals?: boolean;
+    productionSeriesGoals?: boolean;
+    productionNamedFilmGoals?: boolean;
+    productionNamedGoalSchedules?: boolean;
     productionMultiFilmGoalSchedules?: boolean;
     productionStoredObservationProof?: boolean;
     productionMetadataReviews?: boolean;

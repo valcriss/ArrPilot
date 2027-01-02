@@ -173,6 +173,11 @@ type Permission = Readonly<{
   customRead?: Parameters<Store["readPrivateArrDraftBinding"]>[5];
   productionCommandAuthority?: NativeCommandAuthority;
   productionGroupGoals?: true;
+  productionSeriesAggregateGoalSchedules?: true;
+  productionSeriesAggregateGoals?: true;
+  productionSeriesGoals?: true;
+  productionNamedFilmGoals?: true;
+  productionNamedGoalSchedules?: true;
   signal: AbortSignal;
   selectionScope?: string;
   includeLibraryMetadata?: true;

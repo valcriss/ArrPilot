@@ -63,6 +63,61 @@ export const qualityGoalGroupReference = z.discriminatedUnion("kind", [
   }),
 ]);
 type Reference = z.infer<typeof qualityGoalGroupReference>;
+/** A named series has a bounded, exact episode denominator, never a partial
+ * selection or an aggregate over other series or instances. */
+export function isProductionSonarrSeriesSelection(
+  reference: unknown,
+  targets: unknown,
+): boolean {
+  const ref = qualityGoalGroupReference.safeParse(reference);
+  if (!ref.success || ref.data.kind !== "sonarr-series") return false;
+  return projectQualityGoalGroup(ref.data, targets).state === "observed";
+}
+export type ProductionSonarrAggregateReference = Extract<
+  Reference,
+  { kind: "sonarr-instance" | "sonarr-personal-list" }
+>;
+export function isProductionSonarrAggregateReference(
+  ref: Reference,
+): ref is ProductionSonarrAggregateReference {
+  return ref.kind === "sonarr-instance" || ref.kind === "sonarr-personal-list";
+}
+export function isProductionSonarrAggregateSelection(
+  reference: unknown,
+  targets: unknown,
+): boolean {
+  const ref = qualityGoalGroupReference.safeParse(reference);
+  return (
+    ref.success &&
+    isProductionSonarrAggregateReference(ref.data) &&
+    confirmedQualityGoalGroupReference(ref.data) &&
+    projectQualityGoalGroup(ref.data, targets).state === "observed"
+  );
+}
+export type ProductionRadarrNamedReference = Extract<
+  Reference,
+  { kind: "radarr-collection" | "radarr-instance" | "radarr-personal-list" }
+>;
+export function isProductionRadarrNamedReference(
+  ref: Reference,
+): ref is ProductionRadarrNamedReference {
+  return (
+    ref.kind === "radarr-collection" ||
+    ref.kind === "radarr-instance" ||
+    ref.kind === "radarr-personal-list"
+  );
+}
+export function isProductionRadarrNamedSelection(
+  reference: unknown,
+  targets: unknown,
+): boolean {
+  const ref = qualityGoalGroupReference.safeParse(reference);
+  return (
+    ref.success &&
+    isProductionRadarrNamedReference(ref.data) &&
+    projectQualityGoalGroup(ref.data, targets).state === "observed"
+  );
+}
 export type SingleQualityGoalGroupReference = Exclude<
   Reference,
   { kind: "mixed-personal-list" }

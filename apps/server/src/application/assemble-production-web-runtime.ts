@@ -1,3 +1,7 @@
+import {
+  isProductionRadarrNamedReference,
+  isProductionSonarrAggregateReference,
+} from "./private-quality-goal-group.js";
 import { createLocalMetricsReader } from "./local-metrics.js";
 import {
   createLiveBackupMonitor,
@@ -145,9 +149,26 @@ export async function assembleProductionWebRuntime(
     }
   }
   const acquired =
-    config.qualityGoalGroupSchedulerEnabled === true
-      ? await acquireStartupDatabase(admission.databaseFile, "production", true)
-      : await acquireStartupDatabase(admission.databaseFile, "production");
+    config.qualityGoalNamedSchedulerEnabled === true
+      ? await acquireStartupDatabase(
+          admission.databaseFile,
+          "production",
+          config.qualityGoalGroupSchedulerEnabled === true,
+          {
+            series: config.qualityGoalSeriesEnabled === true,
+            films: config.qualityGoalFilmReferencesEnabled === true,
+            ...(config.qualityGoalSeriesAggregateSchedulerEnabled === true
+              ? { aggregates: true }
+              : {}),
+          },
+        )
+      : config.qualityGoalGroupSchedulerEnabled === true
+        ? await acquireStartupDatabase(
+            admission.databaseFile,
+            "production",
+            true,
+          )
+        : await acquireStartupDatabase(admission.databaseFile, "production");
   if (acquired.status !== "verified")
     throw new Error("Production Web database unavailable");
   const lease = acquired;
@@ -378,6 +399,15 @@ export async function assembleProductionWebRuntime(
             productionPlainHttpRead: true,
             productionSingleFilmGoals: true,
             productionMultiFilmGoals: config.qualityGoalGroupsEnabled === true,
+            productionSeriesGoals: config.qualityGoalSeriesEnabled === true,
+            productionSeriesAggregateGoals:
+              config.qualityGoalSeriesAggregatesEnabled === true,
+            productionSeriesAggregateGoalSchedules:
+              config.qualityGoalSeriesAggregateSchedulerEnabled === true,
+            productionNamedFilmGoals:
+              config.qualityGoalFilmReferencesEnabled === true,
+            productionNamedGoalSchedules:
+              config.qualityGoalNamedSchedulerEnabled === true,
             productionMultiFilmGoalSchedules:
               config.qualityGoalGroupSchedulerEnabled === true,
             productionStoredObservationProof: true,
@@ -474,6 +504,9 @@ export async function assembleProductionWebRuntime(
                 input,
                 (id) => pins.find(id) !== null,
                 config.qualityGoalGroupsEnabled === true,
+                config.qualityGoalSeriesEnabled === true,
+                config.qualityGoalFilmReferencesEnabled === true,
+                config.qualityGoalSeriesAggregatesEnabled === true,
               )
             )
               return { state: "not-approved" } as const;
@@ -490,6 +523,32 @@ export async function assembleProductionWebRuntime(
                 !(await permission.stillSignedIn())
               )
                 return { state: "denied" } as const;
+              const namedGoalReference =
+                input.action === "quality-goal-preview-group"
+                  ? input.query
+                  : input.action === "quality-goal-create"
+                    ? input.query.group
+                    : undefined;
+              if (namedGoalReference) {
+                const pin =
+                  (namedGoalReference.kind === "sonarr-series" &&
+                    config.qualityGoalSeriesEnabled) ||
+                  (isProductionSonarrAggregateReference(namedGoalReference) &&
+                    config.qualityGoalSeriesAggregatesEnabled &&
+                    config.qualityGoalSeriesEnabled) ||
+                  (isProductionRadarrNamedReference(namedGoalReference) &&
+                    config.qualityGoalFilmReferencesEnabled)
+                    ? pins.find(namedGoalReference.source)
+                    : null;
+                if (
+                  identity.kind !== "builtin" ||
+                  !["administrator", "user"].includes(identity.roleKey) ||
+                  !pin ||
+                  pin.allowPlainHttp === true ||
+                  !pin.baseUrl.startsWith("https://")
+                )
+                  return { state: "denied" } as const;
+              }
               const nativeAddition = classifyProductionNativeAddition(input);
               const nativeMonitoring =
                 classifyProductionNativeMonitoring(input);
@@ -516,6 +575,26 @@ export async function assembleProductionWebRuntime(
                   ...permission,
                   ...(config.qualityGoalGroupSchedulerEnabled === true
                     ? { productionGroupGoals: true as const }
+                    : {}),
+                  ...(config.qualityGoalNamedSchedulerEnabled === true
+                    ? {
+                        productionNamedGoalSchedules: true as const,
+                        ...(config.qualityGoalSeriesAggregateSchedulerEnabled ===
+                          true &&
+                        config.qualityGoalSeriesAggregatesEnabled === true
+                          ? {
+                              productionSeriesAggregateGoals: true as const,
+                              productionSeriesAggregateGoalSchedules:
+                                true as const,
+                            }
+                          : {}),
+                        ...(config.qualityGoalSeriesEnabled === true
+                          ? { productionSeriesGoals: true as const }
+                          : {}),
+                        ...(config.qualityGoalFilmReferencesEnabled === true
+                          ? { productionNamedFilmGoals: true as const }
+                          : {}),
+                      }
                     : {}),
                 });
               }
@@ -653,6 +732,18 @@ export async function assembleProductionWebRuntime(
                     ...(config.qualityGoalGroupsEnabled === true &&
                     ["administrator", "user"].includes(identity.roleKey)
                       ? { productionGroupGoals: true as const }
+                      : {}),
+                    ...(config.qualityGoalSeriesEnabled === true &&
+                    ["administrator", "user"].includes(identity.roleKey)
+                      ? { productionSeriesGoals: true as const }
+                      : {}),
+                    ...(config.qualityGoalSeriesAggregatesEnabled === true &&
+                    ["administrator", "user"].includes(identity.roleKey)
+                      ? { productionSeriesAggregateGoals: true as const }
+                      : {}),
+                    ...(config.qualityGoalFilmReferencesEnabled === true &&
+                    ["administrator", "user"].includes(identity.roleKey)
+                      ? { productionNamedFilmGoals: true as const }
                       : {}),
                   }),
                 );
@@ -1190,6 +1281,9 @@ export async function assembleProductionWebRuntime(
       productionScheduler: config.schedulerEnabled === true,
       productionQualityGoalScheduler:
         config.qualityGoalSchedulerEnabled === true,
+      productionQualityGoalSeries: config.qualityGoalSeriesEnabled === true,
+      productionQualityGoalFilmReferences:
+        config.qualityGoalFilmReferencesEnabled === true,
       productionNativeReleaseGrab: config.nativeReleaseGrabEnabled === true,
       async readBusinessCapabilities(actor, digest) {
         const identity = await lease.readWebBusinessRoleProof(actor, digest);
@@ -1207,6 +1301,11 @@ export async function assembleProductionWebRuntime(
               config.qualityGoalSchedulerEnabled === true,
               config.qualityGoalGroupsEnabled === true,
               config.qualityGoalGroupSchedulerEnabled === true,
+              config.qualityGoalSeriesEnabled === true,
+              config.qualityGoalFilmReferencesEnabled === true,
+              config.qualityGoalNamedSchedulerEnabled === true,
+              config.qualityGoalSeriesAggregatesEnabled === true,
+              config.qualityGoalSeriesAggregateSchedulerEnabled === true,
             )
           : null;
       },

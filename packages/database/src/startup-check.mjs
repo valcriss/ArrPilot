@@ -67,14 +67,40 @@ export async function acquireStartupDatabase(
   databasePath,
   schedulerRealm = "local",
   groupGoalSchedules = false,
+  namedGoalSchedules = undefined,
 ) {
   if (
     (schedulerRealm !== "local" && schedulerRealm !== "production") ||
     typeof groupGoalSchedules !== "boolean" ||
-    (groupGoalSchedules && schedulerRealm !== "production")
+    (groupGoalSchedules && schedulerRealm !== "production") ||
+    (namedGoalSchedules !== undefined &&
+      (schedulerRealm !== "production" ||
+        !namedGoalSchedules ||
+        typeof namedGoalSchedules !== "object" ||
+        ![2, 3].includes(Object.keys(namedGoalSchedules).length) ||
+        Object.keys(namedGoalSchedules).some(
+          (k) => !["series", "films", "aggregates"].includes(k),
+        ) ||
+        (namedGoalSchedules.aggregates !== undefined &&
+          typeof namedGoalSchedules.aggregates !== "boolean") ||
+        (namedGoalSchedules.aggregates === true &&
+          namedGoalSchedules.series !== true) ||
+        typeof namedGoalSchedules.series !== "boolean" ||
+        typeof namedGoalSchedules.films !== "boolean" ||
+        (!namedGoalSchedules.series && !namedGoalSchedules.films)))
   )
     return { status: "blocked", code: "DATABASE_SCHEMA_UNVERIFIED" };
-  const qualityRealm = groupGoalSchedules ? "production-group" : schedulerRealm;
+  const qualityRealm = namedGoalSchedules
+    ? {
+        kind: "production-named",
+        explicitGroups: groupGoalSchedules,
+        series: namedGoalSchedules.series,
+        films: namedGoalSchedules.films,
+        aggregates: namedGoalSchedules.aggregates === true,
+      }
+    : groupGoalSchedules
+      ? "production-group"
+      : schedulerRealm;
   let lease;
   try {
     lease = await acquireDatabaseMaintenance(databasePath);
@@ -119,6 +145,19 @@ export async function acquireStartupDatabase(
       const { recoverNotificationDeliveriesUnderLease } =
         await import("./local-notification-delivery.js");
       recoverNotificationDeliveriesUnderLease(lease.database);
+      if (schedulerRealm === "production") {
+        const { revokeDisabledProductionNamedGoalSchedulesUnderLease } =
+          await import("./library-quality-goals.js");
+        if (
+          !revokeDisabledProductionNamedGoalSchedulesUnderLease(
+            lease.database,
+            namedGoalSchedules?.series === true,
+            namedGoalSchedules?.films === true,
+            namedGoalSchedules?.aggregates === true,
+          )
+        )
+          throw Error("NAMED_GOAL_REVOCATION_FAILED");
+      }
       if (schedulerRealm === "production" && !groupGoalSchedules) {
         const { revokeDisabledProductionGoalGroupsUnderLease } =
           await import("./library-quality-goals.js");
@@ -938,6 +977,9 @@ export async function acquireStartupDatabase(
         authorization,
         singleFilmOnly,
         maxExplicitFilmTargets,
+        includeNamedSeries,
+        includeNamedFilms,
+        includeNamedSeriesAggregates,
       ) =>
         runQualityGoal(authorization, async (captured) => {
           const { listLibraryQualityGoalsUnderLease } =
@@ -949,6 +991,9 @@ export async function acquireStartupDatabase(
             captured,
             singleFilmOnly,
             maxExplicitFilmTargets,
+            includeNamedSeries,
+            includeNamedFilms,
+            includeNamedSeriesAggregates,
           );
         }),
       manageLibraryQualityGoal: (actor, input, authorization) =>

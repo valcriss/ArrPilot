@@ -1658,6 +1658,8 @@ model LibraryProductionQualityGoalConsent {
   schedule LibraryQualityGoalSchedule @relation(fields:[goalId],references:[goalId],onDelete:Cascade,onUpdate:Restrict)
 
   groupConsent LibraryProductionQualityGoalGroupConsent?
+  namedConsent LibraryProductionQualityGoalNamedConsent?
+  aggregateConsent LibraryProductionQualityGoalAggregateConsent?
 
   @@map("library_production_quality_goal_consents")
 }
@@ -1667,6 +1669,22 @@ model LibraryProductionQualityGoalGroupConsent {
   selectionDigest String @map("selection_digest")
   consent LibraryProductionQualityGoalConsent @relation(fields:[goalId],references:[goalId],onDelete:Cascade,onUpdate:Restrict)
   @@map("library_production_quality_goal_group_consents")
+}
+
+model LibraryProductionQualityGoalNamedConsent {
+  goalId String @id @map("goal_id")
+  referenceKind String @map("reference_kind")
+  selectionDigest String @map("selection_digest")
+  consent LibraryProductionQualityGoalConsent @relation(fields:[goalId],references:[goalId],onDelete:Cascade,onUpdate:Restrict)
+  @@map("library_production_quality_goal_named_consents")
+}
+
+model LibraryProductionQualityGoalAggregateConsent {
+  goalId String @id @map("goal_id")
+  referenceKind String @map("reference_kind")
+  selectionDigest String @map("selection_digest")
+  consent LibraryProductionQualityGoalConsent @relation(fields:[goalId],references:[goalId],onDelete:Cascade,onUpdate:Restrict)
+  @@map("library_production_quality_goal_aggregate_consents")
 }
 
 model LibraryQualityGoalNoticePreference {

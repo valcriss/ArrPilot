@@ -487,6 +487,11 @@ export function acquireStartupDatabase(
   databasePath: string,
   schedulerRealm?: "local" | "production",
   groupGoalSchedules?: boolean,
+  namedGoalSchedules?: Readonly<{
+    series: boolean;
+    films: boolean;
+    aggregates?: boolean;
+  }>,
 ): Promise<
   | (VerifiedDatabase & {
       readonly release: () => Promise<void>;
@@ -741,6 +746,9 @@ export function acquireStartupDatabase(
         authorization: import("./library-quality-goals-types.js").LibraryQualityGoalReadAuthorization,
         singleFilmOnly?: boolean,
         maxExplicitFilmTargets?: number,
+        includeNamedSeries?: boolean,
+        includeNamedFilms?: boolean,
+        includeNamedSeriesAggregates?: boolean,
       ) => Promise<
         import("./library-quality-goals-types.js").LibraryQualityGoalListedResult
       >;

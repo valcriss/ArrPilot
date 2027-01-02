@@ -215,6 +215,18 @@ jobs:
               env -i PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULE_QUALIFICATION=1 \
               node --test apps/server/test/production-oauth-runtime.test.mjs
           ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")"
+      - name: Prove separately consented scheduled named references through Web and isolated Arr TLS
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          sudo -n unshare --net -- /bin/bash -euc '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" -eq 1
+            ip address add 192.168.249.17/32 dev lo
+            exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+              env -i PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 ARRPILOT_PRODUCTION_QUALITY_GOAL_NAMED_SCHEDULE_QUALIFICATION=1 \
+              node --test apps/server/test/production-oauth-runtime.test.mjs
+          ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")"
       - name: Verify the strictly fictional release group feed and descriptor fences
         run: node --test apps/server/test/native-release-group-feed.test.mjs
       - name: Prove separately consented exact release group through production OAuth and isolated Arr TLS

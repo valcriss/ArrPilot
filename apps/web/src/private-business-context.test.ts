@@ -157,3 +157,140 @@ test("scheduler capability is only valid for a configured native search administ
       parseBusinessContext({ ...context, capabilities: invalid }),
     ).toBeNull();
 });
+
+test("named series capability requires independent operator flag and editable goal context", () => {
+  const raw = {
+    ...context,
+    capabilities: {
+      ...capabilities,
+      goals: true,
+      goalsWrite: true,
+      qualityGoalSeries: true,
+    },
+  };
+  expect(parseBusinessContext(raw)).toMatchObject({
+    capabilities: { qualityGoalSeries: true },
+  });
+  expect(
+    parseBusinessContext({
+      ...raw,
+      capabilities: { ...raw.capabilities, goalsWrite: false },
+    }),
+  ).toBeNull();
+  expect(
+    parseBusinessContext({
+      ...raw,
+      capabilities: { ...raw.capabilities, qualityGoalSeries: false },
+    }),
+  ).toBeNull();
+});
+
+test("named Radarr reference capability requires the editable goal context", () => {
+  const raw = {
+    ...context,
+    capabilities: {
+      ...capabilities,
+      goals: true,
+      goalsWrite: true,
+      qualityGoalFilmReferences: true,
+    },
+  };
+  expect(parseBusinessContext(raw)).toMatchObject({
+    capabilities: { qualityGoalFilmReferences: true },
+  });
+  expect(
+    parseBusinessContext({
+      ...raw,
+      capabilities: { ...raw.capabilities, goalsWrite: false },
+    }),
+  ).toBeNull();
+  expect(
+    parseBusinessContext({
+      ...raw,
+      capabilities: { ...raw.capabilities, qualityGoalFilmReferences: false },
+    }),
+  ).toBeNull();
+});
+
+test("named schedule capability cannot leak without manual reference and independent scheduler capability", () => {
+  const raw = {
+    ...context,
+    capabilities: {
+      ...capabilities,
+      goals: true,
+      goalsWrite: true,
+      qualityGoalSeries: true,
+      qualityGoalScheduler: true,
+      qualityGoalNamedScheduler: true,
+    },
+  };
+  expect(parseBusinessContext(raw)).toMatchObject({
+    capabilities: { qualityGoalNamedScheduler: true },
+  });
+  const { qualityGoalSeries: _, ...withoutSeries } = raw.capabilities;
+  void _;
+  expect(
+    parseBusinessContext({ ...raw, capabilities: withoutSeries }),
+  ).toBeNull();
+  const { qualityGoalScheduler: skip, ...withoutScheduler } = raw.capabilities;
+  void skip;
+  expect(
+    parseBusinessContext({ ...raw, capabilities: withoutScheduler }),
+  ).toBeNull();
+});
+
+test("Sonarr aggregate hint is rejected without exact-series capability", () => {
+  const raw = {
+    ...context,
+    capabilities: {
+      ...capabilities,
+      goals: true,
+      goalsWrite: true,
+      qualityGoalSeries: true,
+      qualityGoalSeriesAggregates: true,
+    },
+  };
+  expect(parseBusinessContext(raw)).toMatchObject({
+    capabilities: { qualityGoalSeriesAggregates: true },
+  });
+  const { qualityGoalSeries: skip, ...rest } = raw.capabilities;
+  void skip;
+  expect(parseBusinessContext({ ...raw, capabilities: rest })).toBeNull();
+  expect(
+    parseBusinessContext({
+      ...raw,
+      capabilities: { ...raw.capabilities, qualityGoalSeriesAggregates: false },
+    }),
+  ).toBeNull();
+});
+
+test("aggregate schedule hint requires manual aggregate and named schedule capabilities", () => {
+  const raw = {
+    ...context,
+    capabilities: {
+      ...capabilities,
+      goals: true,
+      goalsWrite: true,
+      qualityGoalSeries: true,
+      qualityGoalSeriesAggregates: true,
+      qualityGoalScheduler: true,
+      qualityGoalNamedScheduler: true,
+      qualityGoalSeriesAggregateScheduler: true,
+    },
+  };
+  expect(parseBusinessContext(raw)).toMatchObject({
+    capabilities: { qualityGoalSeriesAggregateScheduler: true },
+  });
+  const { qualityGoalSeriesAggregates: skip, ...withoutAggregate } =
+    raw.capabilities;
+  void skip;
+  expect(
+    parseBusinessContext({ ...raw, capabilities: withoutAggregate }),
+  ).toBeNull();
+  const { qualityGoalNamedScheduler: skip2, ...withoutNamed } =
+    raw.capabilities;
+  void skip2;
+  expect(
+    parseBusinessContext({ ...raw, capabilities: withoutNamed }),
+  ).toBeNull();
+});

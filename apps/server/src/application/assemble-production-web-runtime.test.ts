@@ -1306,3 +1306,281 @@ test("selected group scheduler admits group realm only with separate declaration
     await runtime.close();
   }
 });
+
+test("production named series preview grants exact HTTPS built-in role only", async () => {
+  const source = "arr-11111111-1111-4111-8111-111111111111",
+    plain = "arr-22222222-2222-4222-8222-222222222222";
+  const values = {
+    ...env,
+    ARRPILOT_DATA_PATH: "/app/data",
+    ARRPILOT_BACKUP_PATH: "/app/backups",
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/private/approvals.json",
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES: "1",
+  };
+  mock.approval.mockResolvedValue({
+    find: (id: string) =>
+      id === source
+        ? { baseUrl: "https://fixture.invalid/" }
+        : id === plain
+          ? { baseUrl: "http://fixture.invalid/", allowPlainHttp: true }
+          : null,
+    admit: vi.fn(),
+  });
+  const action = vi.fn(async (...args: unknown[]) => {
+    void args;
+    return { state: "quality-goal", result: { state: "observed" } };
+  });
+  mock.active.mockReturnValue(action);
+  const runtime = await assembleProductionWebRuntime(values);
+  try {
+    const options = mock.routes.mock.calls[0]![0] as Parameters<
+      typeof createLocalWebLoginRoutes
+    >[0];
+    expect(options.productionQualityGoalSeries).toBe(true);
+    const permit = {
+      signal: new AbortController().signal,
+      stillSignedIn: async () => true,
+      selectionScope: "scope",
+    };
+    const input = {
+      action: "quality-goal-preview-group" as const,
+      query: {
+        kind: "sonarr-series" as const,
+        source,
+        seriesId: 7,
+        tvdbId: 42000,
+      },
+    };
+    lease.readWebBusinessRoleProof.mockResolvedValue({
+      kind: "builtin",
+      roleKey: "user",
+    });
+    expect(
+      await options.activeConnections!("owner", token, "scope", input, permit),
+    ).toMatchObject({ state: "quality-goal" });
+    expect(action.mock.calls[0]?.[4]).toMatchObject({
+      productionSeriesGoals: true,
+    });
+    expect(action.mock.calls[0]?.[4]).not.toHaveProperty(
+      "productionGroupGoals",
+    );
+    expect(
+      await options.activeConnections!(
+        "owner",
+        token,
+        "scope",
+        { ...input, query: { ...input.query, source: plain } },
+        permit,
+      ),
+    ).toEqual({ state: "denied" });
+    lease.readWebBusinessRoleProof.mockResolvedValue({
+      kind: "builtin",
+      roleKey: "observer",
+    });
+    expect(
+      await options.activeConnections!("owner", token, "scope", input, permit),
+    ).toEqual({ state: "denied" });
+    expect(action).toHaveBeenCalledOnce();
+  } finally {
+    await runtime.close();
+  }
+});
+
+test("production named Radarr reference preview preserves built-in HTTPS isolation and independent flags", async () => {
+  const source = "arr-11111111-1111-4111-8111-111111111111",
+    plain = "arr-22222222-2222-4222-8222-222222222222";
+  const values = {
+    ...env,
+    ARRPILOT_DATA_PATH: "/app/data",
+    ARRPILOT_BACKUP_PATH: "/app/backups",
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/private/approvals.json",
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_FILM_REFERENCES: "1",
+  };
+  mock.approval.mockResolvedValue({
+    find: (id: string) =>
+      id === source
+        ? { baseUrl: "https://fixture.invalid/" }
+        : id === plain
+          ? { baseUrl: "http://fixture.invalid/", allowPlainHttp: true }
+          : null,
+    admit: vi.fn(),
+  });
+  const action = vi.fn(async (...args: unknown[]) => {
+    void args;
+    return { state: "quality-goal", result: { state: "observed" } };
+  });
+  mock.active.mockReturnValue(action);
+  const runtime = await assembleProductionWebRuntime(values);
+  try {
+    const options = mock.routes.mock.calls[0]![0] as Parameters<
+      typeof createLocalWebLoginRoutes
+    >[0];
+    expect(options.productionQualityGoalFilmReferences).toBe(true);
+    const permit = {
+      signal: new AbortController().signal,
+      stillSignedIn: async () => true,
+      selectionScope: "scope",
+    };
+    const input = {
+      action: "quality-goal-preview-group" as const,
+      query: {
+        kind: "radarr-collection" as const,
+        source,
+        collectionId: 3,
+        tmdbId: 777,
+      },
+    };
+    lease.readWebBusinessRoleProof.mockResolvedValue({
+      kind: "builtin",
+      roleKey: "user",
+    });
+    expect(
+      await options.activeConnections!("owner", token, "scope", input, permit),
+    ).toMatchObject({ state: "quality-goal" });
+    expect(action.mock.calls[0]?.[4]).toMatchObject({
+      productionNamedFilmGoals: true,
+    });
+    expect(action.mock.calls[0]?.[4]).not.toHaveProperty(
+      "productionSeriesGoals",
+    );
+    expect(action.mock.calls[0]?.[4]).not.toHaveProperty(
+      "productionGroupGoals",
+    );
+    expect(
+      await options.activeConnections!(
+        "owner",
+        token,
+        "scope",
+        { ...input, query: { ...input.query, source: plain } },
+        permit,
+      ),
+    ).toEqual({ state: "denied" });
+    lease.readWebBusinessRoleProof.mockResolvedValue({
+      kind: "builtin",
+      roleKey: "observer",
+    });
+    expect(
+      await options.activeConnections!("owner", token, "scope", input, permit),
+    ).toEqual({ state: "denied" });
+    expect(action).toHaveBeenCalledOnce();
+  } finally {
+    await runtime.close();
+  }
+});
+
+test("aggregate scheduler uses distinct trusted realm and exact built-in HTTPS gate", async () => {
+  const source = "arr-11111111-1111-4111-8111-111111111111",
+    plain = "arr-22222222-2222-4222-8222-222222222222";
+  const values = {
+    ...env,
+    ARRPILOT_DATA_PATH: "/app/data",
+    ARRPILOT_BACKUP_PATH: "/app/backups",
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/private/approvals.json",
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES: "1",
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES_AGGREGATES: "1",
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER: "1",
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_NAMED_SCHEDULER: "1",
+    ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES_AGGREGATE_SCHEDULER: "1",
+  };
+  mock.approval.mockResolvedValue({
+    find: (id: string) =>
+      id === source
+        ? { baseUrl: "https://fixture.invalid/" }
+        : id === plain
+          ? { baseUrl: "http://fixture.invalid/", allowPlainHttp: true }
+          : null,
+    admit: vi.fn(),
+  });
+  const action = vi.fn(async (...args: unknown[]) => {
+    void args;
+    return { state: "quality-goal", result: { state: "schedule" } };
+  });
+  mock.active.mockReturnValue(action);
+  const close = vi.fn(async () => {});
+  const schedule = vi.fn(() => ({
+    available: () => true,
+    close,
+    snapshot: () => ({
+      installed: true,
+      running: false,
+      lastStartedAtMs: null,
+      lastFinishedAtMs: null,
+      lastDurationMs: null,
+      lastOutcome: null,
+      nextDueAtMs: null,
+    }),
+  }));
+  const runtime = await assembleProductionWebRuntime(values, undefined, {
+    scheduleQualityGoals: schedule,
+  });
+  try {
+    expect(mock.acquire).toHaveBeenLastCalledWith(
+      "/fixture/database",
+      "production",
+      false,
+      { series: true, films: false, aggregates: true },
+    );
+    const options = mock.routes.mock.calls[0]![0] as Parameters<
+      typeof createLocalWebLoginRoutes
+    >[0];
+    const permit = {
+      signal: new AbortController().signal,
+      stillSignedIn: async () => true,
+      selectionScope: "scope",
+    };
+    const query = {
+      goalId: "00000000-0000-4000-8000-000000000001",
+      sources: [source],
+    };
+    lease.readWebBusinessRoleProof.mockResolvedValue({
+      kind: "builtin",
+      roleKey: "user",
+    });
+    expect(
+      await options.activeConnections!(
+        "owner",
+        token,
+        "scope",
+        { action: "quality-goal-schedule", query },
+        permit,
+      ),
+    ).toMatchObject({ state: "quality-goal" });
+    expect(action.mock.calls[0]?.[4]).toMatchObject({
+      productionSeriesAggregateGoals: true,
+      productionSeriesAggregateGoalSchedules: true,
+      productionNamedGoalSchedules: true,
+    });
+    expect(action.mock.calls[0]?.[4]).not.toHaveProperty(
+      "productionGroupGoals",
+    );
+    expect(
+      await options.activeConnections!(
+        "owner",
+        token,
+        "scope",
+        {
+          action: "quality-goal-schedule",
+          query: { ...query, sources: [plain] },
+        },
+        permit,
+      ),
+    ).toEqual({ state: "denied" });
+    lease.readWebBusinessRoleProof.mockResolvedValue({
+      kind: "builtin",
+      roleKey: "observer",
+    });
+    expect(
+      await options.activeConnections!(
+        "owner",
+        token,
+        "scope",
+        { action: "quality-goal-schedule", query },
+        permit,
+      ),
+    ).toEqual({ state: "denied" });
+    expect(action).toHaveBeenCalledOnce();
+  } finally {
+    await runtime.close();
+  }
+  expect(close).toHaveBeenCalledOnce();
+});

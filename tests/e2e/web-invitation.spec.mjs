@@ -194,6 +194,9 @@ async function openMetadataRelay(
   allowGrab = false,
   allowGroupMonitoring = false,
   allowPolicyMonitoring = false,
+  allowSeriesGoals = false,
+  allowNamedFilmGoals = false,
+  allowSeriesAggregates = false,
 ) {
   const film = kind === "radarr",
     identity = kind + ".metadata.fixture.invalid",
@@ -233,6 +236,15 @@ async function openMetadataRelay(
     tags: [],
     statistics: { episodeFileCount: 1, episodeCount: 2, totalEpisodeCount: 2 },
   };
+  const emptySeriesFixture = {
+    ...seriesFixture,
+    id: 8,
+    tvdbId: 42001,
+    title: "Fictional empty series 02",
+    statistics: { episodeFileCount: 0, episodeCount: 0, totalEpisodeCount: 0 },
+    seasons: [],
+  };
+  let aggregateMembershipChanged = false;
   const episodeFixture = [
     {
       id: 91,
@@ -292,6 +304,25 @@ async function openMetadataRelay(
     movieFileId: 0,
     qualityProfileId: 11,
     isAvailable: true,
+  };
+  const namedMovies = [
+    { ...targetMovie, title: "Fictional film 01" },
+    { ...targetMovie, id: 8, tmdbId: 42001, title: "Fictional film 02" },
+  ];
+  const namedCollection = {
+    id: 3,
+    tmdbId: 777,
+    title: "Fictional collection",
+    monitored: false,
+    searchOnAdd: false,
+    movies: namedMovies.map((m) => ({
+      tmdbId: m.tmdbId,
+      title: m.title,
+      year: m.year,
+      status: "released",
+      isExisting: true,
+      isExcluded: false,
+    })),
   };
   const grabResults = Array.from({ length: film ? 2 : 3 }, (_, i) => ({
     approved: i !== 1,
@@ -679,6 +710,104 @@ async function openMetadataRelay(
     )
       body = [targetMovie];
     else if (
+      allowNamedFilmGoals &&
+      film &&
+      u.pathname === "/api/v3/movie" &&
+      !u.search
+    )
+      body = namedMovies;
+    else if (
+      allowNamedFilmGoals &&
+      film &&
+      /^\/api\/v3\/movie\/(7|8)$/u.test(u.pathname) &&
+      !u.search
+    )
+      body = namedMovies.find(
+        (m) => m.id === Number(u.pathname.split("/").at(-1)),
+      );
+    else if (
+      allowNamedFilmGoals &&
+      film &&
+      u.pathname === "/api/v3/movie" &&
+      u.searchParams.size === 1 &&
+      u.searchParams.has("tmdbId")
+    )
+      body = namedMovies.filter(
+        (m) => m.tmdbId === Number(u.searchParams.get("tmdbId")),
+      );
+    else if (
+      allowNamedFilmGoals &&
+      film &&
+      u.pathname === "/api/v3/collection" &&
+      (!u.search || u.search === "?tmdbId=777")
+    )
+      body = [namedCollection];
+    else if (
+      allowSeriesGoals &&
+      !film &&
+      u.pathname === "/api/v3/series/7" &&
+      !u.search
+    )
+      body = seriesFixture;
+    else if (
+      allowSeriesGoals &&
+      !film &&
+      u.pathname === "/api/v3/series" &&
+      !u.search
+    )
+      body =
+        allowSeriesAggregates && !aggregateMembershipChanged
+          ? [seriesFixture, emptySeriesFixture]
+          : [seriesFixture];
+    else if (
+      allowSeriesAggregates &&
+      !film &&
+      u.pathname === "/api/v3/series/8" &&
+      !u.search &&
+      !aggregateMembershipChanged
+    )
+      body = emptySeriesFixture;
+    else if (
+      allowSeriesAggregates &&
+      !film &&
+      u.pathname === "/api/v3/episode" &&
+      u.search === "?seriesId=8" &&
+      !aggregateMembershipChanged
+    )
+      body = [];
+    else if (
+      allowSeriesAggregates &&
+      !film &&
+      u.pathname === "/api/v3/series" &&
+      u.searchParams.size === 1 &&
+      u.searchParams.has("tvdbId")
+    )
+      body = [
+        seriesFixture,
+        ...(!aggregateMembershipChanged ? [emptySeriesFixture] : []),
+      ].filter((v) => v.tvdbId === Number(u.searchParams.get("tvdbId")));
+    else if (
+      allowSeriesGoals &&
+      !film &&
+      u.pathname === "/api/v3/episode" &&
+      u.search === "?seriesId=7"
+    )
+      body = episodeFixture;
+    else if (
+      allowSeriesGoals &&
+      !film &&
+      u.pathname === "/api/v3/episodefile/701" &&
+      !u.search
+    )
+      body = {
+        id: 701,
+        seriesId: 7,
+        seasonNumber: 1,
+        size: 512,
+        quality: { quality: { id: 5, name: "Fixture HD", resolution: 1080 } },
+        customFormatScore: 5,
+      };
+    else if (
       allowTargeted &&
       !film &&
       u.pathname === "/api/v3/series/7" &&
@@ -847,15 +976,18 @@ async function openMetadataRelay(
         {
           id: 11,
           name: profileLabel,
-          ...(allowTargeted
+          ...(allowTargeted || allowSeriesGoals || allowNamedFilmGoals
             ? {
-                cutoff: 3,
+                cutoff: allowSeriesGoals ? 5 : 3,
                 upgradeAllowed: true,
                 items: [
                   {
                     id: 0,
                     name: null,
-                    quality: { id: 3, name: "HDTV-1080p" },
+                    quality: {
+                      id: allowSeriesGoals ? 5 : 3,
+                      name: "HDTV-1080p",
+                    },
                     allowed: true,
                     items: [],
                   },
@@ -927,6 +1059,28 @@ async function openMetadataRelay(
       ),
     searchWrites,
     grabWrites,
+    changeFilmCollectionMembership() {
+      if (!allowNamedFilmGoals || !film)
+        throw Error("film membership fixture unavailable");
+      namedCollection.movies.pop();
+    },
+    changeAggregateSeriesMembership() {
+      if (!allowSeriesAggregates || film) throw Error("aggregate fixture");
+      aggregateMembershipChanged = true;
+    },
+    changeSeriesMembership() {
+      if (!allowSeriesGoals || film || episodeFixture.length !== 2)
+        throw Error("fixture membership unavailable");
+      episodeFixture.push({
+        ...episodeFixture[1],
+        id: 93,
+        tvdbId: 42093,
+        episodeNumber: 3,
+        title: "New synthetic episode",
+      });
+      seriesFixture.statistics.episodeCount = 3;
+      seriesFixture.statistics.totalEpisodeCount = 3;
+    },
     setGrabEvidenceBlocked(value) {
       grabEvidenceBlocked = value;
     },
@@ -1362,6 +1516,20 @@ async function startFixture(
     policyMonitoringMode;
   const schedulerMode = customRoleMode === "source-context-scheduler";
   const goalScheduleMode = customRoleMode === "source-context-goal-schedule";
+  const goalSeriesAggregateSchedulerMode =
+    customRoleMode === "source-context-goal-series-aggregate-scheduler";
+  const goalSeriesAggregateMode =
+    customRoleMode === "source-context-goal-series-aggregates" ||
+    goalSeriesAggregateSchedulerMode;
+  let aggregateGoalCycle;
+  const goalNamedSeriesScheduleMode =
+    customRoleMode === "source-context-goal-named-series-schedule";
+  const goalSeriesMode =
+    customRoleMode === "source-context-goal-series" ||
+    goalNamedSeriesScheduleMode ||
+    goalSeriesAggregateMode;
+  const goalFilmReferenceMode =
+    customRoleMode === "source-context-goal-film-references";
   const goalGroupScheduleMode =
     customRoleMode === "source-context-goal-group-schedule";
   const goalGroupMode =
@@ -1380,6 +1548,8 @@ async function startFixture(
     wantedPreferenceMode ||
     goalScheduleMode ||
     goalGroupMode ||
+    goalSeriesMode ||
+    goalFilmReferenceMode ||
     customRoleMode === "source-context-catalogue" ||
     customRoleMode === "source-context-observations" ||
     customRoleMode === "source-context-receipts";
@@ -1405,23 +1575,37 @@ async function startFixture(
   try {
     const catalogueRelay =
       production && catalogueMode
-        ? targetedMode || wantedPreferenceMode || grabMode
+        ? goalFilmReferenceMode
           ? await openMetadataRelay(
               cleanup,
               "radarr",
               false,
               false,
               false,
+              false,
+              false,
+              false,
+              false,
+              false,
               true,
-              grabMode,
             )
-          : metadataMode
-            ? await openMetadataRelay(cleanup, "radarr", nativeAdditionMode)
-            : await openBusinessCatalogueRelay(
+          : targetedMode || wantedPreferenceMode || grabMode
+            ? await openMetadataRelay(
                 cleanup,
-                monitoringMode,
-                groupMonitoringMode,
+                "radarr",
+                false,
+                false,
+                false,
+                true,
+                grabMode,
               )
+            : metadataMode
+              ? await openMetadataRelay(cleanup, "radarr", nativeAdditionMode)
+              : await openBusinessCatalogueRelay(
+                  cleanup,
+                  monitoringMode,
+                  groupMonitoringMode,
+                )
         : null;
     const seriesMetadataRelay =
       production &&
@@ -1429,7 +1613,8 @@ async function startFixture(
         releaseReviewMode ||
         monitoringMode ||
         targetedMode ||
-        grabMode)
+        grabMode ||
+        goalSeriesMode)
         ? await openMetadataRelay(
             cleanup,
             "sonarr",
@@ -1440,6 +1625,9 @@ async function startFixture(
             grabMode,
             groupMonitoringMode,
             policyMonitoringMode,
+            goalSeriesMode,
+            false,
+            goalSeriesAggregateMode,
           )
         : null;
     const seed = await localPreviewFixture(
@@ -1749,7 +1937,8 @@ async function startFixture(
             releaseReviewMode ||
             monitoringMode ||
             targetedMode ||
-            grabMode) &&
+            grabMode ||
+            goalSeriesMode) &&
           seriesMetadataRelay
         ) {
           const series = "arr-33333333-3333-4333-8333-333333333333";
@@ -2009,8 +2198,29 @@ async function startFixture(
             : {}),
           ...(targetedMode ? { ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1" } : {}),
           ...(schedulerMode ? { ARRPILOT_PRODUCTION_SCHEDULER: "1" } : {}),
-          ...(goalScheduleMode || goalGroupScheduleMode
+          ...(goalScheduleMode ||
+          goalGroupScheduleMode ||
+          goalNamedSeriesScheduleMode ||
+          goalSeriesAggregateSchedulerMode
             ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER: "1" }
+            : {}),
+          ...(goalNamedSeriesScheduleMode || goalSeriesAggregateSchedulerMode
+            ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_NAMED_SCHEDULER: "1" }
+            : {}),
+          ...(goalFilmReferenceMode
+            ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_FILM_REFERENCES: "1" }
+            : {}),
+          ...(goalSeriesAggregateSchedulerMode
+            ? {
+                ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES_AGGREGATE_SCHEDULER:
+                  "1",
+              }
+            : {}),
+          ...(goalSeriesAggregateMode
+            ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES_AGGREGATES: "1" }
+            : {}),
+          ...(goalSeriesMode
+            ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_SERIES: "1" }
             : {}),
           ...(goalGroupMode
             ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUPS: "1" }
@@ -2026,6 +2236,21 @@ async function startFixture(
         undefined,
         catalogueRelay
           ? {
+              ...(goalSeriesAggregateSchedulerMode
+                ? {
+                    scheduleQualityGoals(cycle, interval) {
+                      if (interval !== 60000)
+                        throw Error("unexpected scheduler interval");
+                      aggregateGoalCycle = () =>
+                        cycle(globalThis.AbortSignal.timeout(90000));
+                      return {
+                        async close() {},
+                        available: () => true,
+                        snapshot: () => ({}),
+                      };
+                    },
+                  }
+                : {}),
               ...(nativeAdditionMode
                 ? {
                     connectPrivateMovieAddition: catalogueRelay.connectWrite,
@@ -2409,22 +2634,34 @@ async function startFixture(
               /^(series|season)-policy-(?:inspect|prepare|confirm|receipt|reconcile|history|undo-prepare|undo-confirm)$/u.test(
                 body.action,
               )));
+        // Named series create/refresh re-sample exact membership and each
+        // episode within the product's existing 25s observation budget.
+        const goalSeriesObservation =
+          (goalSeriesMode || goalFilmReferenceMode) &&
+          path === "/api/v1/local/active-arr-connections" &&
+          [
+            "quality-goal-preview-group",
+            "quality-goal-create",
+            "quality-goal-refresh",
+          ].includes(body?.action);
         req.setTimeout(
-          nativeReview ||
-            monitorReview ||
-            ((targetedMode || wantedPreferenceMode) &&
-              (body?.review === "wanted" ||
-                body?.action === "targeted-search-execute" ||
-                body?.action === "preference-read" ||
-                body?.action === "preference-save"))
-            ? 60000
-            : metadataReview
-              ? 30000
-              : (releaseReviewMode || grabMode) &&
-                  (body?.review === "releases" ||
-                    body?.action === "release-grab-execute")
-                ? 100000
-                : 5000,
+          goalSeriesObservation
+            ? 30000
+            : nativeReview ||
+                monitorReview ||
+                ((targetedMode || wantedPreferenceMode) &&
+                  (body?.review === "wanted" ||
+                    body?.action === "targeted-search-execute" ||
+                    body?.action === "preference-read" ||
+                    body?.action === "preference-save"))
+              ? 60000
+              : metadataReview
+                ? 30000
+                : (releaseReviewMode || grabMode) &&
+                    (body?.review === "releases" ||
+                      body?.action === "release-grab-execute")
+                  ? 100000
+                  : 5000,
           () => req.destroy(Error("Fixture deadline")),
         );
         req.on("error", reject);
@@ -2448,6 +2685,7 @@ async function startFixture(
       targets,
       catalogueRelay,
       seriesMetadataRelay,
+      aggregateGoalCycle,
       withDb,
       close,
       send,
@@ -10304,3 +10542,865 @@ test("production selected group schedule requires exact independent Web confirma
     await f.close();
   }
 });
+
+for (const scheduled of [false, true])
+  test(
+    "production named Sonarr goal " +
+      (scheduled ? "with schedule " : "") +
+      "reviews exact episodes with no Arr writes and detects membership drift desktop and mobile",
+    async ({ page }) => {
+      test.setTimeout(180000);
+      const f = await startFixture(
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        scheduled
+          ? "source-context-goal-named-series-schedule"
+          : "source-context-goal-series",
+      );
+      try {
+        const source = "arr-33333333-3333-4333-8333-333333333333",
+          path = "/api/v1/local/active-arr-connections";
+        const begin = await f.send("/api/v1/demo/login/password", {
+          email: f.adminEmail,
+          password: f.adminPassword,
+        });
+        const signed = await f.send(
+          "/api/v1/demo/login/recovery",
+          { code: f.adminBackupCode },
+          begin.cookies[0].split(";")[0],
+        );
+        expect(signed.status).toBe(204);
+        const cookie = signed.cookies
+            .find((c) => c.startsWith("__Host-arrpilot-session="))
+            .split(";")[0],
+          i = cookie.indexOf("=");
+        const info = JSON.parse((await f.send(path, undefined, cookie)).body);
+        expect(info.capabilities).toMatchObject({ qualityGoalSeries: true });
+        expect(info.capabilities.qualityGoalGroups).toBeUndefined();
+        expect(info.capabilities.qualityGoalScheduler).toBe(
+          scheduled ? true : undefined,
+        );
+        expect(info.capabilities.qualityGoalNamedScheduler).toBe(
+          scheduled ? true : undefined,
+        );
+        expect(info.capabilities.qualityGoalGroupScheduler).toBeUndefined();
+        await page.context().addCookies([
+          {
+            name: cookie.slice(0, i),
+            value: cookie.slice(i + 1),
+            url: f.origin,
+            httpOnly: true,
+            secure: true,
+            sameSite: "Lax",
+          },
+        ]);
+        await bridgeProductionBrowser(page, f);
+        await page.goto(f.origin + "/");
+        await page.getByRole("button", { name: "Séries", exact: true }).click();
+        await page
+          .getByRole("button", { name: "Consulter", exact: true })
+          .click();
+        const region = page.getByRole("region", {
+          name: "Objectif pour une série: Fictional series 01",
+        });
+        await region
+          .getByRole("button", { name: "Vérifier les épisodes de la série" })
+          .click();
+        await expect(
+          region.getByText("Épisodes actuellement connus à observer: 2"),
+        ).toBeVisible({ timeout: 30000 });
+        await expect(region.getByText("S1E1", { exact: true })).toBeVisible();
+        await expect(region.getByText("S1E2", { exact: true })).toBeVisible();
+        await page.setViewportSize({ width: 390, height: 844 });
+        expect(
+          await page.evaluate(
+            () => globalThis.document.documentElement.scrollWidth,
+          ),
+        ).toBeLessThanOrEqual(390);
+        page.on("dialog", (d) => d.accept());
+        const responseFor = (action) =>
+          page.waitForResponse(
+            (r) =>
+              r.request().method() === "POST" &&
+              r.url().endsWith(path) &&
+              r.request().postDataJSON()?.action === action,
+          );
+        const create = responseFor("quality-goal-create"),
+          reread = responseFor("quality-goal-read");
+        await region
+          .getByRole("button", { name: "Créer l’objectif de série" })
+          .click();
+        const saved = await (await create).json();
+        expect(saved).toMatchObject({
+          state: "quality-goal",
+          result: { state: "created", version: 1 },
+        });
+        const opened = await (await reread).json();
+        const exact = opened.result.goal;
+        expect(exact).toMatchObject({
+          group: {
+            reference: {
+              kind: "sonarr-series",
+              source,
+              seriesId: 7,
+              tvdbId: 42000,
+            },
+            state: "reviewed",
+          },
+          targets: [
+            {
+              source,
+              target: {
+                kind: "episode",
+                seriesId: 7,
+                episodeId: 91,
+                seasonNumber: 1,
+                episodeNumber: 1,
+              },
+            },
+            {
+              source,
+              target: {
+                kind: "episode",
+                seriesId: 7,
+                episodeId: 92,
+                seasonNumber: 1,
+                episodeNumber: 2,
+              },
+            },
+          ],
+        });
+        await expect(
+          region.getByText("Objectif de série créé et vérifié."),
+        ).toBeVisible();
+        await page
+          .getByRole("button", { name: "Vue d’ensemble", exact: true })
+          .click();
+        const goals = page.getByRole("region", {
+          name: "Objectifs qualité personnels",
+        });
+        await goals
+          .getByRole("combobox", { name: "Instance", exact: true })
+          .selectOption(source);
+        await goals
+          .getByRole("button", { name: "Consulter mes objectifs" })
+          .click();
+        await expect(
+          goals.getByText("Série TVDb 42000 · 2 épisodes"),
+        ).toBeVisible();
+        const read = async (action, query) =>
+          JSON.parse(
+            (
+              await f.send(path, { action, query }, cookie, {
+                "X-ArrPilot-Csrf": info.csrf,
+              })
+            ).body,
+          );
+        const query = {
+          goalId: saved.result.goalId,
+          sources: [source],
+          expectedVersion: 1,
+          confirmedByUser: true,
+        };
+        if (scheduled) {
+          const controls = goals.getByRole("region", {
+            name: "Évaluation planifiée",
+          });
+          await controls
+            .getByRole("button", { name: "Consulter la planification" })
+            .click();
+          await expect(
+            controls.getByText("Aucune planification active", { exact: true }),
+          ).toBeVisible();
+          const scheduledResponse = responseFor(
+            "quality-goal-configure-schedule",
+          );
+          const dialogs = [];
+          const rememberDialog = (d) => dialogs.push(d.message());
+          page.on("dialog", rememberDialog);
+          await controls.getByRole("button", { name: "Chaque jour" }).click();
+          expect(await (await scheduledResponse).json()).toMatchObject({
+            result: {
+              state: "configured",
+              schedule: { status: "enabled", intervalDays: 1 },
+            },
+          });
+          page.off("dialog", rememberDialog);
+          expect(
+            dialogs.some((message) => /42000.*S1E1.*S1E2/s.test(message)),
+          ).toBe(true);
+          await expect(
+            controls.getByText(/Prochaine évaluation/),
+          ).toBeVisible();
+        }
+        const evaluated = await read("quality-goal-refresh", query);
+        expect(evaluated).toMatchObject({
+          result: {
+            state: "visible",
+            goal: { progress: { total: 2, met: 1, notMet: 1, unknown: 0 } },
+          },
+        });
+        expect(
+          f.seriesMetadataRelay.hits.filter(
+            (x) => x === "/api/v3/episodefile/701",
+          ).length,
+        ).toBeGreaterThan(0);
+        f.seriesMetadataRelay.changeSeriesMembership();
+        const stale = await read("quality-goal-create", {
+          group: exact.group.reference,
+          targets: exact.targets,
+          criterion: exact.criterion,
+          dueOn: null,
+          confirmedByUser: true,
+        });
+        expect(stale.state).toBe("denied");
+        const drift = await read("quality-goal-refresh", query);
+        expect(drift).toMatchObject({
+          result: {
+            state: "visible",
+            goal: {
+              group: { state: "review-required" },
+              recommendation: "review-membership",
+            },
+          },
+        });
+        // A capabilities refresh intentionally clears the source workspace. Select
+        // Sonarr again before reading its persisted membership-review state.
+        await goals
+          .getByRole("combobox", { name: "Instance", exact: true })
+          .selectOption(source);
+        await goals
+          .getByRole("button", { name: "Consulter mes objectifs" })
+          .click();
+        await expect(
+          goals.getByText(/La composition de la série a changé/),
+        ).toBeVisible();
+        expect(f.seriesMetadataRelay.rejected).toEqual([]);
+        expect(f.seriesMetadataRelay.writes).toEqual([]);
+        expect(f.seriesMetadataRelay.monitorWrites).toEqual([]);
+        expect(f.seriesMetadataRelay.searchWrites).toEqual([]);
+        expect(f.seriesMetadataRelay.grabWrites).toEqual([]);
+      } finally {
+        await f.close();
+      }
+    },
+  );
+
+test("production named Radarr collection, own list and instance objectives preserve exact film membership", async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-goal-film-references",
+  );
+  try {
+    const source = "arr-11111111-1111-4111-8111-111111111111",
+      path = "/api/v1/local/active-arr-connections";
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const signed = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const cookie = signed.cookies
+        .find((c) => c.startsWith("__Host-arrpilot-session="))
+        .split(";")[0],
+      i = cookie.indexOf("=");
+    const info = JSON.parse((await f.send(path, undefined, cookie)).body);
+    expect(info.capabilities).toMatchObject({
+      qualityGoalFilmReferences: true,
+    });
+    expect(info.capabilities.qualityGoalSeries).toBeUndefined();
+    const collectionDiscovery = await f.send(
+      "/api/v1/local/active-arr-review",
+      {
+        action: "review",
+        review: "radarr-collections",
+        draftId: source,
+        query: { source, selection: { mode: "known" } },
+      },
+      cookie,
+      { "X-ArrPilot-Csrf": info.csrf },
+    );
+    expect(collectionDiscovery.status, collectionDiscovery.body).toBe(200);
+    expect(JSON.parse(collectionDiscovery.body)).toMatchObject({
+      state: "known",
+      source,
+      collections: [
+        { nativeId: 3, tmdbId: 777, knownMemberCount: 2, registeredCount: 2 },
+      ],
+    });
+    const call = async (input) =>
+      JSON.parse(
+        (await f.send(path, input, cookie, { "X-ArrPilot-Csrf": info.csrf }))
+          .body,
+      );
+    const listWrite = (operation) =>
+      call({
+        action: "lists-save",
+        draftId: source,
+        confirmedByUser: true,
+        operation,
+      });
+    const localList = (
+      await listWrite({
+        action: "create",
+        name: "Fixture film list",
+        kind: "custom",
+      })
+    ).result.list;
+    for (const [index, canonicalId] of [42000, 42001].entries())
+      expect(
+        (
+          await listWrite({
+            action: "add-item",
+            listId: localList.id,
+            expectedVersion: index + 1,
+            reference: { kind: "film", canonicalId },
+            title: `Synthetic film ${index + 1}`,
+          })
+        ).result.state,
+      ).toBe("saved");
+    await page.context().addCookies([
+      {
+        name: cookie.slice(0, i),
+        value: cookie.slice(i + 1),
+        url: f.origin,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+      },
+    ]);
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    const workspace = page.getByRole("region", {
+      name: "Objectif par référence de films",
+    });
+    await workspace
+      .getByLabel("Choisir une référence")
+      .selectOption("radarr-personal-list");
+    await workspace
+      .getByRole("button", { name: "Lister les références" })
+      .click();
+    await workspace
+      .getByRole("combobox", { name: "Liste personnelle de films" })
+      .selectOption(localList.id);
+    await workspace.getByRole("button", { name: "Vérifier les films" }).click();
+    await expect(
+      workspace.getByText("Films actuellement connus à observer: 2"),
+    ).toBeVisible({ timeout: 30000 });
+    await workspace.getByRole("button", { name: "Annuler" }).click();
+    await workspace
+      .getByLabel("Choisir une référence")
+      .selectOption("radarr-instance");
+    await workspace.getByRole("button", { name: "Vérifier les films" }).click();
+    await expect(
+      workspace.getByText("Films actuellement connus à observer: 2"),
+    ).toBeVisible({ timeout: 30000 });
+    await workspace.getByRole("button", { name: "Annuler" }).click();
+    await workspace
+      .getByLabel("Choisir une référence")
+      .selectOption("radarr-collection");
+    await workspace
+      .getByRole("button", { name: "Lister les références" })
+      .click();
+    await workspace
+      .getByRole("combobox", { name: "Collection Radarr" })
+      .selectOption("3");
+    await workspace.getByRole("button", { name: "Vérifier les films" }).click();
+    await expect(
+      workspace.getByText("Films actuellement connus à observer: 2"),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(
+      workspace.getByText("TMDb 42000", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      workspace.getByText("TMDb 42001", { exact: true }),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+    ).toBeLessThanOrEqual(390);
+    page.on("dialog", (d) => d.accept());
+    const saved = page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" &&
+        r.url().endsWith(path) &&
+        r.request().postDataJSON()?.action === "quality-goal-create",
+    );
+    await workspace
+      .getByRole("button", { name: "Créer l’objectif référencé" })
+      .click();
+    const receipt = (await (await saved).json()).result;
+    expect(receipt.state).toBe("created");
+    await expect(
+      workspace.getByText("Objectif référencé créé et vérifié."),
+    ).toBeVisible({ timeout: 30000 });
+    const targets = [7, 8].map((movieId, j) => ({
+      source,
+      target: { kind: "film", movieId, tmdbId: 42000 + j },
+    }));
+    const q = (action, query) =>
+      call({ action: "quality-goal-" + action, query });
+    for (const group of [
+      { kind: "radarr-instance", source },
+      { kind: "radarr-personal-list", source, listId: localList.id },
+    ]) {
+      const preview = (await q("preview-group", group)).result;
+      expect(preview).toMatchObject({
+        state: "observed",
+        reference: group,
+        targets,
+        knownCount: 2,
+      });
+      const created = (
+        await q("create", {
+          group,
+          targets,
+          criterion: "declared-file",
+          dueOn: null,
+          confirmedByUser: true,
+        })
+      ).result;
+      expect(created.state).toBe("created");
+    }
+    const query = {
+      goalId: receipt.goalId,
+      sources: [source],
+      expectedVersion: 1,
+      confirmedByUser: true,
+    };
+    expect(await q("refresh", query)).toMatchObject({
+      result: {
+        state: "visible",
+        goal: { progress: { total: 2, notMet: 2, unknown: 0 } },
+      },
+    });
+    f.catalogueRelay.changeFilmCollectionMembership();
+    expect(await q("refresh", query)).toMatchObject({
+      result: {
+        state: "visible",
+        goal: {
+          group: { state: "review-required" },
+          recommendation: "review-membership",
+        },
+      },
+    });
+    const goals = page.getByRole("region", {
+      name: "Objectifs qualité personnels",
+    });
+    await goals
+      .getByRole("button", { name: "Consulter mes objectifs" })
+      .click();
+    await expect(goals.getByText(/La composition a changé/)).toBeVisible();
+    await expect(
+      goals.getByText("Collection Radarr TMDb 777", { exact: true }),
+    ).toBeVisible();
+    await expect(
+      goals
+        .getByRole("strong")
+        .filter({ hasText: /^Liste personnelle de films$/u }),
+    ).toBeVisible();
+    expect(f.catalogueRelay.rejected).toEqual([]);
+    expect(f.catalogueRelay.writes).toEqual([]);
+    expect(f.catalogueRelay.searchWrites).toEqual([]);
+    expect(f.catalogueRelay.grabWrites).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+for (const scheduled of [false, true])
+  test(
+    "production named Sonarr aggregate references " +
+      (scheduled ? "scheduled " : "") +
+      "confirm complete manifest including empty series and detect drift",
+    async ({ page }) => {
+      test.setTimeout(240000);
+      const f = await startFixture(
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        scheduled
+          ? "source-context-goal-series-aggregate-scheduler"
+          : "source-context-goal-series-aggregates",
+      );
+      try {
+        const source = "arr-33333333-3333-4333-8333-333333333333",
+          path = "/api/v1/local/active-arr-connections";
+        const begin = await f.send("/api/v1/demo/login/password", {
+          email: f.adminEmail,
+          password: f.adminPassword,
+        });
+        const signed = await f.send(
+          "/api/v1/demo/login/recovery",
+          { code: f.adminBackupCode },
+          begin.cookies[0].split(";")[0],
+        );
+        expect(signed.status).toBe(204);
+        const cookie = signed.cookies
+            .find((c) => c.startsWith("__Host-arrpilot-session="))
+            .split(";")[0],
+          i = cookie.indexOf("=");
+        const info = JSON.parse((await f.send(path, undefined, cookie)).body);
+        expect(info.capabilities).toMatchObject({
+          qualityGoalSeries: true,
+          qualityGoalSeriesAggregates: true,
+        });
+        expect(info.capabilities.qualityGoalNamedScheduler).toBe(
+          scheduled ? true : undefined,
+        );
+        expect(info.capabilities.qualityGoalSeriesAggregateScheduler).toBe(
+          scheduled ? true : undefined,
+        );
+        const call = async (input) =>
+          JSON.parse(
+            (
+              await f.send(path, input, cookie, {
+                "X-ArrPilot-Csrf": info.csrf,
+              })
+            ).body,
+          );
+        const write = (operation) =>
+          call({
+            action: "lists-save",
+            draftId: source,
+            confirmedByUser: true,
+            operation,
+          });
+        const list = (
+          await write({
+            action: "create",
+            name: "Fixture series list",
+            kind: "custom",
+          })
+        ).result.list;
+        for (const [index, canonicalId] of [42000, 42001].entries())
+          expect(
+            (
+              await write({
+                action: "add-item",
+                listId: list.id,
+                expectedVersion: index + 1,
+                reference: { kind: "series", canonicalId },
+                title: `Synthetic series ${index + 1}`,
+              })
+            ).result.state,
+          ).toBe("saved");
+        await page.context().addCookies([
+          {
+            name: cookie.slice(0, i),
+            value: cookie.slice(i + 1),
+            url: f.origin,
+            httpOnly: true,
+            secure: true,
+            sameSite: "Lax",
+          },
+        ]);
+        await bridgeProductionBrowser(page, f);
+        await page.goto(f.origin + "/");
+        const goals = page.getByRole("region", {
+          name: "Objectifs qualité personnels",
+        });
+        await goals
+          .getByRole("combobox", { name: "Instance", exact: true })
+          .selectOption(source);
+        const region = goals.getByRole("region", {
+          name: "Objectif par référence de séries",
+        });
+        await region
+          .getByLabel("Choisir une référence")
+          .selectOption("sonarr-personal-list");
+        await region.getByRole("button", { name: "Lister mes listes" }).click();
+        await region
+          .getByRole("combobox", { name: "Liste personnelle", exact: true })
+          .selectOption(list.id, { timeout: 30000 });
+        const previewResponse = page.waitForResponse(
+          (r) =>
+            r.request().method() === "POST" &&
+            r.url().endsWith(path) &&
+            r.request().postDataJSON()?.action === "quality-goal-preview-group",
+        );
+        await region
+          .getByRole("button", { name: "Vérifier la composition" })
+          .click();
+        const response = await previewResponse;
+        const responseBody = await response.json();
+        expect(
+          responseBody,
+          JSON.stringify({
+            status: response.status(),
+            hits: f.seriesMetadataRelay.hits,
+            rejected: f.seriesMetadataRelay.rejected,
+          }),
+        ).toMatchObject({ result: { state: "observed", knownCount: 2 } });
+        await expect(region.getByText("Séries confirmées: 2")).toBeVisible({
+          timeout: 30000,
+        });
+        await expect(
+          region.getByText("TVDb 42001 · Sonarr #8", { exact: true }),
+        ).toBeVisible();
+        await expect(
+          region.getByText("Épisodes actuellement connus à observer: 2"),
+        ).toBeVisible();
+        await region.getByRole("button", { name: "Annuler" }).click();
+        await region
+          .getByLabel("Choisir une référence")
+          .selectOption("sonarr-instance");
+        await region
+          .getByRole("button", { name: "Vérifier la composition" })
+          .click();
+        await expect(region.getByText("Séries confirmées: 2")).toBeVisible({
+          timeout: 30000,
+        });
+        await page.setViewportSize({ width: 390, height: 844 });
+        expect(
+          await page.evaluate(
+            () => globalThis.document.documentElement.scrollWidth,
+          ),
+        ).toBeLessThanOrEqual(390);
+        page.on("dialog", (d) => d.accept());
+        const saved = page.waitForResponse(
+          (r) =>
+            r.request().method() === "POST" &&
+            r.url().endsWith(path) &&
+            r.request().postDataJSON()?.action === "quality-goal-create",
+        );
+        await region
+          .getByRole("button", { name: "Créer l’objectif référencé" })
+          .click();
+        const receipt = (await (await saved).json()).result;
+        expect(receipt.state).toBe("created");
+        await expect(
+          region.getByText("Objectif référencé créé et vérifié."),
+        ).toBeVisible({ timeout: 30000 });
+        const q = (action, query) =>
+          call({ action: "quality-goal-" + action, query });
+        const group = { kind: "sonarr-personal-list", source, listId: list.id };
+        const observed = (await q("preview-group", group)).result;
+        expect(observed).toMatchObject({
+          state: "observed",
+          reference: {
+            ...group,
+            series: [
+              { seriesId: 7, tvdbId: 42000 },
+              { seriesId: 8, tvdbId: 42001 },
+            ],
+          },
+          knownCount: 2,
+        });
+        const beforeListCreate = f.seriesMetadataRelay.hits.length;
+        const createdResponse = await q("create", {
+          group: observed.reference,
+          targets: observed.targets,
+          criterion: "declared-file",
+          dueOn: null,
+          confirmedByUser: true,
+        });
+        expect(
+          createdResponse,
+          JSON.stringify({
+            hits: f.seriesMetadataRelay.hits.slice(beforeListCreate),
+            rejected: f.seriesMetadataRelay.rejected,
+          }),
+        ).toMatchObject({ result: { state: "created" } });
+        const query = {
+          goalId: receipt.goalId,
+          sources: [source],
+          expectedVersion: 1,
+          confirmedByUser: true,
+        };
+        if (scheduled) {
+          await goals
+            .getByRole("combobox", { name: "Instance", exact: true })
+            .selectOption(source);
+          await goals
+            .getByRole("button", { name: "Consulter mes objectifs" })
+            .click();
+          const instanceGoal = goals
+            .getByRole("listitem")
+            .filter({ hasText: "Instance Sonarr · 2 épisodes" });
+          const controls = instanceGoal.getByRole("region", {
+            name: "Évaluation planifiée",
+          });
+          await controls
+            .getByRole("button", { name: "Consulter la planification" })
+            .click();
+          await expect(
+            controls.getByText("Aucune planification active", { exact: true }),
+          ).toBeVisible();
+          const dialogs = [],
+            remember = (d) => dialogs.push(d.message());
+          page.on("dialog", remember);
+          const scheduleResponse = page.waitForResponse(
+            (r) =>
+              r.request().method() === "POST" &&
+              r.url().endsWith(path) &&
+              r.request().postDataJSON()?.action ===
+                "quality-goal-configure-schedule",
+          );
+          await controls.getByRole("button", { name: "Chaque jour" }).click();
+          const schedule = (await (await scheduleResponse).json()).result;
+          expect(schedule).toMatchObject({
+            state: "configured",
+            schedule: { status: "enabled", intervalDays: 1 },
+          });
+          page.off("dialog", remember);
+          expect(
+            dialogs.some((message) =>
+              /42000.*42001.*#7 S1E1.*#7 S1E2/s.test(message),
+            ),
+          ).toBe(true);
+          const pq = { goalId: receipt.goalId, sources: [source] };
+          const pref = (await q("notice-preference", pq)).result;
+          expect(
+            (
+              await q("set-notice-preference", {
+                ...pq,
+                mode: "internal",
+                expectedVersion: pref.preference.version,
+                confirmedByUser: true,
+              })
+            ).result.preference.mode,
+          ).toBe("internal");
+          const RealDate = globalThis.Date,
+            start = f.seriesMetadataRelay.hits.length;
+          let now = schedule.schedule.nextDueAtMs + 1;
+          try {
+            globalThis.Date = class extends RealDate {
+              constructor(...args) {
+                super(...(args.length ? args : [now]));
+              }
+              static now() {
+                return now;
+              }
+            };
+            await f.aggregateGoalCycle();
+            const hits = f.seriesMetadataRelay.hits.slice(start);
+            expect(hits).toContain("/api/v3/series/8");
+            expect(
+              f.withDb((db) => ({
+                ...db
+                  .prepare(
+                    "SELECT total,met,not_met FROM library_quality_goal_progress WHERE goal_id=?",
+                  )
+                  .get(receipt.goalId),
+              })),
+            ).toEqual({ total: 2, met: 1, not_met: 1 });
+            const after = f.seriesMetadataRelay.hits.length;
+            await f.aggregateGoalCycle();
+            expect(f.seriesMetadataRelay.hits).toHaveLength(after);
+            f.seriesMetadataRelay.changeAggregateSeriesMembership();
+            now += 86400000;
+            await f.aggregateGoalCycle();
+            expect(
+              f.withDb(
+                (db) =>
+                  db
+                    .prepare(
+                      "SELECT status FROM library_quality_goal_schedules WHERE goal_id=?",
+                    )
+                    .get(receipt.goalId).status,
+              ),
+            ).toBe("suspended");
+            expect(
+              f.withDb(
+                (db) =>
+                  db
+                    .prepare(
+                      "SELECT state FROM library_quality_goal_groups WHERE goal_id=?",
+                    )
+                    .get(receipt.goalId).state,
+              ),
+            ).toBe("review-required");
+            expect(
+              f.withDb(
+                (db) =>
+                  db
+                    .prepare(
+                      "SELECT count(*) AS n FROM library_quality_goal_notices WHERE goal_id=? AND code='group-changed'",
+                    )
+                    .get(receipt.goalId).n,
+              ),
+            ).toBe(1);
+          } finally {
+            globalThis.Date = RealDate;
+          }
+        } else {
+          expect(await q("refresh", query)).toMatchObject({
+            result: {
+              state: "visible",
+              goal: { progress: { total: 2, met: 1, notMet: 1 } },
+            },
+          });
+          f.seriesMetadataRelay.changeAggregateSeriesMembership();
+          expect(await q("refresh", query)).toMatchObject({
+            result: {
+              state: "visible",
+              goal: {
+                group: { state: "review-required" },
+                recommendation: "review-membership",
+              },
+            },
+          });
+        }
+        // The scheduled branch validated durable drift at the advanced fixture
+        // clock. The real clock is now restored; do not make a UI request for
+        // artificially future-dated evidence. The manual branch verifies UI.
+        if (!scheduled) {
+          await goals
+            .getByRole("combobox", { name: "Instance", exact: true })
+            .selectOption(source);
+          await goals
+            .getByRole("button", { name: "Consulter mes objectifs" })
+            .click();
+          await expect(
+            goals.getByText(/La composition de la série a changé/),
+          ).toBeVisible();
+          await expect(
+            goals.getByRole("region", { name: "Évaluation planifiée" }),
+          ).toHaveCount(0);
+        }
+        expect(f.seriesMetadataRelay.rejected).toEqual([]);
+        expect(f.seriesMetadataRelay.writes).toEqual([]);
+        expect(f.seriesMetadataRelay.monitorWrites).toEqual([]);
+        expect(f.seriesMetadataRelay.searchWrites).toEqual([]);
+      } finally {
+        await f.close();
+      }
+    },
+  );

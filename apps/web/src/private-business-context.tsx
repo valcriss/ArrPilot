@@ -19,6 +19,7 @@ import {
   BusinessGoals,
   BusinessGoalCreate,
   BusinessGoalGroupCreate,
+  BusinessSeriesGoalCreate,
 } from "./private-business-goals";
 import { BusinessLists, BusinessListAdd } from "./private-business-lists";
 import { BusinessTaste } from "./private-business-taste";
@@ -48,6 +49,11 @@ type Capabilities = {
   scheduler?: true;
   qualityGoalScheduler?: true;
   qualityGoalGroups?: true;
+  qualityGoalSeries?: true;
+  qualityGoalSeriesAggregates?: true;
+  qualityGoalSeriesAggregateScheduler?: true;
+  qualityGoalFilmReferences?: true;
+  qualityGoalNamedScheduler?: true;
   qualityGoalGroupScheduler?: true;
   wantedReview: boolean;
   wantedPreferences: boolean;
@@ -118,6 +124,21 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       ...(Object.hasOwn(raw.capabilities, "qualityGoalScheduler")
         ? ["qualityGoalScheduler"]
         : []),
+      ...(Object.hasOwn(raw.capabilities, "qualityGoalNamedScheduler")
+        ? ["qualityGoalNamedScheduler"]
+        : []),
+      ...(Object.hasOwn(raw.capabilities, "qualityGoalFilmReferences")
+        ? ["qualityGoalFilmReferences"]
+        : []),
+      ...(Object.hasOwn(raw.capabilities, "qualityGoalSeriesAggregateScheduler")
+        ? ["qualityGoalSeriesAggregateScheduler"]
+        : []),
+      ...(Object.hasOwn(raw.capabilities, "qualityGoalSeriesAggregates")
+        ? ["qualityGoalSeriesAggregates"]
+        : []),
+      ...(Object.hasOwn(raw.capabilities, "qualityGoalSeries")
+        ? ["qualityGoalSeries"]
+        : []),
       ...(Object.hasOwn(raw.capabilities, "qualityGoalGroups")
         ? ["qualityGoalGroups"]
         : []),
@@ -156,6 +177,30 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       (capabilities.qualityGoalGroupScheduler !== true ||
         !capabilities.qualityGoalGroups ||
         !capabilities.qualityGoalScheduler)) ||
+    (Object.hasOwn(capabilities, "qualityGoalNamedScheduler") &&
+      (capabilities.qualityGoalNamedScheduler !== true ||
+        !capabilities.qualityGoalScheduler ||
+        (!capabilities.qualityGoalFilmReferences &&
+          !capabilities.qualityGoalSeries))) ||
+    (Object.hasOwn(capabilities, "qualityGoalFilmReferences") &&
+      (capabilities.qualityGoalFilmReferences !== true ||
+        !capabilities.configured ||
+        !capabilities.sources ||
+        !capabilities.goals ||
+        !capabilities.goalsWrite)) ||
+    (Object.hasOwn(capabilities, "qualityGoalSeriesAggregateScheduler") &&
+      (capabilities.qualityGoalSeriesAggregateScheduler !== true ||
+        !capabilities.qualityGoalSeriesAggregates ||
+        !capabilities.qualityGoalNamedScheduler)) ||
+    (Object.hasOwn(capabilities, "qualityGoalSeriesAggregates") &&
+      (capabilities.qualityGoalSeriesAggregates !== true ||
+        !capabilities.qualityGoalSeries)) ||
+    (Object.hasOwn(capabilities, "qualityGoalSeries") &&
+      (capabilities.qualityGoalSeries !== true ||
+        !capabilities.configured ||
+        !capabilities.sources ||
+        !capabilities.goals ||
+        !capabilities.goalsWrite)) ||
     (Object.hasOwn(capabilities, "qualityGoalGroups") &&
       (capabilities.qualityGoalGroups !== true ||
         !capabilities.configured ||
@@ -762,6 +807,22 @@ function CataloguePanel({
                         beginRead={beginRead}
                       />
                     )}
+                  {context.capabilities.qualityGoalSeries &&
+                    kind === "series" &&
+                    row.canonicalId !== null && (
+                      <BusinessSeriesGoalCreate
+                        key={row.source + ":" + row.nativeId + ":series-goal"}
+                        context={context}
+                        source={row.source}
+                        seriesId={row.nativeId}
+                        tvdbId={row.canonicalId}
+                        title={row.title}
+                        locale={locale}
+                        t={t}
+                        onDenied={onDenied}
+                        beginRead={beginRead}
+                      />
+                    )}
                   {context.capabilities.lists && row.canonicalId !== null && (
                     <BusinessListAdd
                       context={context}
@@ -972,9 +1033,11 @@ export function PrivateBusinessPanel({
         <BusinessHistory key={state.revision + ":history"} {...viewProps} />
       )}
       {context.capabilities.goals &&
-        context.items.some((s) => s.kind === "radarr") && (
-          <BusinessGoals key={state.revision + ":goals"} {...viewProps} />
-        )}
+        context.items.some(
+          (s) =>
+            s.kind === "radarr" ||
+            (s.kind === "sonarr" && context.capabilities.qualityGoalSeries),
+        ) && <BusinessGoals key={state.revision + ":goals"} {...viewProps} />}
       {context.capabilities.lists && context.items.length > 0 && (
         <BusinessLists key={state.revision + ":lists"} {...viewProps} />
       )}
