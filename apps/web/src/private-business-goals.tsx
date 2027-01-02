@@ -9,6 +9,11 @@ import {
   parseGoalList,
   parseGoalVisible,
   parseGoalManage,
+  parseGoalSchedule,
+  parseGoalNoticePreference,
+  parseGoalNotices,
+  type GoalScheduleView,
+  type GoalNoticeRow,
   type Criterion,
   type Goal,
   type GoalList,
@@ -132,6 +137,322 @@ function GoalStatus({
     </>
   );
 }
+const schedulerCopy = {
+  fr: {
+    title: "Évaluation planifiée",
+    load: "Consulter la planification",
+    none: "Aucune planification active",
+    daily: "Chaque jour",
+    weekly: "Chaque semaine",
+    off: "Désactiver",
+    notice: "Notifier dans ArrPilot",
+    noneNotice: "Pas de notification",
+    readNotices: "Consulter les notifications d’objectifs",
+    mark: "Marquer comme lu",
+    confirm:
+      "Autoriser uniquement l’observation planifiée de cet objectif, sans rechercher, télécharger ni modifier un média ?",
+    confirmStop: "Arrêter cette évaluation planifiée ?",
+    confirmNotice: "Modifier la préférence de notification interne ?",
+    disabled: "Planificateur indisponible",
+    next: "Prochaine évaluation",
+    unread: "Non lues",
+    previous: "Page précédente",
+    nextPage: "Page suivante",
+    codes: {
+      "goal-met": "Objectif atteint",
+      "profile-changed": "Profil modifié",
+      "group-changed": "Groupe modifié",
+    },
+    status: {
+      enabled: "active",
+      disabled: "désactivée",
+      suspended: "suspendue",
+    },
+  },
+  en: {
+    title: "Scheduled evaluation",
+    load: "Review schedule",
+    none: "No active schedule",
+    daily: "Daily",
+    weekly: "Weekly",
+    off: "Disable",
+    notice: "Notify in ArrPilot",
+    noneNotice: "No notification",
+    readNotices: "Read goal notices",
+    mark: "Mark read",
+    confirm:
+      "Allow only scheduled observation of this goal, without searching, downloading or modifying media?",
+    confirmStop: "Stop scheduled evaluation?",
+    confirmNotice: "Change the internal notice preference?",
+    disabled: "Scheduler unavailable",
+    next: "Next evaluation",
+    unread: "Unread",
+    previous: "Previous page",
+    nextPage: "Next page",
+    codes: {
+      "goal-met": "Goal met",
+      "profile-changed": "Profile changed",
+      "group-changed": "Group changed",
+    },
+    status: {
+      enabled: "enabled",
+      disabled: "disabled",
+      suspended: "suspended",
+    },
+  },
+} as const;
+function GoalScheduleControls({
+  goal,
+  source,
+  locale,
+  api,
+}: {
+  goal: Goal;
+  source: string;
+  locale: Locale;
+  api: ReturnType<typeof useGoalApi>;
+}) {
+  const l = schedulerCopy[locale],
+    [current, setCurrent] = useState<{
+      runnerAvailable: boolean;
+      schedule: GoalScheduleView | null;
+    } | null>(null),
+    [preference, setPreference] = useState<{
+      mode: "none" | "internal";
+      version: number;
+    } | null>(null);
+  const query = { goalId: goal.id, sources: [source] };
+  const applyError = () => api.setMessage("businessGoalUnconfirmed");
+  async function load() {
+    const raw = await api.request("quality-goal-schedule", query);
+    const s = parseGoalSchedule(raw, goal.id, "schedule", goal.version);
+    if (!s) {
+      if (raw !== null) applyError();
+      return;
+    }
+    setCurrent(s);
+    const pref = await api.request("quality-goal-notice-preference", query);
+    const p = parseGoalNoticePreference(pref, goal.id);
+    if (p) setPreference(p);
+    else if (pref !== null) applyError();
+  }
+  async function configure(mode: "daily" | "weekly" | "off") {
+    if (
+      !current ||
+      !goal.canEdit ||
+      current.schedule?.version === 2147483647 ||
+      (mode !== "off" &&
+        (!current.runnerAvailable || goal.status !== "active")) ||
+      !window.confirm(
+        mode === "off"
+          ? l.confirmStop
+          : l.confirm +
+              (goal.targets.length > 1
+                ? "\n" +
+                  goal.targets.map((t) => "TMDb " + t.target.tmdbId).join(" · ")
+                : ""),
+      )
+    )
+      return;
+    const raw = await api.request(
+      "quality-goal-configure-schedule",
+      {
+        ...query,
+        mode,
+        expectedDefinitionVersion: goal.version,
+        expectedScheduleVersion: current.schedule?.version ?? 0,
+        confirmedByUser: true,
+      },
+      true,
+    );
+    const s = parseGoalSchedule(raw, goal.id, "configured", goal.version);
+    if (s && s.schedule?.version === (current.schedule?.version ?? 0) + 1)
+      setCurrent(s);
+    else {
+      setCurrent(null);
+      if (raw !== null) applyError();
+    }
+  }
+  async function notify(mode: "none" | "internal") {
+    if (!preference || !window.confirm(l.confirmNotice)) return;
+    const raw = await api.request(
+      "quality-goal-set-notice-preference",
+      {
+        ...query,
+        mode,
+        expectedVersion: preference.version,
+        confirmedByUser: true,
+      },
+      true,
+    );
+    const p = parseGoalNoticePreference(raw, goal.id);
+    if (p && p.mode === mode && p.version === preference.version + 1)
+      setPreference(p);
+    else {
+      setPreference(null);
+      if (raw !== null) applyError();
+    }
+  }
+  return (
+    <section className="business-scheduler" aria-label={l.title}>
+      <h4>{l.title}</h4>
+      <Button disabled={api.busy} onClick={() => void load()}>
+        {l.load}
+      </Button>
+      {current && (
+        <>
+          <p>
+            {current.schedule ? l.status[current.schedule.status] : l.none}
+            {current.schedule?.nextDueAtMs &&
+              " · " +
+                l.next +
+                ": " +
+                new Intl.DateTimeFormat(locale, {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                }).format(new Date(current.schedule.nextDueAtMs))}
+          </p>
+          {!current.runnerAvailable && <p>{l.disabled}</p>}
+          <div className="business-filters">
+            <Button
+              disabled={
+                api.busy || !current.runnerAvailable || goal.status !== "active"
+              }
+              onClick={() => void configure("daily")}
+            >
+              {l.daily}
+            </Button>
+            <Button
+              disabled={
+                api.busy || !current.runnerAvailable || goal.status !== "active"
+              }
+              onClick={() => void configure("weekly")}
+            >
+              {l.weekly}
+            </Button>
+            <Button
+              disabled={
+                api.busy ||
+                !current.schedule ||
+                current.schedule.status === "disabled"
+              }
+              onClick={() => void configure("off")}
+            >
+              {l.off}
+            </Button>
+          </div>
+          {preference && (
+            <label>
+              {l.notice}
+              <select
+                aria-label={l.notice}
+                disabled={api.busy}
+                value={preference.mode}
+                onChange={(e) =>
+                  void notify(e.target.value as "none" | "internal")
+                }
+              >
+                <option value="none">{l.noneNotice}</option>
+                <option value="internal">{l.notice}</option>
+              </select>
+            </label>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+function GoalNotices({
+  source,
+  locale,
+  api,
+}: {
+  source: string;
+  locale: Locale;
+  api: ReturnType<typeof useGoalApi>;
+}) {
+  const l = schedulerCopy[locale],
+    [current, setCurrent] = useState<{
+      page: number;
+      total: number;
+      unread: number;
+      notices: GoalNoticeRow[];
+    } | null>(null);
+  async function read(page = 1) {
+    const raw = await api.request("quality-goal-notices", {
+      sources: [source],
+      page,
+      unreadOnly: false,
+    });
+    const p = parseGoalNotices(raw, page);
+    if (p) setCurrent({ ...p, page });
+    else if (raw !== null) api.setMessage("businessError");
+  }
+  async function mark(row: GoalNoticeRow) {
+    const raw = await api.request(
+      "quality-goal-mark-notice",
+      { id: row.id, sources: [source] },
+      true,
+    );
+    if (
+      raw &&
+      typeof raw === "object" &&
+      "state" in raw &&
+      raw.state === "quality-goal" &&
+      "result" in raw &&
+      raw.result &&
+      typeof raw.result === "object" &&
+      "state" in raw.result &&
+      raw.result.state === "marked" &&
+      "id" in raw.result &&
+      raw.result.id === row.id
+    )
+      await read(current?.page ?? 1);
+    else if (raw !== null) api.setMessage("businessGoalUnconfirmed");
+  }
+  return (
+    <section className="business-scheduler" aria-label={l.readNotices}>
+      <Button disabled={api.busy} onClick={() => void read()}>
+        {l.readNotices}
+      </Button>
+      {current && (
+        <>
+          <p>
+            {l.unread}: {current.unread}
+          </p>
+          <ul>
+            {current.notices.map((row) => (
+              <li key={row.id}>
+                {l.codes[row.code]} ·{" "}
+                {new Intl.DateTimeFormat(locale, {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                }).format(new Date(row.observedAtMs))}
+                {row.readAtMs === null && (
+                  <Button disabled={api.busy} onClick={() => void mark(row)}>
+                    {l.mark}
+                  </Button>
+                )}
+              </li>
+            ))}
+          </ul>
+          <Button
+            disabled={api.busy || current.page === 1}
+            onClick={() => void read(current.page - 1)}
+          >
+            {l.previous}
+          </Button>
+          <Button
+            disabled={api.busy || current.page * 20 >= current.total}
+            onClick={() => void read(current.page + 1)}
+          >
+            {l.nextPage}
+          </Button>
+        </>
+      )}
+    </section>
+  );
+}
 function GoalWorkspace(props: Props & { source: string; locale: Locale }) {
   const { t, source, locale, context } = props;
   const api = useGoalApi(props, source);
@@ -142,7 +463,12 @@ function GoalWorkspace(props: Props & { source: string; locale: Locale }) {
       sources: [source],
       page: p,
     });
-    const value = parseGoalList(raw, source, p);
+    const value = parseGoalList(
+      raw,
+      source,
+      p,
+      context.capabilities.qualityGoalGroups ? 10 : 1,
+    );
     if (value) setPage(value);
     else if (raw !== null) api.setMessage("businessError");
   }
@@ -171,7 +497,13 @@ function GoalWorkspace(props: Props & { source: string; locale: Locale }) {
     );
     const result =
       action === "refresh"
-        ? parseGoalVisible(raw, source, g.id, g.version)
+        ? parseGoalVisible(
+            raw,
+            source,
+            g.id,
+            g.version,
+            context.capabilities.qualityGoalGroups ? 10 : 1,
+          )
         : parseGoalManage(raw, g.id, g.version, action);
     if (!result) {
       if (raw !== null) api.setMessage("businessGoalUnconfirmed");
@@ -185,6 +517,9 @@ function GoalWorkspace(props: Props & { source: string; locale: Locale }) {
         {t("businessGoalsRead")}
       </Button>
       <GoalStatus {...api} t={t} />
+      {context.capabilities.qualityGoalScheduler && (
+        <GoalNotices source={source} locale={locale} api={api} />
+      )}
       {page && (
         <>
           {!page.goals.length && (
@@ -195,9 +530,13 @@ function GoalWorkspace(props: Props & { source: string; locale: Locale }) {
               <li className="line" key={g.id}>
                 <div>
                   <strong>
-                    {t("businessGoalFilm", {
-                      number: g.targets[0].target.tmdbId,
-                    })}
+                    {g.targets.length === 1
+                      ? t("businessGoalFilm", {
+                          number: g.targets[0].target.tmdbId,
+                        })
+                      : locale === "fr"
+                        ? `${g.targets.length} films sélectionnés`
+                        : `${g.targets.length} selected films`}
                   </strong>
                   <p>
                     {t(label(g.criterion))} ·{" "}
@@ -207,6 +546,19 @@ function GoalWorkspace(props: Props & { source: string; locale: Locale }) {
                         : "businessGoalPaused",
                     )}
                   </p>
+                  {g.targets.length > 1 && (
+                    <p>
+                      {g.targets
+                        .map((row) => "TMDb " + row.target.tmdbId)
+                        .join(" · ")}
+                    </p>
+                  )}
+                  {g.progress && g.targets.length > 1 && (
+                    <p>
+                      {g.progress.met}/{g.progress.total}{" "}
+                      {locale === "fr" ? "objectifs atteints" : "targets met"}
+                    </p>
+                  )}
                   {g.dueOn && (
                     <small>
                       {t("businessGoalDue")}: {g.dueOn}
@@ -218,6 +570,18 @@ function GoalWorkspace(props: Props & { source: string; locale: Locale }) {
                       ` · ${new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(new Date(g.progress.evaluatedAt))}`}
                   </p>
                 </div>
+                {g.canEdit &&
+                  (g.targets.length === 1 ||
+                    context.capabilities.qualityGoalGroupScheduler) &&
+                  context.capabilities.qualityGoalScheduler && (
+                    <GoalScheduleControls
+                      key={g.id + ":" + g.version}
+                      goal={g}
+                      source={source}
+                      locale={locale}
+                      api={api}
+                    />
+                  )}
                 {g.canEdit && context.capabilities.goalsWrite && (
                   <div className="business-filters">
                     <Button
@@ -400,5 +764,182 @@ export function BusinessGoalCreate(
       )}
       <GoalStatus {...api} t={t} />
     </div>
+  );
+}
+
+/** A local personal objective for an exact, bounded selection on this page.
+ * Selecting and reviewing does not run native commands or alter monitoring. */
+export function BusinessGoalGroupCreate(
+  props: Props & {
+    source: string;
+    locale: Locale;
+    rows: {
+      source: string;
+      nativeId: number;
+      canonicalId: number | null;
+      title: string;
+    }[];
+  },
+) {
+  const { source, locale, rows, t, context } = props;
+  const api = useGoalApi(props, source);
+  const [selection, setSelection] = useState<number[]>([]);
+  const [criterion, setCriterion] = useState<Criterion>("declared-file");
+  const [date, setDate] = useState("");
+  const [open, setOpen] = useState(false);
+  const eligible = rows.filter(
+    (r) => r.source === source && r.canonicalId !== null,
+  );
+  const chosen = eligible.filter((r) => selection.includes(r.nativeId));
+  const l =
+    locale === "fr"
+      ? {
+          title: "Objectif pour plusieurs films",
+          select: "Sélectionner de 2 à 10 films de cette page",
+          prepare: "Vérifier la sélection",
+          confirm: "Créer l’objectif groupé",
+          review: "Sélection exacte à observer",
+          prompt:
+            "Créer cet objectif personnel pour les films sélectionnés, sans recherche ni changement dans Arr ?",
+          cancel: "Annuler",
+          created: "Objectif groupé créé et vérifié.",
+        }
+      : {
+          title: "Goal for several films",
+          select: "Select 2–10 films from this page",
+          prepare: "Review selection",
+          confirm: "Create group goal",
+          review: "Exact selection to observe",
+          prompt:
+            "Create this personal goal for the selected films, without searching or changing Arr?",
+          cancel: "Cancel",
+          created: "Group goal created and verified.",
+        };
+  const [created, setCreated] = useState(false);
+  const [verified, setVerified] = useState(false);
+  const valid =
+    chosen.length >= 2 &&
+    chosen.length <= 10 &&
+    chosen.length === selection.length &&
+    new Set(chosen.map((r) => r.canonicalId)).size === chosen.length &&
+    due(date || null);
+  async function submit() {
+    if (
+      !context.capabilities.qualityGoalGroups ||
+      !valid ||
+      !open ||
+      created ||
+      !window.confirm(l.prompt)
+    )
+      return;
+    const targets = chosen.map((row) => ({
+      source,
+      target: {
+        kind: "film" as const,
+        movieId: row.nativeId,
+        tmdbId: row.canonicalId!,
+      },
+    }));
+    const raw = await api.request(
+      "quality-goal-create",
+      { criterion, dueOn: date || null, targets, confirmedByUser: true },
+      true,
+    );
+    const id = parseGoalCreated(raw);
+    if (!id) {
+      if (raw !== null) api.setMessage("businessGoalUnconfirmed");
+      return;
+    }
+    setOpen(false);
+    setCreated(true);
+    const observed = parseGoalVisible(
+      await api.request("quality-goal-read", { goalId: id, sources: [source] }),
+      source,
+      id,
+      1,
+      10,
+    );
+    if (
+      observed &&
+      observed.criterion === criterion &&
+      observed.dueOn === (date || null) &&
+      JSON.stringify(observed.targets) === JSON.stringify(targets)
+    )
+      setVerified(true);
+    else api.setMessage("businessGoalUnconfirmed");
+  }
+  return (
+    <section className="business-scheduler" aria-label={l.title}>
+      <h3>{l.title}</h3>
+      <p>{l.select}</p>
+      {!open && !created && (
+        <div className="business-filters">
+          {eligible.map((r) => (
+            <label key={r.nativeId}>
+              <input
+                type="checkbox"
+                checked={selection.includes(r.nativeId)}
+                disabled={
+                  api.busy ||
+                  (!selection.includes(r.nativeId) && selection.length >= 10)
+                }
+                onChange={(e) =>
+                  setSelection((old) =>
+                    e.target.checked
+                      ? [...old, r.nativeId]
+                      : old.filter((id) => id !== r.nativeId),
+                  )
+                }
+              />
+              {r.title}
+            </label>
+          ))}
+          <label>
+            {t("businessGoalCriterion")}
+            <select
+              value={criterion}
+              onChange={(e) => setCriterion(e.target.value as Criterion)}
+            >
+              {criteria.map((c) => (
+                <option key={c} value={c}>
+                  {t(label(c))}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t("businessGoalDue")}
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+            />
+          </label>
+          <Button disabled={!valid || api.busy} onClick={() => setOpen(true)}>
+            {l.prepare}
+          </Button>
+        </div>
+      )}
+      {open && (
+        <div>
+          <p>{l.review}</p>
+          <ul>
+            {chosen.map((r) => (
+              <li key={r.nativeId}>
+                {r.title} · TMDb {r.canonicalId}
+              </li>
+            ))}
+          </ul>
+          <Button disabled={!valid || api.busy} onClick={() => void submit()}>
+            {l.confirm}
+          </Button>
+          <Button disabled={api.busy} onClick={() => setOpen(false)}>
+            {l.cancel}
+          </Button>
+        </div>
+      )}
+      {verified && <p role="status">{l.created}</p>}
+      <GoalStatus {...api} t={t} />
+    </section>
   );
 }

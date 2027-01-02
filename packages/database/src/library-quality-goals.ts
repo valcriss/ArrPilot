@@ -1181,8 +1181,10 @@ export function listLibraryQualityGoalsUnderLease(
   raw: unknown,
   auth: unknown,
   singleFilmOnly = false,
+  maxExplicitFilmTargets = 1,
 ): LibraryQualityGoalListedResult {
   if (
+    !int(maxExplicitFilmTargets, 1, 10) ||
     !validActor(actor) ||
     (!validAuthorization(auth) &&
       !isReadAuthorization(auth) &&
@@ -1271,8 +1273,23 @@ export function listLibraryQualityGoalsUnderLease(
       if (
         (!singleFilmOnly ||
           (!value.group &&
-            value.targets.length === 1 &&
-            value.targets[0]?.target.kind === "film")) &&
+            value.targets.length >= 1 &&
+            value.targets.length <= (custom ? 1 : maxExplicitFilmTargets) &&
+            value.targets.every(
+              (t) =>
+                t.target.kind === "film" &&
+                t.source === value.targets[0]?.source,
+            ) &&
+            new Set(
+              value.targets.map((t) =>
+                t.target.kind === "film" ? t.target.movieId : 0,
+              ),
+            ).size === value.targets.length &&
+            new Set(
+              value.targets.map((t) =>
+                t.target.kind === "film" ? t.target.tmdbId : 0,
+              ),
+            ).size === value.targets.length)) &&
         checked(value)
       )
         visible.push(value);
@@ -1630,7 +1647,154 @@ function scheduleRead<T>(
     db?.close();
   }
 }
-function scheduleOwner(db: DatabaseSync, row: ScheduleRow, now: number) {
+type GoalScheduleRealm = "local" | "production" | "production-group";
+const productionRealm = (realm: GoalScheduleRealm) => realm !== "local";
+function productionGoalConsent(db: DatabaseSync, goalId: string) {
+  return db
+    .prepare(
+      "SELECT * FROM library_production_quality_goal_consents WHERE goal_id=?",
+    )
+    .get(goalId);
+}
+function productionGroupGoalConsent(db: DatabaseSync, goalId: string) {
+  return db
+    .prepare(
+      "SELECT selection_digest FROM library_production_quality_goal_group_consents WHERE goal_id=?",
+    )
+    .get(goalId);
+}
+function explicitProductionFilmSelection(
+  d: LibraryQualityGoalDefinition,
+  realm: GoalScheduleRealm,
+) {
+  if (
+    d.group ||
+    d.targets.length < 1 ||
+    d.targets.length > (realm === "production-group" ? 10 : 1)
+  )
+    return false;
+  const native = new Set<number>(),
+    canonical = new Set<number>();
+  return d.targets.every((t) => {
+    if (
+      t.target.kind !== "film" ||
+      t.source !== d.targets[0]?.source ||
+      native.has(t.target.movieId) ||
+      canonical.has(t.target.tmdbId)
+    )
+      return false;
+    native.add(t.target.movieId);
+    canonical.add(t.target.tmdbId);
+    return true;
+  });
+}
+function selectionDigest(d: LibraryQualityGoalDefinition) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify(
+        d.targets.map((t) => [
+          t.source,
+          t.activationId,
+          t.sourceRevision,
+          t.target,
+          t.profileRevision,
+        ]),
+      ),
+    )
+    .digest("hex");
+}
+/** A runtime starting without the independent group opt-in revokes only the
+ * actual group consents and suspends the associated schedule. Even turning
+ * the flag back on cannot restore authority without explicit owner consent. */
+export function revokeDisabledProductionGoalGroupsUnderLease(
+  canonical: string,
+) {
+  return (
+    scheduleTx(canonical, (db) => {
+      db.exec(
+        "UPDATE library_quality_goal_schedules SET status='suspended',reason='authority-changed',version=min(2147483647,version+1),next_due_at_ms=NULL,claim_id=NULL,claimed_at_ms=NULL WHERE status='enabled' AND goal_id IN (SELECT goal_id FROM library_production_quality_goal_group_consents)",
+      );
+      db.exec("DELETE FROM library_production_quality_goal_group_consents");
+      return true as const;
+    }) === true
+  );
+}
+function goalRealmMatches(
+  db: DatabaseSync,
+  goalId: string,
+  realm: GoalScheduleRealm,
+) {
+  const consent = productionGoalConsent(db, goalId);
+  return productionRealm(realm)
+    ? !!consent &&
+        (realm === "production-group" ||
+          !productionGroupGoalConsent(db, goalId))
+    : !consent;
+}
+/** Single-film production schedule approval excludes historical groups and
+ * binds role assignment, exact confirmed MFA factor and source grant epoch. */
+function productionGoalAuthority(
+  db: DatabaseSync,
+  actor: string,
+  d: LibraryQualityGoalDefinition,
+  realm: GoalScheduleRealm,
+) {
+  const target = d.targets[0];
+  if (!target || !explicitProductionFilmSelection(d, realm)) return null;
+  const row = db
+    .prepare(
+      `SELECT ar.revision,f.id AS factor_id,f.confirmed_at_ms,gr.revision AS grant_revision,c.base_url
+    FROM user_accounts u JOIN roles r ON r.key=u.role_key AND r.is_builtin=1
+    JOIN account_role_assignment_revisions ar ON ar.user_id=u.id
+    JOIN totp_factors f ON f.user_id=u.id
+    JOIN arr_instance_grants g ON g.user_id=u.id AND g.instance_id=?
+    JOIN custom_source_grant_revisions gr ON gr.user_id=g.user_id AND gr.instance_id=g.instance_id
+    JOIN arr_instance_connections c ON c.instance_id=g.instance_id
+    WHERE u.id=? AND u.is_active=1 AND r.key IN ('administrator','user')
+    AND g.level IN ('read','write') AND f.confirmed_at_ms IS NOT NULL`,
+    )
+    .get(target.source, actor);
+  return row &&
+    int(row.revision, 1, Number.MAX_SAFE_INTEGER) &&
+    typeof row.factor_id === "string" &&
+    row.factor_id.length > 0 &&
+    row.factor_id.length <= 128 &&
+    int(row.confirmed_at_ms, 1, Number.MAX_SAFE_INTEGER) &&
+    text(row.grant_revision, /^[0-9a-f]{32}$/u) &&
+    typeof row.base_url === "string" &&
+    row.base_url.startsWith("https://")
+    ? {
+        assignmentRevision: row.revision,
+        factorId: row.factor_id,
+        factorAt: row.confirmed_at_ms,
+        grantRevision: row.grant_revision,
+        groupDigest: d.targets.length > 1 ? selectionDigest(d) : null,
+      }
+    : null;
+}
+function productionGoalMfa(
+  db: DatabaseSync,
+  actor: string,
+  digest: Uint8Array,
+  now: number,
+) {
+  const sessionId = db
+    .prepare(
+      "SELECT id FROM web_sessions WHERE user_id=? AND token_digest=? AND revoked_at_ms IS NULL",
+    )
+    .get(actor, digest)?.id;
+  return (
+    typeof sessionId === "string" &&
+    validSession(db, actor, digest, now) &&
+    readLiveSessionAssurance(db, sessionId, actor, now) === "mfa"
+  );
+}
+function scheduleOwner(
+  db: DatabaseSync,
+  row: ScheduleRow,
+  now: number,
+  realm: GoalScheduleRealm = "local",
+) {
   const owner = db
     .prepare("SELECT creator_id AS actor FROM library_quality_goals WHERE id=?")
     .get(row.goalId)?.actor;
@@ -1645,6 +1809,26 @@ function scheduleOwner(db: DatabaseSync, row: ScheduleRow, now: number) {
     !d.targets.every((t) => !!binding(db, owner, t, true))
   )
     return null;
+  if (!goalRealmMatches(db, row.goalId, realm)) return null;
+  if (productionRealm(realm)) {
+    const authority = productionGoalAuthority(db, owner, d, realm),
+      consent = productionGoalConsent(db, row.goalId),
+      group = productionGroupGoalConsent(db, row.goalId);
+    if (
+      !authority ||
+      !consent ||
+      consent.schedule_version !== row.version ||
+      consent.definition_version !== row.definitionVersion ||
+      consent.assignment_revision !== authority.assignmentRevision ||
+      consent.factor_id !== authority.factorId ||
+      consent.factor_confirmed_at_ms !== authority.factorAt ||
+      consent.source_grant_revision !== authority.grantRevision ||
+      (authority.groupDigest === null
+        ? !!group
+        : group?.selection_digest !== authority.groupDigest)
+    )
+      return null;
+  }
   return { actor: owner, definition: d };
 }
 function suspendSchedule(
@@ -1663,7 +1847,12 @@ function exactClaim(raw: unknown): raw is Claim {
     text(raw.claimId, uuid)
   );
 }
-function liveClaim(db: DatabaseSync, claim: Claim, now: number) {
+function liveClaim(
+  db: DatabaseSync,
+  claim: Claim,
+  now: number,
+  realm: GoalScheduleRealm = "local",
+) {
   const row = scheduleFor(db, claim.goalId);
   if (
     !row ||
@@ -1673,7 +1862,7 @@ function liveClaim(db: DatabaseSync, claim: Claim, now: number) {
     !int(row.claimedAtMs, now - claimTtlMs + 1, now)
   )
     return null;
-  const owner = scheduleOwner(db, row, now);
+  const owner = scheduleOwner(db, row, now, realm);
   return owner ? { row, ...owner } : null;
 }
 
@@ -1685,6 +1874,7 @@ export function configureLibraryQualityGoalScheduleUnderLease(
   actor: unknown,
   raw: unknown,
   auth: unknown,
+  realm: GoalScheduleRealm = "local",
 ): ScheduleResult {
   if (
     !validActor(actor) ||
@@ -1709,6 +1899,20 @@ export function configureLibraryQualityGoalScheduleUnderLease(
     const now = Date.now(),
       d = readOwnedDefinition(db, actor, goalId, now);
     if (!d?.canEdit) return denied;
+    const existingConsent = productionGoalConsent(db, goalId);
+    if (realm === "local" && existingConsent) return denied;
+    const authority =
+      productionRealm(realm) && mode !== "off"
+        ? productionGoalAuthority(db, actor, d, realm)
+        : null;
+    if (
+      productionRealm(realm) &&
+      (!("sessionDigest" in auth) ||
+        (mode !== "off" &&
+          (!authority ||
+            !productionGoalMfa(db, actor, auth.sessionDigest, now))))
+    )
+      return denied;
     const bindRequired = mode !== "off" || !("sessionDigest" in auth);
     const first = bindRequired
       ? authorizeAll(db, actor, d.targets, auth, true)
@@ -1771,6 +1975,45 @@ export function configureLibraryQualityGoalScheduleUnderLease(
       } finally {
         last?.fill(0);
       }
+      if (productionRealm(realm)) {
+        if (mode === "off") {
+          db.prepare(
+            "DELETE FROM library_production_quality_goal_consents WHERE goal_id=?",
+          ).run(goalId);
+        } else {
+          const fresh = productionGoalAuthority(db, actor, d, realm);
+          if (
+            !authority ||
+            !fresh ||
+            JSON.stringify(authority) !== JSON.stringify(fresh) ||
+            !("sessionDigest" in auth) ||
+            !productionGoalMfa(db, actor, auth.sessionDigest, Date.now())
+          )
+            throw Error("PRODUCTION_GOAL_SCHEDULE_REVOKED");
+          db.prepare(
+            `INSERT INTO library_production_quality_goal_consents VALUES(?,?,?,?,?,?,?)
+             ON CONFLICT(goal_id) DO UPDATE SET schedule_version=excluded.schedule_version,definition_version=excluded.definition_version,
+             assignment_revision=excluded.assignment_revision,factor_id=excluded.factor_id,
+             factor_confirmed_at_ms=excluded.factor_confirmed_at_ms,source_grant_revision=excluded.source_grant_revision`,
+          ).run(
+            goalId,
+            version,
+            d.version,
+            authority.assignmentRevision,
+            authority.factorId,
+            authority.factorAt,
+            authority.grantRevision,
+          );
+          if (authority.groupDigest !== null) {
+            db.prepare(
+              "INSERT INTO library_production_quality_goal_group_consents VALUES(?,?) ON CONFLICT(goal_id) DO UPDATE SET selection_digest=excluded.selection_digest",
+            ).run(goalId, authority.groupDigest);
+          } else
+            db.prepare(
+              "DELETE FROM library_production_quality_goal_group_consents WHERE goal_id=?",
+            ).run(goalId);
+        }
+      }
       const row = scheduleFor(db, goalId);
       if (!row) throw Error("GOAL_SCHEDULE_INVALID");
       return { state: "configured", schedule: showSchedule(row) };
@@ -1787,6 +2030,7 @@ export function readLibraryQualityGoalScheduleUnderLease(
   actor: unknown,
   id: unknown,
   auth: unknown,
+  realm: GoalScheduleRealm = "local",
 ): ScheduleResult {
   if (
     !validActor(actor) ||
@@ -1836,7 +2080,25 @@ export function readLibraryQualityGoalScheduleUnderLease(
         }
       } else return denied;
       const row = scheduleFor(db, id);
-      return { state: "schedule", schedule: row ? showSchedule(row) : null };
+      // Preserve CAS version so an owner can explicitly configure a legacy
+      // schedule, but never present it as enabled in a different realm.
+      return {
+        state: "schedule",
+        schedule: row
+          ? goalRealmMatches(db, id, realm) &&
+            (!productionRealm(realm) ||
+              d.targets.length === 1 ||
+              productionGroupGoalConsent(db, id)?.selection_digest ===
+                selectionDigest(d))
+            ? showSchedule(row)
+            : {
+                ...showSchedule(row),
+                status: "disabled",
+                reason: "disabled",
+                nextDueAtMs: null,
+              }
+          : null,
+      };
     }) ?? unavailable
   );
 }
@@ -1845,6 +2107,7 @@ export function readLibraryQualityGoalScheduleUnderLease(
  * of producing a restart burst. No changes to native media are possible. */
 export function claimLibraryQualityGoalScheduleUnderLease(
   canonical: string,
+  realm: GoalScheduleRealm = "local",
 ): CycleResult {
   return scheduleTx(canonical, (db): CycleResult => {
     const now = Date.now();
@@ -1856,7 +2119,20 @@ export function claimLibraryQualityGoalScheduleUnderLease(
         .get(),
     );
     if (prior) {
-      if (!scheduleOwner(db, prior, now)) {
+      if (!goalRealmMatches(db, prior.goalId, realm)) {
+        // The global single claim can outlive a runtime switch; do not
+        // execute or revoke the foreign realm. Expired claims skip one interval.
+        if (
+          prior.claimedAtMs !== null &&
+          int(prior.claimedAtMs, now - claimTtlMs + 1, now)
+        )
+          return { state: "busy" };
+        db.prepare(
+          "UPDATE library_quality_goal_schedules SET reason='interrupted',claim_id=NULL,claimed_at_ms=NULL,next_due_at_ms=? WHERE goal_id=? AND claim_id=?",
+        ).run(now + prior.intervalDays * dayMs, prior.goalId, prior.claimId);
+        return { state: "interrupted" };
+      }
+      if (!scheduleOwner(db, prior, now, realm)) {
         suspendSchedule(db, prior.goalId, "authority-changed");
         return { state: "suspended" };
       }
@@ -1873,12 +2149,12 @@ export function claimLibraryQualityGoalScheduleUnderLease(
     const row = asSchedule(
       db
         .prepare(
-          `SELECT ${scheduleColumns} FROM library_quality_goal_schedules WHERE status='enabled' AND next_due_at_ms<=? ORDER BY next_due_at_ms,goal_id LIMIT 1`,
+          `SELECT ${scheduleColumns} FROM library_quality_goal_schedules WHERE status='enabled' AND next_due_at_ms<=? AND (EXISTS(SELECT 1 FROM library_production_quality_goal_consents p WHERE p.goal_id=library_quality_goal_schedules.goal_id))=? ORDER BY next_due_at_ms,goal_id LIMIT 1`,
         )
-        .get(now),
+        .get(now, productionRealm(realm) ? 1 : 0),
     );
     if (!row) return { state: "idle" };
-    const owner = scheduleOwner(db, row, now);
+    const owner = scheduleOwner(db, row, now, realm);
     if (!owner) {
       suspendSchedule(db, row.goalId, "authority-changed");
       return { state: "suspended" };
@@ -1901,11 +2177,12 @@ export function claimLibraryQualityGoalScheduleUnderLease(
 export function preflightLibraryQualityGoalScheduleUnderLease(
   canonical: string,
   raw: unknown,
+  realm: GoalScheduleRealm = "local",
 ): CycleResult {
   if (!exactClaim(raw)) return invalid;
   return (
     scheduleRead(canonical, (db): CycleResult => {
-      const ctx = liveClaim(db, raw, Date.now());
+      const ctx = liveClaim(db, raw, Date.now(), realm);
       return ctx
         ? { state: "authorized", actor: ctx.actor, definition: ctx.definition }
         : denied;
@@ -1918,6 +2195,7 @@ export function finishLibraryQualityGoalScheduleUnderLease(
   canonical: string,
   raw: unknown,
   result: unknown,
+  realm: GoalScheduleRealm = "local",
 ): CycleResult {
   if (
     !exactClaim(raw) ||
@@ -1926,7 +2204,7 @@ export function finishLibraryQualityGoalScheduleUnderLease(
     return invalid;
   return scheduleTx(canonical, (db): CycleResult => {
     const now = Date.now(),
-      ctx = liveClaim(db, raw, now);
+      ctx = liveClaim(db, raw, now, realm);
     if (!ctx) return denied;
     const { row, definition: d } = ctx;
     const wrapped = "groupCheck" in result;
@@ -1981,7 +2259,8 @@ export function finishLibraryQualityGoalScheduleUnderLease(
         progress.profileChanged,
       );
     }
-    if (!liveClaim(db, raw, Date.now())) throw Error("GOAL_SCHEDULE_REVOKED");
+    if (!liveClaim(db, raw, Date.now(), realm))
+      throw Error("GOAL_SCHEDULE_REVOKED");
     if (check) applyGroupCheck(db, d, check);
     if (progress && !superseded)
       recordQualityGoalMilestone(db, d, progress, now);
@@ -2014,11 +2293,13 @@ export function readLibraryQualityGoalScheduleKeyUnderLease(
   address: unknown,
   digest: unknown,
   open: (encoded: string, context: SecretEnvelopeContext) => Buffer | null,
+  realm: GoalScheduleRealm = "local",
 ): Buffer | null {
   if (
     !exactClaim(raw) ||
     !text(source, sourcePattern) ||
     typeof baseUrl !== "string" ||
+    (productionRealm(realm) && !baseUrl.startsWith("https://")) ||
     typeof address !== "string" ||
     !isIP(address) ||
     !(digest instanceof Uint8Array) ||
@@ -2029,7 +2310,7 @@ export function readLibraryQualityGoalScheduleKeyUnderLease(
   let handed: Buffer | null = null;
   try {
     return scheduleRead(canonical, (db) => {
-      const ctx = liveClaim(db, raw, Date.now());
+      const ctx = liveClaim(db, raw, Date.now(), realm);
       if (!ctx || !ctx.definition.targets.some((t) => t.source === source))
         return null;
       const row = db
@@ -2056,7 +2337,7 @@ export function readLibraryQualityGoalScheduleKeyUnderLease(
           key.length > 256 ||
           !key.every((b) => b >= 33 && b <= 126) ||
           !timingSafeEqual(createHash("sha256").update(key).digest(), digest) ||
-          !liveClaim(db, raw, Date.now())
+          !liveClaim(db, raw, Date.now(), realm)
         )
           return null;
         handed = key;
@@ -2075,10 +2356,11 @@ export function readLibraryQualityGoalScheduleKeyUnderLease(
 export function suspendLibraryQualityGoalScheduleUnderLease(
   canonical: string,
   raw: unknown,
+  realm: GoalScheduleRealm = "local",
 ): CycleResult {
   if (!exactClaim(raw)) return invalid;
   return scheduleTx(canonical, (db): CycleResult => {
-    const ctx = liveClaim(db, raw, Date.now());
+    const ctx = liveClaim(db, raw, Date.now(), realm);
     if (!ctx) return denied;
     suspendSchedule(db, ctx.row.goalId, "authority-changed");
     return { state: "suspended" };
@@ -2158,11 +2440,15 @@ function visibleNoticeGoal(
   id: string,
   auth: LibraryQualityGoalReadAuthorization,
   scope: string[] | null,
+  realm: GoalScheduleRealm = "local",
 ) {
   const custom = isCustomGoalReadAuth(auth) ? auth : null;
   const d = readOwnedDefinition(db, actor, id, Date.now(), custom?.customRead);
   if (
     !d ||
+    (productionRealm(realm) &&
+      (!explicitProductionFilmSelection(d, realm) ||
+        (custom && d.targets.length > 1))) ||
     !d.targets.every(
       (t) =>
         !!binding(db, actor, t, false, custom?.customRead) &&
@@ -2307,6 +2593,7 @@ export function listLibraryQualityGoalNoticesUnderLease(
   actor: unknown,
   raw: unknown,
   auth: unknown,
+  realm: GoalScheduleRealm = "local",
 ): NoticeResult {
   if (
     !validActor(actor) ||
@@ -2322,7 +2609,16 @@ export function listLibraryQualityGoalNoticesUnderLease(
   const { page, sources, unreadOnly } = raw;
   return (
     scheduleRead(canonical, (db): NoticeResult => {
-      return readGoalNotices(db, actor, page, sources, unreadOnly, auth);
+      return readGoalNotices(
+        db,
+        actor,
+        page,
+        sources,
+        unreadOnly,
+        auth,
+        Date.now(),
+        realm,
+      );
     }) ?? unavailable
   );
 }
@@ -2334,6 +2630,7 @@ function readGoalNotices(
   unreadOnly: boolean,
   auth: LibraryQualityGoalReadAuthorization,
   now = Date.now(),
+  realm: GoalScheduleRealm = "local",
 ): NoticeResult {
   if (
     sources === null &&
@@ -2351,7 +2648,8 @@ function readGoalNotices(
   for (const row of rows) {
     const n = parseGoalNotice(row, now);
     if (!n) return unavailable;
-    if (visibleNoticeGoal(db, actor, n.goalId, auth, sources)) notices.push(n);
+    if (visibleNoticeGoal(db, actor, n.goalId, auth, sources, realm))
+      notices.push(n);
   }
   if (
     sources === null &&
@@ -2360,7 +2658,9 @@ function readGoalNotices(
   )
     return denied;
   if (
-    notices.some((n) => !visibleNoticeGoal(db, actor, n.goalId, auth, sources))
+    notices.some(
+      (n) => !visibleNoticeGoal(db, actor, n.goalId, auth, sources, realm),
+    )
   )
     return denied;
   const filtered = unreadOnly
@@ -2448,6 +2748,7 @@ export function markLibraryQualityGoalNoticeUnderLease(
   actor: unknown,
   raw: unknown,
   auth: unknown,
+  realm: GoalScheduleRealm = "local",
 ): NoticeResult {
   if (
     !validActor(actor) ||
@@ -2467,7 +2768,7 @@ export function markLibraryQualityGoalNoticeUnderLease(
         .get(actor, id, now - noticeRetentionMs, now);
     const n = row ? parseGoalNotice(row, now) : null;
     if (!n) return denied;
-    const d = visibleNoticeGoal(db, actor, n.goalId, auth, sources);
+    const d = visibleNoticeGoal(db, actor, n.goalId, auth, sources, realm);
     if (!d) return denied;
     const first = authorizeAll(db, actor, d.targets, auth, false);
     if (!first) return denied;

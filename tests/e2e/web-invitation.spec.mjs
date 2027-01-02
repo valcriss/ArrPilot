@@ -1361,6 +1361,11 @@ async function startFixture(
     groupMonitoringMode ||
     policyMonitoringMode;
   const schedulerMode = customRoleMode === "source-context-scheduler";
+  const goalScheduleMode = customRoleMode === "source-context-goal-schedule";
+  const goalGroupScheduleMode =
+    customRoleMode === "source-context-goal-group-schedule";
+  const goalGroupMode =
+    customRoleMode === "source-context-goal-group" || goalGroupScheduleMode;
   const targetedMode =
     customRoleMode === "source-context-targeted-search" || schedulerMode;
   const grabMode = customRoleMode === "source-context-native-release-grab";
@@ -1373,6 +1378,8 @@ async function startFixture(
     targetedMode ||
     grabMode ||
     wantedPreferenceMode ||
+    goalScheduleMode ||
+    goalGroupMode ||
     customRoleMode === "source-context-catalogue" ||
     customRoleMode === "source-context-observations" ||
     customRoleMode === "source-context-receipts";
@@ -2002,6 +2009,15 @@ async function startFixture(
             : {}),
           ...(targetedMode ? { ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1" } : {}),
           ...(schedulerMode ? { ARRPILOT_PRODUCTION_SCHEDULER: "1" } : {}),
+          ...(goalScheduleMode || goalGroupScheduleMode
+            ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_SCHEDULER: "1" }
+            : {}),
+          ...(goalGroupMode
+            ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUPS: "1" }
+            : {}),
+          ...(goalGroupScheduleMode
+            ? { ARRPILOT_PRODUCTION_QUALITY_GOAL_GROUP_SCHEDULER: "1" }
+            : {}),
           ...(grabMode ? { ARRPILOT_PRODUCTION_RELEASE_GRAB: "1" } : {}),
           ...(customRoleMode === "source-context" || catalogueMode
             ? { ARRPILOT_SOURCE_APPROVAL_FILE: contextApproval }
@@ -9905,6 +9921,385 @@ test("production scheduled search Web draft and separate rule confirmation deskt
       timeout: 30000,
     });
     expect(f.catalogueRelay.searchWrites).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("production personal goal schedule explicit Web consent desktop and mobile", async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-goal-schedule",
+  );
+  try {
+    const source = "arr-11111111-1111-4111-8111-111111111111",
+      path = "/api/v1/local/active-arr-connections";
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const signed = await f.send(
+      "/api/v1/demo/login/recovery",
+      {
+        code: f.adminBackupCode,
+      },
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const cookie = signed.cookies
+        .find((c) => c.startsWith("__Host-arrpilot-session="))
+        .split(";")[0],
+      i = cookie.indexOf("=");
+    const context = JSON.parse((await f.send(path, undefined, cookie)).body);
+    expect(context.capabilities).toMatchObject({
+      administrator: true,
+      goalsWrite: true,
+      qualityGoalScheduler: true,
+    });
+    const created = await f.send(
+      path,
+      {
+        action: "quality-goal-create",
+        query: {
+          criterion: "declared-file",
+          dueOn: null,
+          confirmedByUser: true,
+          targets: [
+            { source, target: { kind: "film", movieId: 7, tmdbId: 42000 } },
+          ],
+        },
+      },
+      cookie,
+      { "X-ArrPilot-Csrf": context.csrf },
+    );
+    expect(created.status).toBe(200);
+    expect(JSON.parse(created.body).result).toMatchObject({ state: "created" });
+    await page.context().addCookies([
+      {
+        name: cookie.slice(0, i),
+        value: cookie.slice(i + 1),
+        url: f.origin,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+      },
+    ]);
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    const goals = page.getByRole("region", {
+      name: "Objectifs qualité personnels",
+    });
+    await goals
+      .getByRole("button", { name: "Consulter mes objectifs" })
+      .click();
+    const controls = goals.getByRole("region", {
+      name: "Évaluation planifiée",
+    });
+    await controls
+      .getByRole("button", { name: "Consulter la planification" })
+      .click();
+    await expect(
+      controls.getByText("Aucune planification active", { exact: true }),
+    ).toBeVisible();
+    const hits = f.catalogueRelay.hits.length;
+    page.once("dialog", (d) => d.dismiss());
+    await controls.getByRole("button", { name: "Chaque jour" }).click();
+    await expect(
+      controls.getByText("Aucune planification active", { exact: true }),
+    ).toBeVisible();
+    page.on("dialog", (d) => d.accept());
+    const changed = (mode) =>
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          response.url().endsWith(path) &&
+          response.request().postDataJSON()?.action ===
+            "quality-goal-configure-schedule" &&
+          response.request().postDataJSON()?.query?.mode === mode,
+      );
+    const first = changed("daily");
+    await controls.getByRole("button", { name: "Chaque jour" }).click();
+    expect(await (await first).json()).toMatchObject({
+      result: {
+        state: "configured",
+        schedule: { version: 1, intervalDays: 1, status: "enabled" },
+      },
+    });
+    await expect(controls.getByText(/Prochaine évaluation/)).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+    ).toBeLessThanOrEqual(390);
+    const weekly = changed("weekly");
+    await controls.getByRole("button", { name: "Chaque semaine" }).click();
+    expect(await (await weekly).json()).toMatchObject({
+      result: {
+        state: "configured",
+        schedule: { version: 2, intervalDays: 7, status: "enabled" },
+      },
+    });
+    await expect(controls.getByText(/Prochaine évaluation/)).toBeVisible();
+    const stop = changed("off");
+    await controls.getByRole("button", { name: "Désactiver" }).click();
+    expect(await (await stop).json()).toMatchObject({
+      result: {
+        state: "configured",
+        schedule: { version: 3, status: "disabled", nextDueAtMs: null },
+      },
+    });
+    await expect(
+      controls.getByText("désactivée", { exact: true }),
+    ).toBeVisible();
+    expect(f.catalogueRelay.hits).toHaveLength(hits);
+    expect(f.catalogueRelay.rejected).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("production selected film group goal confirms exact catalogue selection desktop and mobile", async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-goal-group",
+  );
+  try {
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const signed = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const cookie = signed.cookies
+        .find((c) => c.startsWith("__Host-arrpilot-session="))
+        .split(";")[0],
+      i = cookie.indexOf("=");
+    await page.context().addCookies([
+      {
+        name: cookie.slice(0, i),
+        value: cookie.slice(i + 1),
+        url: f.origin,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+      },
+    ]);
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    await page.getByRole("button", { name: "Consulter", exact: true }).click();
+    const group = page.getByRole("region", {
+      name: "Objectif pour plusieurs films",
+    });
+    await group.getByRole("checkbox", { name: "Fictional film 01" }).check();
+    await group.getByRole("checkbox", { name: "Fictional film 02" }).check();
+    await group.getByRole("button", { name: "Vérifier la sélection" }).click();
+    await expect(
+      group.getByText("Fictional film 01 · TMDb 42000"),
+    ).toBeVisible();
+    await expect(
+      group.getByText("Fictional film 02 · TMDb 42001"),
+    ).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+    ).toBeLessThanOrEqual(390);
+    page.on("dialog", (d) => d.accept());
+    const responseFor = (action) =>
+      page.waitForResponse(
+        (response) =>
+          response.request().method() === "POST" &&
+          response.url().endsWith("/api/v1/local/active-arr-connections") &&
+          response.request().postDataJSON()?.action === action,
+      );
+    const creation = responseFor("quality-goal-create"),
+      reread = responseFor("quality-goal-read");
+    await group
+      .getByRole("button", { name: "Créer l’objectif groupé" })
+      .click();
+    const saved = await (await creation).json();
+    expect(saved).toMatchObject({
+      state: "quality-goal",
+      result: { state: "created", version: 1 },
+    });
+    expect(await (await reread).json()).toMatchObject({
+      state: "quality-goal",
+      result: {
+        state: "visible",
+        goal: {
+          id: saved.result.goalId,
+          targets: [
+            {
+              source: "arr-11111111-1111-4111-8111-111111111111",
+              target: { kind: "film", movieId: 7, tmdbId: 42000 },
+            },
+            {
+              source: "arr-11111111-1111-4111-8111-111111111111",
+              target: { kind: "film", movieId: 8, tmdbId: 42001 },
+            },
+          ],
+        },
+      },
+    });
+    await expect(
+      group.getByText("Objectif groupé créé et vérifié."),
+    ).toBeVisible();
+    expect(f.catalogueRelay.rejected).toEqual([]);
+  } finally {
+    await f.close();
+  }
+});
+
+test("production selected group schedule requires exact independent Web confirmation desktop and mobile", async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-goal-group-schedule",
+  );
+  try {
+    const source = "arr-11111111-1111-4111-8111-111111111111",
+      path = "/api/v1/local/active-arr-connections";
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const signed = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const cookie = signed.cookies
+        .find((c) => c.startsWith("__Host-arrpilot-session="))
+        .split(";")[0],
+      i = cookie.indexOf("=");
+    const context = JSON.parse((await f.send(path, undefined, cookie)).body);
+    expect(context.capabilities).toMatchObject({
+      qualityGoalGroups: true,
+      qualityGoalGroupScheduler: true,
+      qualityGoalScheduler: true,
+    });
+    const created = await f.send(
+      path,
+      {
+        action: "quality-goal-create",
+        query: {
+          criterion: "declared-file",
+          dueOn: null,
+          confirmedByUser: true,
+          targets: [
+            { source, target: { kind: "film", movieId: 7, tmdbId: 42000 } },
+            { source, target: { kind: "film", movieId: 8, tmdbId: 42001 } },
+          ],
+        },
+      },
+      cookie,
+      { "X-ArrPilot-Csrf": context.csrf },
+    );
+    expect(JSON.parse(created.body).result.state).toBe("created");
+    await page.context().addCookies([
+      {
+        name: cookie.slice(0, i),
+        value: cookie.slice(i + 1),
+        url: f.origin,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+      },
+    ]);
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    const goals = page.getByRole("region", {
+      name: "Objectifs qualité personnels",
+    });
+    await goals
+      .getByRole("button", { name: "Consulter mes objectifs" })
+      .click();
+    await expect(
+      goals.getByText("2 films sélectionnés", { exact: true }),
+    ).toBeVisible();
+    const controls = goals.getByRole("region", {
+      name: "Évaluation planifiée",
+    });
+    await controls
+      .getByRole("button", { name: "Consulter la planification" })
+      .click();
+    await expect(
+      controls.getByText("Aucune planification active", { exact: true }),
+    ).toBeVisible();
+    const before = f.catalogueRelay.hits.length;
+    page.on("dialog", async (d) => {
+      expect(d.message()).toMatch(/42000.*42001/);
+      await d.accept();
+    });
+    const response = page.waitForResponse(
+      (r) =>
+        r.request().method() === "POST" &&
+        r.url().endsWith(path) &&
+        r.request().postDataJSON()?.action ===
+          "quality-goal-configure-schedule",
+    );
+    await controls.getByRole("button", { name: "Chaque jour" }).click();
+    expect(await (await response).json()).toMatchObject({
+      result: {
+        state: "configured",
+        schedule: { version: 1, status: "enabled", intervalDays: 1 },
+      },
+    });
+    await expect(controls.getByText(/Prochaine évaluation/)).toBeVisible();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+    ).toBeLessThanOrEqual(390);
+    expect(f.catalogueRelay.hits).toHaveLength(before);
+    expect(f.catalogueRelay.rejected).toEqual([]);
   } finally {
     await f.close();
   }

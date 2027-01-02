@@ -1768,6 +1768,52 @@ export function assertDatabaseSchema(databasePath) {
           .get()?.n === 1,
       "DATABASE_SCHEMA_LAYOUT",
     );
+    const productionGoalConsentStatement = manifest
+      .get("20270102153500_production_quality_goal_schedule")
+      ?.sql.split(/\n(?=CREATE |COMMIT;)/u)
+      .find((part) =>
+        part.startsWith(
+          "CREATE TABLE library_production_quality_goal_consents ",
+        ),
+      );
+    requireSchema(
+      productionGoalConsentStatement &&
+        table.get("library_production_quality_goal_consents") &&
+        db
+          .prepare(
+            "SELECT sql FROM sqlite_schema WHERE name='library_production_quality_goal_consents' AND type='table'",
+          )
+          .get()
+          ?.sql?.trim() ===
+          productionGoalConsentStatement.trim().replace(/;$/u, ""),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT goal_id,schedule_version,definition_version,assignment_revision,factor_id,factor_confirmed_at_ms,source_grant_revision FROM library_production_quality_goal_consents LIMIT 0",
+    );
+    const productionGroupGoalStatement = manifest
+      .get("20270102174500_production_quality_goal_group_schedule")
+      ?.sql.split(/\n(?=CREATE |COMMIT;)/u)
+      .find((part) =>
+        part.startsWith(
+          "CREATE TABLE library_production_quality_goal_group_consents ",
+        ),
+      );
+    requireSchema(
+      productionGroupGoalStatement &&
+        table.get("library_production_quality_goal_group_consents") &&
+        db
+          .prepare(
+            "SELECT sql FROM sqlite_schema WHERE name='library_production_quality_goal_group_consents' AND type='table'",
+          )
+          .get()
+          ?.sql?.trim() ===
+          productionGroupGoalStatement.trim().replace(/;$/u, ""),
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    db.prepare(
+      "SELECT goal_id,selection_digest FROM library_production_quality_goal_group_consents LIMIT 0",
+    );
     const qualityScheduleClaimIndex = db
       .prepare(
         "SELECT sql FROM sqlite_schema WHERE type='index' AND name='library_quality_goal_schedules_single_claim_idx' AND tbl_name='library_quality_goal_schedules'",

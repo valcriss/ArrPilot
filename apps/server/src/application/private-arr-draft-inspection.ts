@@ -172,6 +172,7 @@ type Store = Pick<
 type Permission = Readonly<{
   customRead?: Parameters<Store["readPrivateArrDraftBinding"]>[5];
   productionCommandAuthority?: NativeCommandAuthority;
+  productionGroupGoals?: true;
   signal: AbortSignal;
   selectionScope?: string;
   includeLibraryMetadata?: true;

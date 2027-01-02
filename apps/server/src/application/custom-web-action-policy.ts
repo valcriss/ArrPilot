@@ -429,6 +429,9 @@ export function projectProductionBusinessCapabilities(
   nativeGroupMonitoringEnabled = false,
   nativePolicyMonitoringEnabled = false,
   schedulerEnabled = false,
+  qualityGoalSchedulerEnabled = false,
+  qualityGoalGroupsEnabled = false,
+  qualityGoalGroupSchedulerEnabled = false,
 ) {
   const allows = (action: string, review?: string, category?: string) => {
     if (!configured) return false;
@@ -554,6 +557,26 @@ export function projectProductionBusinessCapabilities(
     watch: allows("watch-read"),
     taste: allows("taste-read"),
     lists: allows("lists-read"),
+    ...(configured &&
+    qualityGoalSchedulerEnabled &&
+    identity.kind === "builtin" &&
+    ["administrator", "user"].includes(identity.roleKey)
+      ? { qualityGoalScheduler: true as const }
+      : {}),
+    ...(configured &&
+    qualityGoalGroupsEnabled &&
+    identity.kind === "builtin" &&
+    ["administrator", "user"].includes(identity.roleKey)
+      ? { qualityGoalGroups: true as const }
+      : {}),
+    ...(configured &&
+    qualityGoalGroupsEnabled &&
+    qualityGoalSchedulerEnabled &&
+    qualityGoalGroupSchedulerEnabled &&
+    identity.kind === "builtin" &&
+    ["administrator", "user"].includes(identity.roleKey)
+      ? { qualityGoalGroupScheduler: true as const }
+      : {}),
     goals: allows("quality-goal-list"),
     goalsWrite:
       allows("quality-goal-create") &&
