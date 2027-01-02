@@ -628,3 +628,51 @@ test("native release group is independently opt-in and requires qualified single
       readProductionWebRuntimeConfig({ ...grouped, [key!]: value }),
     ).toBeNull();
 });
+
+test("production metrics require explicit dedicated canonical file and do not expose the path", () => {
+  const file = "/run/arrpilot-metrics/token";
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_METRICS_ENABLED: "true",
+      ARRPILOT_METRICS_TOKEN_FILE: file,
+    }),
+  ).toMatchObject({ metricsEnabled: true });
+  expect(
+    JSON.stringify(
+      readProductionWebRuntimeConfig({
+        ...env,
+        ARRPILOT_METRICS_ENABLED: "true",
+        ARRPILOT_METRICS_TOKEN_FILE: file,
+      }),
+    ),
+  ).not.toContain(file);
+  for (const invalid of [
+    { ...env, ARRPILOT_METRICS_ENABLED: "true" },
+    { ...env, ARRPILOT_METRICS_TOKEN_FILE: file },
+    {
+      ...env,
+      ARRPILOT_METRICS_ENABLED: "false",
+      ARRPILOT_METRICS_TOKEN_FILE: file,
+    },
+    {
+      ...env,
+      ARRPILOT_METRICS_ENABLED: "1",
+      ARRPILOT_METRICS_TOKEN_FILE: file,
+    },
+    ...[
+      "relative",
+      "/run/../token",
+      "/run/./token",
+      "//run/token",
+      "/run//token",
+      "/run/token/",
+      "/run/token\n",
+    ].map((path) => ({
+      ...env,
+      ARRPILOT_METRICS_ENABLED: "true",
+      ARRPILOT_METRICS_TOKEN_FILE: path,
+    })),
+  ])
+    expect(readProductionWebRuntimeConfig(invalid)).toBeNull();
+});

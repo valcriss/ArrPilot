@@ -18,6 +18,7 @@ const supported = new Set([
   "ARRPILOT_DEFAULT_LANGUAGE",
   "ARRPILOT_LOG_LEVEL",
   "ARRPILOT_METRICS_ENABLED",
+  "ARRPILOT_METRICS_TOKEN_FILE",
   "ARRPILOT_SOURCE_APPROVAL_FILE",
   "ARRPILOT_PRODUCTION_MCP",
   "ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE",
@@ -63,6 +64,27 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const review = reviewDeploymentConfiguration(env);
   const language = env.ARRPILOT_DEFAULT_LANGUAGE ?? "en";
   const approvalPath = env.ARRPILOT_SOURCE_APPROVAL_FILE;
+  const metricsFlag = env.ARRPILOT_METRICS_ENABLED,
+    metricsFile = env.ARRPILOT_METRICS_TOKEN_FILE;
+  if (
+    (metricsFlag !== undefined &&
+      metricsFlag !== "false" &&
+      metricsFlag !== "true") ||
+    (metricsFlag === "true"
+      ? !metricsFile ||
+        !metricsFile.startsWith("/") ||
+        metricsFile.includes("//") ||
+        metricsFile.endsWith("/") ||
+        metricsFile.length > 4096 ||
+        metricsFile !== metricsFile.trim() ||
+        metricsFile.split("/").some((part) => part === ".." || part === ".") ||
+        Array.from(metricsFile).some(
+          (ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127,
+        )
+      : metricsFile !== undefined)
+  )
+    return null;
+
   const mcp = env.ARRPILOT_PRODUCTION_MCP;
   const mcpPreferenceWrite = env.ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE;
   const mcpAdditionWrite = env.ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE;
@@ -199,9 +221,7 @@ export function readProductionWebRuntimeConfig(env: Env) {
     review.checks.bindAddress !== "loopback" ||
     review.checks.publishedPort !== "valid" ||
     (language !== "en" && language !== "fr") ||
-    !logLevels.has(logLevel) ||
-    (env.ARRPILOT_METRICS_ENABLED !== undefined &&
-      env.ARRPILOT_METRICS_ENABLED !== "false")
+    !logLevels.has(logLevel)
   )
     return null;
   const proxies = env
@@ -225,7 +245,7 @@ export function readProductionWebRuntimeConfig(env: Env) {
     proxyAddresses: Object.freeze(proxies),
     language,
     logLevel,
-    metricsEnabled: false as const,
+    metricsEnabled: metricsFlag === "true",
     ...(mcp === "1" ? { mcpEnabled: true as const } : {}),
     ...(mcpPreferenceWrite === "1"
       ? { mcpPreferenceWriteEnabled: true as const }

@@ -7,6 +7,7 @@ import { OwnMfaPanel, useOwnMfaView } from "./own-mfa-panel";
 import { MfaPolicyPanel } from "./mfa-policy-panel";
 import { CustomRoleAdminPanel } from "./custom-role-admin-panel";
 import { AccountDirectoryPanel } from "./account-directory-panel";
+import { ProductionSystemHealthPanel } from "./production-system-health-panel";
 import { WebRecoveryCodesPanel } from "./web-recovery-codes-panel";
 import { WebPasskeyPanel } from "./web-passkey-panel";
 import { WebPasswordChangePanel } from "./web-password-change-panel";
@@ -143,6 +144,7 @@ export function App({
   privateOwnMfa = false,
   privateAdminMfaPolicy = false,
   privateAccountDirectory = false,
+  privateSystemHealth = false,
   privateCustomRoles = false,
   privateSourceSetup = false,
   privateBusinessContext = false,
@@ -172,6 +174,7 @@ export function App({
   privateOwnMfa?: boolean;
   privateAdminMfaPolicy?: boolean;
   privateAccountDirectory?: boolean;
+  privateSystemHealth?: boolean;
   privateCustomRoles?: boolean;
   privateSourceSetup?: boolean;
   privateBusinessContext?: boolean;
@@ -603,6 +606,12 @@ export function App({
           {businessAdmin && page === "instances" && privateAdminMfaPolicy && (
             <MfaPolicyPanel locale={locale} />
           )}
+          {businessAdmin &&
+            strongMfa &&
+            page === "instances" &&
+            privateSystemHealth && (
+              <ProductionSystemHealthPanel locale={locale} />
+            )}
           {businessAdmin && page === "instances" && privateAccountDirectory && (
             <AccountDirectoryPanel locale={locale} />
           )}

@@ -377,3 +377,93 @@ describe.skipIf(!supported)(
     });
   },
 );
+
+test.skipIf(!supported)(
+  "production metrics token is a separate private canonical file, not reused installation material",
+  async () => {
+    const { env, root, data, key, session } = await fixture();
+    const file = join(root, "metrics-token"),
+      token = "mtr1_" + Buffer.alloc(32, 0x32).toString("base64url");
+    await writeFile(file, token + "\n", { mode: 0o600 });
+    const enabled = {
+      ...env,
+      ARRPILOT_METRICS_ENABLED: "true",
+      ARRPILOT_METRICS_TOKEN_FILE: file,
+    };
+    const report = await productionInstallationPreflight(enabled);
+    expect(report).toMatchObject({
+      status: "configuration-and-local-access-checked",
+      checks: { metricsToken: "private-distinct-file-validated" },
+      verified: { filesAndValues: true },
+    });
+    expect(JSON.stringify(report)).not.toContain(token);
+    expect(JSON.stringify(report)).not.toContain(file);
+    const admission = await admitProductionInstallation(enabled);
+    expect(
+      admission?.metricsAuthorize?.(["Authorization", "Bearer " + token]),
+    ).toBe(true);
+    expect(
+      admission?.metricsAuthorize?.([
+        "Authorization",
+        "Bearer mtr1_" + Buffer.alloc(32, 0x33).toString("base64url"),
+      ]),
+    ).toBe(false);
+    expect(
+      (await admitProductionInstallation(env))?.metricsAuthorize,
+    ).toBeUndefined();
+    for (const wrong of [
+      { ...enabled, ARRPILOT_METRICS_ENABLED: "false" },
+      { ...enabled, ARRPILOT_METRICS_TOKEN_FILE: undefined },
+      { ...enabled, ARRPILOT_METRICS_TOKEN_FILE: key },
+      { ...enabled, ARRPILOT_METRICS_TOKEN_FILE: session },
+      { ...enabled, ARRPILOT_SOURCE_APPROVAL_FILE: file },
+    ])
+      expect(await admitProductionInstallation(wrong)).toBeNull();
+    const inside = join(data, "metrics-token");
+    await writeFile(inside, token, { mode: 0o600 });
+    expect(
+      await admitProductionInstallation({
+        ...enabled,
+        ARRPILOT_METRICS_TOKEN_FILE: inside,
+      }),
+    ).toBeNull();
+    const relativeAlias = join(root, "alias-token");
+    await symlink(file, relativeAlias);
+    expect(
+      await admitProductionInstallation({
+        ...enabled,
+        ARRPILOT_METRICS_TOKEN_FILE: relativeAlias,
+      }),
+    ).toBeNull();
+    const hard = join(root, "hard-token");
+    await link(file, hard);
+    expect(await admitProductionInstallation(enabled)).toBeNull();
+    await rm(hard);
+    await chmod(file, 0o644);
+    expect(await admitProductionInstallation(enabled)).toBeNull();
+    await chmod(file, 0o600);
+    // A changed mount cannot silently rotate the admitted bearer.
+    const rotated = "mtr1_" + Buffer.alloc(32, 0x34).toString("base64url");
+    await writeFile(file, rotated);
+    expect(
+      admission?.metricsAuthorize?.(["Authorization", "Bearer " + token]),
+    ).toBe(true);
+    expect(
+      admission?.metricsAuthorize?.(["Authorization", "Bearer " + rotated]),
+    ).toBe(false);
+    const readmitted = await admitProductionInstallation(enabled);
+    expect(
+      readmitted?.metricsAuthorize?.(["Authorization", "Bearer " + rotated]),
+    ).toBe(true);
+    expect(
+      readmitted?.metricsAuthorize?.(["Authorization", "Bearer " + token]),
+    ).toBe(false);
+    for (const byte of [0xab, 0xcd]) {
+      await writeFile(
+        file,
+        "mtr1_" + Buffer.alloc(32, byte).toString("base64url"),
+      );
+      expect(await admitProductionInstallation(enabled)).toBeNull();
+    }
+  },
+);

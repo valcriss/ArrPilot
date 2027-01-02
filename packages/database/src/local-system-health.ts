@@ -139,7 +139,7 @@ function readAggregate(
   };
 }
 /** Internal operator metrics only. The caller must enforce the separate,
- * opt-in loopback bearer authorization. No per-user/source identity leaves
+ * opt-in admitted transport and bearer authorization. No per-user/source identity leaves
  * this snapshot. This does not create or simulate a browser session. */
 export function readLocalMetricsAggregateUnderLease(file: string) {
   return read(file, (db) => {

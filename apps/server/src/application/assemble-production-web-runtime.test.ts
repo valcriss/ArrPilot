@@ -14,7 +14,8 @@ const mock = vi.hoisted(() => ({
   approval: vi.fn(),
   active: vi.fn(),
 }));
-vi.mock("@arrpilot/database", () => ({
+vi.mock("@arrpilot/database", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@arrpilot/database")>()),
   acquireStartupDatabase: mock.acquire,
   createPasskeyRelyingParty: mock.rp,
 }));
@@ -61,6 +62,8 @@ const lease = {
   release: vi.fn(async () => {}),
   readInstallationAdmission: vi.fn(async () => ready),
   readLocalReadiness: vi.fn(async () => true),
+  readLocalMetricsAggregate: vi.fn(),
+  readLocalSystemHealth: vi.fn(),
   readWebSession: vi.fn(),
   readWebBusinessRoleProof: vi.fn(),
   readAccountSecurityNotifications: vi.fn(),
@@ -646,6 +649,161 @@ test("production passkey assembly binds configured RP and invalidates only the c
       await options.login.completePasskeyBrowser!(peer, "challenge", assertion),
     ).toEqual({ token });
     expect(options.isSessionIssued!(token)).toBe(true);
+  } finally {
+    await runtime.close();
+  }
+});
+
+test("production metrics are wired only on retained operator admission, with no change to readiness", async () => {
+  const authorize = vi.fn(() => true);
+  const metricsEnv = {
+    ...env,
+    ARRPILOT_METRICS_ENABLED: "true",
+    ARRPILOT_METRICS_TOKEN_FILE: "/run/arrpilot-metrics/token",
+  };
+  await expect(assembleProductionWebRuntime(metricsEnv)).rejects.toThrow(
+    "installation admission blocked",
+  );
+  expect(mock.acquire).not.toHaveBeenCalled();
+  const admitted = {
+    origin,
+    databaseFile: "/fixture/database",
+    createVault: () => vault,
+    browserCookieKey: () => key,
+    metricsAuthorize: authorize,
+  };
+  mock.preflight.mockResolvedValue(admitted);
+  await expect(assembleProductionWebRuntime(env)).rejects.toThrow(
+    "installation admission blocked",
+  );
+  expect(mock.acquire).not.toHaveBeenCalled();
+  const abort = new AbortController();
+  const runtime = await assembleProductionWebRuntime(metricsEnv, abort.signal);
+  try {
+    const options = mock.routes.mock.calls[0]![0] as Parameters<
+      typeof createLocalWebLoginRoutes
+    >[0];
+    const metrics = options.privateMetrics!;
+    expect(metrics.authorize).toBe(authorize);
+    expect(await options.privateReadiness!()).toBe(false);
+    expect(runtime.releaseReady).toBe(false);
+    const snapshot = {
+      system: {
+        observedAtMs: 1800000000000,
+        database: {
+          journalMode: "wal",
+          allocatedBytes: 8192,
+          reusableBytes: 4096,
+          schemaMigrations: 10,
+        },
+        sources: {
+          enabled: 1,
+          drafts: 0,
+          operational: 0,
+          degraded: 0,
+          unavailable: 0,
+          maintenance: 0,
+          unknown: 1,
+        },
+        scheduler: { enabledRules: 0, suspendedRules: 0, claimedRuns: 0 },
+        activeAlerts: 0,
+        unresolvedCommands: 0,
+      },
+      mcpCallbacksToday: 0,
+      mcpErrorsToday: 0,
+      mcpMeanLatencyMsToday: null,
+    };
+    let finish!: (value: typeof snapshot) => void;
+    lease.readLocalMetricsAggregate.mockImplementationOnce(
+      () => new Promise<typeof snapshot>((resolve) => (finish = resolve)),
+    );
+    const first = metrics.read();
+    expect(await metrics.read()).toBeNull();
+    expect(lease.readLocalMetricsAggregate).toHaveBeenCalledOnce();
+    finish(snapshot);
+    expect(await first).toContain('arrpilot_sources{state="unknown"} 1');
+    expect(await options.privateReadiness!()).toBe(false);
+    expect(mock.active).not.toHaveBeenCalled();
+
+    // Failed local snapshots do not wedge the single admitted scrape slot.
+    lease.readLocalMetricsAggregate.mockRejectedValueOnce(new Error("read"));
+    await expect(metrics.read()).rejects.toThrow("read");
+    lease.readLocalMetricsAggregate.mockResolvedValueOnce(snapshot);
+    expect(await metrics.read()).toContain(
+      "arrpilot_database_allocated_bytes 8192",
+    );
+
+    // An in-flight response is not emitted after shutdown starts.
+    lease.readLocalMetricsAggregate.mockImplementationOnce(
+      () => new Promise<typeof snapshot>((resolve) => (finish = resolve)),
+    );
+    const last = metrics.read();
+    abort.abort();
+    finish(snapshot);
+    expect(await last).toBeNull();
+    expect(await metrics.read()).toBeNull();
+    expect(lease.readLocalMetricsAggregate).toHaveBeenCalledTimes(4);
+  } finally {
+    await runtime.close();
+  }
+});
+
+test("administrator system health is independent of pinned sources and optional metrics", async () => {
+  const runtime = await assembleProductionWebRuntime(env);
+  try {
+    const options = mock.routes.mock.calls[0]![0] as Parameters<
+      typeof createLocalWebLoginRoutes
+    >[0];
+    expect(options.privateMetrics).toBeUndefined();
+    expect(options.activeConnections).toBeUndefined();
+    expect(options.page?.html).toContain("data-private-system-health");
+    const read = options.privateSystemHealth!;
+    const permit = {
+      signal: new AbortController().signal,
+      stillSignedIn: async () => (await options.resolveSession(token)) !== null,
+    };
+    lease.readLocalSystemHealth.mockResolvedValueOnce({
+      observedAtMs: 1800000000000,
+      database: {
+        journalMode: "wal",
+        allocatedBytes: 8192,
+        reusableBytes: 4096,
+        schemaMigrations: 10,
+      },
+      sources: {
+        enabled: 0,
+        drafts: 0,
+        operational: 0,
+        degraded: 0,
+        unavailable: 0,
+        maintenance: 0,
+        unknown: 0,
+      },
+      scheduler: { enabledRules: 0, suspendedRules: 0, claimedRuns: 0 },
+      activeAlerts: 0,
+      unresolvedCommands: 0,
+    });
+    const report = await read("admin", token, permit);
+    expect(report).toMatchObject({
+      sources: { enabled: 0, unknown: 0 },
+      runtime: {
+        scheduler: null,
+        collector: null,
+        mcpAvailable: false,
+        backupStatus: "unknown",
+      },
+    });
+    expect(lease.readLocalSystemHealth).toHaveBeenCalledOnce();
+    expect(mock.active).not.toHaveBeenCalled();
+    expect(await options.privateReadiness!()).toBe(false);
+    expect(await read("admin", "invalid", permit)).toBeNull();
+    expect(
+      await read("admin", token, {
+        ...permit,
+        stillSignedIn: async () => false,
+      }),
+    ).toBeNull();
+    expect(lease.readLocalSystemHealth).toHaveBeenCalledOnce();
   } finally {
     await runtime.close();
   }

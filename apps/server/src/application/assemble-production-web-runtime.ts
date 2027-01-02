@@ -1,3 +1,5 @@
+import { createLocalMetricsReader } from "./local-metrics.js";
+import { createPrivateSystemHealth } from "./private-system-health.js";
 import { createProductionObservationCycle } from "./production-observation-cycle.js";
 import { startSchedulerLoop } from "./scheduled-search-loop.js";
 import { createBoundedSerialOperationQueue } from "./bounded-serial-operation-queue.js";
@@ -101,7 +103,12 @@ export async function assembleProductionWebRuntime(
   if (!config || signal?.aborted)
     throw new Error("Production Web declaration blocked");
   const admission = await admitProductionInstallation(env);
-  if (!admission || signal?.aborted || admission.origin !== config.origin)
+  if (
+    !admission ||
+    signal?.aborted ||
+    admission.origin !== config.origin ||
+    config.metricsEnabled !== !!admission.metricsAuthorize
+  )
     throw new Error("Production Web installation admission blocked");
   const vault = admission.createVault();
   const approvalPath = env.ARRPILOT_SOURCE_APPROVAL_FILE;
@@ -663,7 +670,51 @@ export async function assembleProductionWebRuntime(
           : {}),
       });
     }
+    // A scrape is an operator-only read of the already persisted aggregate.
+    // Never call Arr, open a scheduler, claim readiness or queue unlimited
+    // scrape work on the startup lease.
+    let metricsRunning = false;
+    const metricsReader = admission.metricsAuthorize
+      ? createLocalMetricsReader(lease, {
+          scheduler: () => undefined,
+          collector: () => observationLoop?.snapshot(),
+        })
+      : undefined;
+    // Session revalidation itself uses the serial installation queue.
+    // Queue only the SQLite read, never the outer revalidating operation.
+    const systemHealth = createPrivateSystemHealth(
+      {
+        readLocalSystemHealth: (actor, digest) =>
+          operations.run(null, () =>
+            lease.readLocalSystemHealth(actor, digest),
+          ),
+      },
+      {
+        scheduler: () => undefined,
+        collector: () => observationLoop?.snapshot(),
+        mcpAvailable: () => oauth !== undefined && !closing && !signal?.aborted,
+      },
+    );
     const webHandler = createLocalWebLoginRoutes({
+      privateSystemHealth: systemHealth,
+      ...(admission.metricsAuthorize && metricsReader
+        ? {
+            privateMetrics: {
+              authorize: admission.metricsAuthorize,
+              read: async () => {
+                if (closing || signal?.aborted || metricsRunning) return null;
+                metricsRunning = true;
+                try {
+                  const result = await metricsReader();
+                  return closing || signal?.aborted ? null : result;
+                } finally {
+                  metricsRunning = false;
+                }
+              },
+            },
+          }
+        : {}),
+
       port: config.listener.port,
       trustedEdge: {
         origin: config.origin,
@@ -969,7 +1020,7 @@ export async function assembleProductionWebRuntime(
         ...page,
         html: page.html.replace(
           "data-packaged-preview>",
-          "data-packaged-preview data-private-account-security data-private-web-sessions data-private-web-session-activity data-private-web-password-change data-private-web-passkeys data-private-web-recovery-codes data-private-admin-mfa-policy data-private-own-mfa data-private-account-directory data-private-custom-role-admin data-private-source-setup data-private-business-context" +
+          "data-packaged-preview data-private-account-security data-private-web-sessions data-private-web-session-activity data-private-web-password-change data-private-web-passkeys data-private-web-recovery-codes data-private-admin-mfa-policy data-private-own-mfa data-private-account-directory data-private-custom-role-admin data-private-source-setup data-private-business-context data-private-system-health" +
             (oauth ? " data-production-oauth-grants" : "") +
             ">",
         ),

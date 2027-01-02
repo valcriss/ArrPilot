@@ -1472,8 +1472,9 @@ effectifs ; la télémétrie ne change jamais le résultat d'un outil.
 ### Métriques Prometheus locales (option opérateur)
 
 Le point `GET /metrics` est désactivé par défaut. Il est disponible
-uniquement dans la recette privée locale avec les sources actives et
-l'approbation opérateur existante. Pour l'activer, passer
+dans cette recette privée locale avec les sources actives et
+l'approbation opérateur existante. Le mode HTTPS dispose d'une
+[option distincte](observability/README.md). Pour activer la recette locale, passer
 `ARRPILOT_METRICS=1` et `ARRPILOT_METRICS_TOKEN_FILE` avec le chemin
 absolu d'un fichier régulier privé (permissions 0600, sans lien symbolique).
 Le fichier doit contenir un secret indépendant au format `mtr1_` suivi de

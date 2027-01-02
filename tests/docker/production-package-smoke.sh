@@ -33,6 +33,7 @@ render() {
     ARRPILOT_PRODUCTION_GROUP_MONITORING="${ARRPILOT_PRODUCTION_GROUP_MONITORING:-0}" \
     ARRPILOT_PRODUCTION_TARGETED_SEARCH="${ARRPILOT_PRODUCTION_TARGETED_SEARCH:-0}" \
     ARRPILOT_PRODUCTION_RELEASE_GRAB="${ARRPILOT_PRODUCTION_RELEASE_GRAB:-0}" \
+    ARRPILOT_METRICS_TOKEN_HOST_FILE="${ARRPILOT_METRICS_TOKEN_HOST_FILE-$scratch/metrics-token}" \
     ARRPILOT_ENCRYPTION_KEY_PATH="$scratch/secrets/encryption_key" ARRPILOT_SESSION_SECRET_PATH="$scratch/secrets/session_secret" \
     "${base[@]}" "$@" config --format json
 }
@@ -48,6 +49,28 @@ verify traefik
 render -f "$root/docker/secrets/docker-compose.secrets.yml" -f "$root/docker/traefik/docker-compose.traefik.yml" \
   -f "$root/docker/production/docker-compose.arr-network.yml" > "$scratch/traefik-arr.json"
 verify traefik-arr
+# Metrics opt-in changes only the dedicated flag and read-only token mount.
+metrics_overlay=(-f "$root/docker/secrets/docker-compose.secrets.yml" -f "$root/docker/traefik/docker-compose.traefik.yml" -f "$root/docker/production/compose.web-metrics.example.yml")
+render "${metrics_overlay[@]}" > "$scratch/metrics.json"
+python3 - "$scratch/traefik.json" "$scratch/metrics.json" "$scratch/metrics-token" <<'PYTHON'
+import json, sys
+base, metrics = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:3]]
+runtime = metrics["services"]["arrpilot"]
+assert runtime["environment"]["ARRPILOT_METRICS_ENABLED"] == "true"
+runtime["environment"]["ARRPILOT_METRICS_ENABLED"] = "false"
+assert runtime["environment"].pop("ARRPILOT_METRICS_TOKEN_FILE") == "/run/arrpilot-metrics/token"
+mount = [entry for entry in runtime["volumes"] if entry["target"] == "/run/arrpilot-metrics/token"]
+assert len(mount) == 1
+assert mount[0]["type"] == "bind" and mount[0]["source"] == sys.argv[3]
+assert mount[0]["read_only"] is True and mount[0].get("bind", {}).get("create_host_path", False) is False
+runtime["volumes"].remove(mount[0])
+assert metrics == base
+PYTHON
+if ARRPILOT_METRICS_TOKEN_HOST_FILE="" render "${metrics_overlay[@]}" >/dev/null 2>&1; then
+  echo "Missing private metrics token path unexpectedly rendered." >&2
+  exit 1
+fi
+test ! -e "$scratch/metrics-token"
 # The source overlay independently opts in to the collector and qualified Web singleton additions.
 source_overlay=(-f "$root/docker/secrets/docker-compose.secrets.yml" -f "$root/docker/traefik/docker-compose.traefik.yml" -f "$root/docker/production/docker-compose.arr-network.yml" -f "$root/docker/production/compose.web-sources.example.yml")
 render "${source_overlay[@]}" > "$scratch/source-off.json"
