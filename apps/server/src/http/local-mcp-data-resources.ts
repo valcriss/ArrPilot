@@ -1,3 +1,4 @@
+import { parseProductionOAuthGlobalSupervisionScopes } from "@arrpilot/security";
 import {
   ResourceTemplate,
   type AuthInfo,
@@ -78,6 +79,7 @@ export function registerPrivateMcpDataResources(
     readQueue?: SourceReader;
     readMixedAgenda?: SourceReader;
     readSystemHealth?: SystemReader;
+    productionGlobalSupervision?: boolean;
     libraryTaste?: { read: SourceReader };
   },
 ) {
@@ -249,8 +251,10 @@ export function registerPrivateMcpDataResources(
   const health = options.readSystemHealth;
   if (
     health &&
-    auth.scopes.length === 2 &&
-    auth.scopes.includes("supervision:read")
+    (options.productionGlobalSupervision
+      ? parseProductionOAuthGlobalSupervisionScopes(auth.scopes.join(" ")) !==
+        null
+      : auth.scopes.length === 2 && auth.scopes.includes("supervision:read"))
   ) {
     const uriString = "arrpilot://system/health";
     server.registerResource(
@@ -259,7 +263,7 @@ export function registerPrivateMcpDataResources(
       {
         title: "System health",
         description:
-          "Global runtime and database aggregates; explicit supervision:read consent required. No source identity, path or secret.",
+          "Global runtime and database aggregates; explicit administrator supervision consent required. No source identity, path or secret.",
         mimeType,
         cacheHint,
       },

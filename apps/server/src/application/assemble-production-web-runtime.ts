@@ -423,6 +423,11 @@ export async function assembleProductionWebRuntime(
               : {}),
             store: {
               ...lease,
+              // The Web administrator view must observe the same production
+              // pseudonymous callbacks as the separately scoped MCP reader,
+              // never the legacy local-fixture aggregate.
+              readLocalMcpStatistics: (actor, digest, days) =>
+                lease.readLocalMcpStatistics(actor, digest, days, "production"),
               async listActiveArrSources(actor) {
                 const rows = await lease.listActiveArrSources(actor);
                 return rows === null
@@ -634,6 +639,22 @@ export async function assembleProductionWebRuntime(
           return guarded;
         })()
       : undefined;
+    // Session revalidation itself uses the serial installation queue.
+    // Queue only the SQLite read, never the outer revalidating operation.
+    const systemHealth = createPrivateSystemHealth(
+      {
+        readLocalSystemHealth: (actor, digest) =>
+          operations.run(null, () =>
+            lease.readLocalSystemHealth(actor, digest),
+          ),
+      },
+      {
+        scheduler: () => undefined,
+        collector: () => observationLoop?.snapshot(),
+        mcpAvailable: () => oauth !== undefined && !closing && !signal?.aborted,
+        backup: readBackup,
+      },
+    );
     if (config.mcpEnabled) {
       if (!approval)
         throw new Error("Production OAuth requires explicit source approval");
@@ -657,6 +678,7 @@ export async function assembleProductionWebRuntime(
         enableModeWrite: config.mcpModeWriteEnabled === true,
         enableTargetedSearchBulk: config.mcpTargetedSearchBulkEnabled === true,
         enableReleaseGrabBulk: config.mcpReleaseGrabBulkEnabled === true,
+        projectGlobalSystemHealth: systemHealth.projectAuthorizedSnapshot,
         ...(dependencies.connectPrivateTargetedSearch
           ? { nativeTargetedConnect: dependencies.connectPrivateTargetedSearch }
           : {}),
@@ -715,28 +737,18 @@ export async function assembleProductionWebRuntime(
     // scrape work on the startup lease.
     let metricsRunning = false;
     const metricsReader = admission.metricsAuthorize
-      ? createLocalMetricsReader(lease, {
-          scheduler: () => undefined,
-          collector: () => observationLoop?.snapshot(),
-          backup: readBackup,
-        })
+      ? createLocalMetricsReader(
+          {
+            readLocalMetricsAggregate: () =>
+              lease.readLocalMetricsAggregate("production"),
+          },
+          {
+            scheduler: () => undefined,
+            collector: () => observationLoop?.snapshot(),
+            backup: readBackup,
+          },
+        )
       : undefined;
-    // Session revalidation itself uses the serial installation queue.
-    // Queue only the SQLite read, never the outer revalidating operation.
-    const systemHealth = createPrivateSystemHealth(
-      {
-        readLocalSystemHealth: (actor, digest) =>
-          operations.run(null, () =>
-            lease.readLocalSystemHealth(actor, digest),
-          ),
-      },
-      {
-        scheduler: () => undefined,
-        collector: () => observationLoop?.snapshot(),
-        mcpAvailable: () => oauth !== undefined && !closing && !signal?.aborted,
-        backup: readBackup,
-      },
-    );
     const webHandler = createLocalWebLoginRoutes({
       privateSystemHealth: systemHealth,
       ...(admission.metricsAuthorize && metricsReader

@@ -18,6 +18,10 @@ export type { SecretEnvelopeContext } from "./secret-envelope.mjs";
 export { matchTotpStep, totpSecretBytes } from "./totp-factor.mjs";
 export {
   productionOAuthReadScopes,
+  productionOAuthGlobalSupervisionScopes,
+  parseProductionOAuthGlobalSupervisionScopes,
+  productionOAuthMcpStatisticsScopes,
+  parseProductionOAuthMcpStatisticsScopes,
   parseProductionOAuthReadScopes,
   productionOAuthReadScopeSubset,
   productionOAuthPreferenceWriteScope,

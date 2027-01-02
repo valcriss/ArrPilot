@@ -18,6 +18,22 @@ export type ProductionOAuthAdditionalReadScope = Exclude<
   ProductionOAuthReadScope,
   "library:read"
 >;
+export const productionOAuthGlobalSupervisionScopes: readonly [
+  "library:read",
+  "supervision:read",
+  "supervision:global",
+];
+export function parseProductionOAuthGlobalSupervisionScopes(
+  value: unknown,
+): typeof productionOAuthGlobalSupervisionScopes | null;
+export const productionOAuthMcpStatisticsScopes: readonly [
+  "library:read",
+  "supervision:read",
+  "supervision:statistics",
+];
+export function parseProductionOAuthMcpStatisticsScopes(
+  value: unknown,
+): typeof productionOAuthMcpStatisticsScopes | null;
 export function parseProductionOAuthReadScopes(
   value: unknown,
 ): readonly ProductionOAuthReadScope[] | null;
@@ -39,6 +55,8 @@ export const productionOAuthTargetedSearchBulkScope: "downloads:bulk";
 export const productionOAuthReleaseGrabBulkScope: "release:bulk";
 export type ProductionOAuthGrantScope =
   | ProductionOAuthReadScope
+  | "supervision:global"
+  | "supervision:statistics"
   | "preferences:write"
   | "monitoring:write"
   | "media:add"
@@ -66,6 +84,8 @@ export function parseProductionOAuthGrantScopes(
   enableModeWrite?: boolean,
   enableTargetedSearchBulk?: boolean,
   enableReleaseGrabBulk?: boolean,
+  enableGlobalSupervision?: boolean,
+  enableMcpStatistics?: boolean,
 ): readonly ProductionOAuthGrantScope[] | null;
 export function productionOAuthGrantScopeSubset(
   requested: unknown,
@@ -81,4 +101,6 @@ export function productionOAuthGrantScopeSubset(
   enableModeWrite?: boolean,
   enableTargetedSearchBulk?: boolean,
   enableReleaseGrabBulk?: boolean,
+  enableGlobalSupervision?: boolean,
+  enableMcpStatistics?: boolean,
 ): boolean;

@@ -114,7 +114,21 @@ import {
 import { customWebRoleAllows } from "./custom-web-action-policy.js";
 import { Buffer } from "node:buffer";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { readWebSessionDigest } from "@arrpilot/security";
+import {
+  readWebSessionDigest,
+  parseProductionOAuthGlobalSupervisionScopes,
+  parseProductionOAuthMcpStatisticsScopes,
+} from "@arrpilot/security";
+import type { createPrivateSystemHealth } from "./private-system-health.js";
+import {
+  createBoundedProductionMcpRecorder,
+  createProductionMcpIdentityProjection,
+} from "./production-mcp-telemetry.js";
+import {
+  privateMcpStatisticsInput,
+  privateMcpStatisticsOutput,
+  matchesMcpStatistics,
+} from "./private-mcp-statistics.js";
 import { z } from "zod";
 import { readBoundedLocalJson } from "../http/local-bootstrap-json.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -225,6 +239,7 @@ export async function assembleProductionOAuthRuntime({
   enableModeWrite = false,
   enableTargetedSearchBulk = false,
   enableReleaseGrabBulk = false,
+  projectGlobalSystemHealth,
   nativeTargetedConnect,
   nativeReleaseGrabConnect,
   nativeMovieAdditionConnect,
@@ -253,6 +268,9 @@ export async function assembleProductionOAuthRuntime({
   enableModeWrite?: boolean;
   enableTargetedSearchBulk?: boolean;
   enableReleaseGrabBulk?: boolean;
+  projectGlobalSystemHealth?: ReturnType<
+    typeof createPrivateSystemHealth
+  >["projectAuthorizedSnapshot"];
   nativeTargetedConnect?: NonNullable<
     Parameters<
       typeof createProductionNativeCommandService
@@ -314,6 +332,11 @@ export async function assembleProductionOAuthRuntime({
     ...admission.oauthProviderKeys(),
     mode: "production",
   });
+  const enableGlobalSupervision =
+    typeof projectGlobalSystemHealth === "function";
+  const enableMcpStatistics =
+    typeof admission.mcpStatisticsKey === "function" &&
+    typeof lease.recordProductionMcpToolObservation === "function";
   let grants:
     Awaited<ReturnType<Lease["openProductionOAuthReadGrants"]>> | undefined;
   let closing = false;
@@ -334,6 +357,8 @@ export async function assembleProductionOAuthRuntime({
       ...(enableModeWrite ? { enableModeWrite: true } : {}),
       ...(enableTargetedSearchBulk ? { enableTargetedSearchBulk: true } : {}),
       ...(enableReleaseGrabBulk ? { enableReleaseGrabBulk: true } : {}),
+      ...(enableGlobalSupervision ? { enableGlobalSupervision: true } : {}),
+      ...(enableMcpStatistics ? { enableMcpStatistics: true } : {}),
     });
     const consent = grants;
     const policy = createProductionOAuthProviderConfig({
@@ -351,6 +376,8 @@ export async function assembleProductionOAuthRuntime({
       ...(enableModeWrite ? { enableModeWrite: true } : {}),
       ...(enableTargetedSearchBulk ? { enableTargetedSearchBulk: true } : {}),
       ...(enableReleaseGrabBulk ? { enableReleaseGrabBulk: true } : {}),
+      ...(enableGlobalSupervision ? { enableGlobalSupervision: true } : {}),
+      ...(enableMcpStatistics ? { enableMcpStatistics: true } : {}),
       isKnownAccount: async (actor) => (await consent.list(actor)) !== null,
       ...(manualClient ? { manualClient } : {}),
       ...(metadata ? { metadata } : {}),
@@ -414,6 +441,8 @@ export async function assembleProductionOAuthRuntime({
       ...(enableModeWrite ? { enableModeWrite: true } : {}),
       ...(enableTargetedSearchBulk ? { enableTargetedSearchBulk: true } : {}),
       ...(enableReleaseGrabBulk ? { enableReleaseGrabBulk: true } : {}),
+      ...(enableGlobalSupervision ? { enableGlobalSupervision: true } : {}),
+      ...(enableMcpStatistics ? { enableMcpStatistics: true } : {}),
       async readSources(actor, sessionDigest, requestedScopes) {
         const identity = await lease.readWebBusinessRoleProof(
           actor,
@@ -440,6 +469,14 @@ export async function assembleProductionOAuthRuntime({
         ];
         if (
           !identity ||
+          (requestedScopes.includes("supervision:global") &&
+            (!enableGlobalSupervision ||
+              identity.kind !== "builtin" ||
+              identity.roleKey !== "administrator")) ||
+          (requestedScopes.includes("supervision:statistics") &&
+            (!enableMcpStatistics ||
+              identity.kind !== "builtin" ||
+              identity.roleKey !== "administrator")) ||
           (policies.length > 0 &&
             (!enablePolicyWrite ||
               identity.kind !== "builtin" ||
@@ -592,6 +629,8 @@ export async function assembleProductionOAuthRuntime({
       ...(enableModeWrite ? { enableModeWrite: true } : {}),
       ...(enableTargetedSearchBulk ? { enableTargetedSearchBulk: true } : {}),
       ...(enableReleaseGrabBulk ? { enableReleaseGrabBulk: true } : {}),
+      ...(enableGlobalSupervision ? { enableGlobalSupervision: true } : {}),
+      ...(enableMcpStatistics ? { enableMcpStatistics: true } : {}),
     });
     const sourceOptions = {
       approval,
@@ -2420,6 +2459,145 @@ export async function assembleProductionOAuthRuntime({
         historyDownloads.readHistory,
       );
     const readReleasePage = gate(releaseScope, releases.readReleases);
+    const readGlobalSystemHealth = projectGlobalSystemHealth
+      ? async (auth: AuthInfo, signal: AbortSignal) => {
+          if (
+            closing ||
+            signal.aborted ||
+            !parseProductionOAuthGlobalSupervisionScopes(auth.scopes.join(" "))
+          )
+            return null;
+          const actor = auth.extra?.["accountId"],
+            id = auth.extra?.["consentId"];
+          if (
+            typeof actor !== "string" ||
+            typeof id !== "string" ||
+            !(await productionRequests.acquire(actor, signal))
+          )
+            return null;
+          try {
+            const fresh = async () => {
+              const candidate = await readToken(auth.token);
+              return candidate &&
+                !closing &&
+                !signal.aborted &&
+                !candidate.extra?.["customRole"] &&
+                candidate.token === auth.token &&
+                candidate.clientId === auth.clientId &&
+                candidate.resource?.href === policy.resource.href &&
+                candidate.resource?.href === auth.resource?.href &&
+                candidate.expiresAt === auth.expiresAt &&
+                candidate.extra?.["accountId"] === actor &&
+                candidate.extra?.["consentId"] === id &&
+                parseProductionOAuthGlobalSupervisionScopes(
+                  candidate.scopes.join(" "),
+                )
+                ? candidate
+                : null;
+            };
+            const current = await fresh();
+            if (!current || typeof current.expiresAt !== "number") return null;
+            const snapshot = await consent.readGlobalSystemHealth(
+              current.clientId,
+              id,
+              actor,
+              current.scopes.join(" "),
+              current.expiresAt,
+              signal,
+            );
+            if (!snapshot || !(await fresh()) || signal.aborted) return null;
+            return projectGlobalSystemHealth(snapshot);
+          } catch {
+            return null;
+          } finally {
+            productionRequests.delete(actor);
+          }
+        }
+      : undefined;
+    const readProductionMcpStatistics = enableMcpStatistics
+      ? async (auth: AuthInfo, input: unknown, signal: AbortSignal) => {
+          const query = privateMcpStatisticsInput.safeParse(input);
+          if (
+            !query.success ||
+            closing ||
+            signal.aborted ||
+            !parseProductionOAuthMcpStatisticsScopes(auth.scopes.join(" "))
+          )
+            return null;
+          const actor = auth.extra?.["accountId"],
+            id = auth.extra?.["consentId"];
+          if (
+            typeof actor !== "string" ||
+            typeof id !== "string" ||
+            !(await productionRequests.acquire(actor, signal))
+          )
+            return null;
+          try {
+            const fresh = async () => {
+              const candidate = await readToken(auth.token);
+              return candidate &&
+                !closing &&
+                !signal.aborted &&
+                !candidate.extra?.["customRole"] &&
+                candidate.token === auth.token &&
+                candidate.clientId === auth.clientId &&
+                candidate.resource?.href === policy.resource.href &&
+                candidate.resource?.href === auth.resource?.href &&
+                candidate.expiresAt === auth.expiresAt &&
+                candidate.extra?.["accountId"] === actor &&
+                candidate.extra?.["consentId"] === id &&
+                parseProductionOAuthMcpStatisticsScopes(
+                  candidate.scopes.join(" "),
+                )
+                ? candidate
+                : null;
+            };
+            const current = await fresh();
+            if (!current || typeof current.expiresAt !== "number") return null;
+            const out = privateMcpStatisticsOutput.safeParse(
+              await consent.readProductionMcpStatistics(
+                current.clientId,
+                id,
+                actor,
+                current.scopes.join(" "),
+                current.expiresAt,
+                signal,
+                query.data.days,
+              ),
+            );
+            if (
+              !out.success ||
+              !matchesMcpStatistics(out.data, query.data.days) ||
+              !out.data.actors.every((group) =>
+                /^(?:unknown|actor-[0-9a-f]{64})$/u.test(group.key),
+              ) ||
+              !out.data.clients.every((group) =>
+                /^(?:unknown|client-[0-9a-f]{64})$/u.test(group.key),
+              ) ||
+              !(await fresh()) ||
+              signal.aborted
+            )
+              return null;
+            return out.data;
+          } catch {
+            return null;
+          } finally {
+            productionRequests.delete(actor);
+          }
+        }
+      : undefined;
+    const productionStatisticsRecording = enableMcpStatistics
+      ? {
+          record: createBoundedProductionMcpRecorder(
+            (observation) =>
+              lease.recordProductionMcpToolObservation(observation),
+            () => closing,
+          ),
+          projectIdentity: createProductionMcpIdentityProjection(
+            admission.mcpStatisticsKey(),
+          ),
+        }
+      : undefined;
     const endpoint = createLocalMcpPrivateCatalogueEndpoint({
       resourceOrigin: origin.origin,
       issuer: origin.origin,
@@ -2436,6 +2614,15 @@ export async function assembleProductionOAuthRuntime({
         },
       },
       productionScopeGating: true,
+      ...(readGlobalSystemHealth
+        ? { readSystemHealth: readGlobalSystemHealth }
+        : {}),
+      ...(readProductionMcpStatistics
+        ? { readMcpStatistics: readProductionMcpStatistics }
+        : {}),
+      ...(productionStatisticsRecording
+        ? { productionStatisticsRecording }
+        : {}),
       readPage: gatedPage,
       readCalendarPage: calendarPage,
       listInstances: (() => {

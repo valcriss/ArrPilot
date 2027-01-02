@@ -127,3 +127,58 @@ test("group grants require their exact singleton scopes and never present write 
     expect(() => parsed([...full, bulk])).toThrow();
   }
 });
+
+test("global administrative consent is displayed as read-only and requires the exact pair", () => {
+  const full = {
+    ...view,
+    items: [
+      { ...item, additionalScopes: ["supervision:read", "supervision:global"] },
+    ],
+  };
+  expect(parseProductionOAuthGrantView(full)).toEqual(full);
+  expect(
+    productionGrantHasLimitedWrite(
+      parseProductionOAuthGrantView(full).items[0]!,
+    ),
+  ).toBe(false);
+  for (const extra of [
+    ["supervision:global"],
+    ["supervision:read", "supervision:global", "calendar:read"],
+    ["supervision:read", "supervision:global", "preferences:write"],
+  ])
+    expect(() =>
+      parseProductionOAuthGrantView({
+        ...view,
+        items: [{ ...item, additionalScopes: extra }],
+      }),
+    ).toThrow();
+});
+
+test("production MCP statistics is an individual read-only administrative consent", () => {
+  const exact = {
+    ...view,
+    items: [
+      {
+        ...item,
+        additionalScopes: ["supervision:read", "supervision:statistics"],
+      },
+    ],
+  };
+  expect(parseProductionOAuthGrantView(exact)).toEqual(exact);
+  expect(
+    productionGrantHasLimitedWrite(
+      parseProductionOAuthGrantView(exact).items[0]!,
+    ),
+  ).toBe(false);
+  for (const scopes of [
+    ["supervision:statistics"],
+    ["supervision:global", "supervision:read", "supervision:statistics"],
+    ["supervision:read", "supervision:statistics", "monitoring:write"],
+  ])
+    expect(() =>
+      parseProductionOAuthGrantView({
+        ...view,
+        items: [{ ...item, additionalScopes: scopes }],
+      }),
+    ).toThrow();
+});

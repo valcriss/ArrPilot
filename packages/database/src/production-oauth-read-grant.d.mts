@@ -1,3 +1,8 @@
+import type {
+  LocalMcpStatistics,
+  McpStatisticsDays,
+} from "./local-mcp-statistics-types.js";
+import type { LocalDatabaseHealth } from "./local-system-health-types.js";
 import type { KeyObject } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ProductionOAuthAdditionalReadScope } from "@arrpilot/security";
@@ -17,6 +22,8 @@ export type ProductionOAuthReadGrantOptions = Readonly<{
   enableModeWrite?: boolean;
   enableTargetedSearchBulk?: boolean;
   enableReleaseGrabBulk?: boolean;
+  enableGlobalSupervision?: boolean;
+  enableMcpStatistics?: boolean;
 }>;
 export type ProductionReadGrant = Readonly<{
   id: string;
@@ -25,6 +32,8 @@ export type ProductionReadGrant = Readonly<{
   scope: "library:read";
   additionalScopes?: readonly (
     | ProductionOAuthAdditionalReadScope
+    | "supervision:global"
+    | "supervision:statistics"
     | "preferences:write"
     | "monitoring:write"
     | "media:add"
@@ -57,6 +66,8 @@ export type ProductionReadGrantList = Readonly<{
     scope: "library:read";
     additionalScopes?: readonly (
       | ProductionOAuthAdditionalReadScope
+      | "supervision:global"
+      | "supervision:statistics"
       | "preferences:write"
       | "monitoring:write"
       | "media:add"
@@ -70,6 +81,7 @@ export type ProductionReadGrantList = Readonly<{
       | "season:policy"
       | "monitoring:mode"
       | "downloads:bulk"
+      | "release:bulk"
     )[];
     createdAtMs: number;
     refreshedAtMs: number;
@@ -521,6 +533,23 @@ export interface ProductionOAuthReadGrantStore {
       scope?: string;
     }>,
   ): Promise<boolean>;
+  readGlobalSystemHealth(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+    tokenScope: string,
+    expiresAtSeconds: number,
+    signal: AbortSignal,
+  ): Promise<LocalDatabaseHealth | null>;
+  readProductionMcpStatistics(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+    tokenScope: string,
+    expiresAtSeconds: number,
+    signal: AbortSignal,
+    days: McpStatisticsDays,
+  ): Promise<LocalMcpStatistics | null>;
   read(clientId: string, grantId: string): Promise<ProductionReadGrant | null>;
   renewVerifiedRefresh(
     clientId: string,

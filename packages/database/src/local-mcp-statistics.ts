@@ -10,11 +10,15 @@ import type {
   McpStatSummary,
   McpStatGroup,
 } from "./local-mcp-statistics-types.js";
-import type { SQLOutputValue } from "node:sqlite";
+import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 const day = 86400000,
   toolPattern = /^[a-z][a-z0-9_]{0,63}$/u,
   identityPattern = /^[A-Za-z0-9_-]{1,128}$/u,
+  productionActor = /^(?:unknown|actor-[a-f0-9]{64})$/u,
+  productionClient = /^(?:unknown|client-[a-f0-9]{64})$/u,
   maxRows = 100000;
+type StatisticsTable =
+  "arr_mcp_daily_statistics" | "arr_production_mcp_daily_statistics";
 const bounded = (v: unknown): v is number =>
   typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
 /** Fixed identifiers from verified callback dispatch only. Never accept or
@@ -23,16 +27,32 @@ export function recordMcpToolObservationUnderLease(
   file: string,
   input: McpToolObservation,
 ): boolean {
-  const now = Date.now();
+  return recordObservation(file, input, "arr_mcp_daily_statistics");
+}
+/** Production records only already pseudonymized actor/client identifiers. The
+ * dedicated table is never populated by the local fixture writer. */
+export function recordProductionMcpToolObservationUnderLease(
+  file: string,
+  input: McpToolObservation,
+): boolean {
+  return recordObservation(file, input, "arr_production_mcp_daily_statistics");
+}
+function recordObservation(
+  file: string,
+  input: McpToolObservation,
+  table: StatisticsTable,
+): boolean {
+  const now = Date.now(),
+    production = table === "arr_production_mcp_daily_statistics";
   if (
     !input ||
     Object.keys(input).length !== 5 ||
     typeof input.tool !== "string" ||
     !toolPattern.test(input.tool) ||
     typeof input.actor !== "string" ||
-    !identityPattern.test(input.actor) ||
+    !(production ? productionActor : identityPattern).test(input.actor) ||
     typeof input.client !== "string" ||
-    !identityPattern.test(input.client) ||
+    !(production ? productionClient : identityPattern).test(input.client) ||
     !["success", "error"].includes(input.outcome) ||
     !bounded(input.latencyMs) ||
     input.latencyMs > 600000 ||
@@ -50,27 +70,23 @@ export function recordMcpToolObservationUnderLease(
     Math.min(date.getUTCDate(), lastTargetDay),
   );
   return write(file, (db) => {
-    db.prepare("DELETE FROM arr_mcp_daily_statistics WHERE day_start_ms<?").run(
-      cutoff,
-    );
+    db.prepare(`DELETE FROM ${table} WHERE day_start_ms<?`).run(cutoff);
     const exists = db
       .prepare(
-        "SELECT calls FROM arr_mcp_daily_statistics WHERE day_start_ms=? AND tool=? AND actor=? AND client=?",
+        `SELECT calls FROM ${table} WHERE day_start_ms=? AND tool=? AND actor=? AND client=?`,
       )
       .get(start, input.tool, input.actor, input.client);
     if (
       (exists && Number(exists.calls) >= 100000) ||
       (!exists &&
-        Number(
-          db.prepare("SELECT count(*) AS n FROM arr_mcp_daily_statistics").get()
-            ?.n,
-        ) >= maxRows)
+        Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get()?.n) >=
+          maxRows)
     )
       return false;
     return (
       db
         .prepare(
-          `INSERT INTO arr_mcp_daily_statistics(day_start_ms,tool,actor,client,calls,errors,latency_total_ms,latency_min_ms,latency_max_ms)
+          `INSERT INTO ${table}(day_start_ms,tool,actor,client,calls,errors,latency_total_ms,latency_min_ms,latency_max_ms)
       VALUES(?,?,?,?,1,?,?,?,?)
       ON CONFLICT(day_start_ms,tool,actor,client) DO UPDATE SET calls=calls+1,errors=errors+excluded.errors,
       latency_total_ms=latency_total_ms+excluded.latency_total_ms,latency_min_ms=min(latency_min_ms,excluded.latency_min_ms),latency_max_ms=max(latency_max_ms,excluded.latency_max_ms)`,
@@ -133,6 +149,7 @@ export function readLocalMcpStatisticsUnderLease(
   actor: string,
   digest: Uint8Array,
   days: McpStatisticsDays,
+  mode?: "production",
 ): LocalMcpStatistics | null {
   if (
     typeof actor !== "string" ||
@@ -144,55 +161,88 @@ export function readLocalMcpStatisticsUnderLease(
   return read(file, (db) => {
     const now = Date.now();
     if (!signedInAdministrator(db, actor, digest, now)) return null;
-    const from = Math.floor(now / day) * day - (days - 1) * day;
-    const projection =
-      "sum(calls) AS calls,sum(errors) AS errors,sum(latency_total_ms) AS total,min(latency_min_ms) AS minimum,max(latency_max_ms) AS maximum";
-    const where =
-      "FROM arr_mcp_daily_statistics WHERE day_start_ms>=? AND day_start_ms<=?";
-    const total = summary(
-      db.prepare("SELECT " + projection + " " + where).get(from, now),
-    );
-    function group(col: "tool" | "actor" | "client") {
-      const rows = db
-        .prepare(
-          "SELECT " +
-            col +
-            " AS key," +
-            projection +
-            " " +
-            where +
-            " GROUP BY " +
-            col +
-            " ORDER BY calls DESC,key LIMIT 101",
-        )
-        .all(from, now);
-      const groups: McpStatGroup[] = rows.slice(0, 100).map((row) => {
-        if (
-          typeof row.key !== "string" ||
-          !(col === "tool" ? toolPattern : identityPattern).test(row.key)
-        )
-          throw Error("MCP_STAT_GROUP");
-        return { key: row.key, ...summary(row) };
-      });
-      return { groups, truncated: rows.length > 100 };
-    }
-    const tools = group("tool"),
-      actors = group("actor"),
-      clients = group("client");
-    return {
-      basis: "executed-tool-callbacks-only",
-      fromMs: from,
-      toMs: now,
+    return readStatistics(
+      db,
+      now,
       days,
-      summary: total,
-      tools: tools.groups,
-      actors: actors.groups,
-      clients: clients.groups,
-      truncated: {
-        tools: tools.truncated,
-        actors: actors.truncated,
-        clients: clients.truncated,
-      },
-    };
+      mode === "production"
+        ? "arr_production_mcp_daily_statistics"
+        : "arr_mcp_daily_statistics",
+    );
   });
+}
+/** Internal production projection. Call only after exact administrative grant
+ * and MFA authority have been checked within this same SQLite transaction. */
+export function readAuthorizedProductionMcpStatistics(
+  db: DatabaseSync,
+  now: number,
+  days: McpStatisticsDays,
+): LocalMcpStatistics | null {
+  if (!Number.isSafeInteger(now) || now <= 0 || ![1, 7, 30, 365].includes(days))
+    return null;
+  return readStatistics(db, now, days, "arr_production_mcp_daily_statistics");
+}
+function readStatistics(
+  db: DatabaseSync,
+  now: number,
+  days: McpStatisticsDays,
+  table: StatisticsTable,
+): LocalMcpStatistics {
+  const from = Math.floor(now / day) * day - (days - 1) * day;
+  const projection =
+    "sum(calls) AS calls,sum(errors) AS errors,sum(latency_total_ms) AS total,min(latency_min_ms) AS minimum,max(latency_max_ms) AS maximum";
+  const where = `FROM ${table} WHERE day_start_ms>=? AND day_start_ms<=?`;
+  const total = summary(
+    db.prepare("SELECT " + projection + " " + where).get(from, now),
+  );
+  function group(col: "tool" | "actor" | "client") {
+    const rows = db
+      .prepare(
+        "SELECT " +
+          col +
+          " AS key," +
+          projection +
+          " " +
+          where +
+          " GROUP BY " +
+          col +
+          " ORDER BY calls DESC,key LIMIT 101",
+      )
+      .all(from, now);
+    const groups: McpStatGroup[] = rows.slice(0, 100).map((row) => {
+      if (
+        typeof row.key !== "string" ||
+        !(
+          col === "tool"
+            ? toolPattern
+            : table === "arr_production_mcp_daily_statistics"
+              ? col === "actor"
+                ? productionActor
+                : productionClient
+              : identityPattern
+        ).test(row.key)
+      )
+        throw Error("MCP_STAT_GROUP");
+      return { key: row.key, ...summary(row) };
+    });
+    return { groups, truncated: rows.length > 100 };
+  }
+  const tools = group("tool"),
+    actors = group("actor"),
+    clients = group("client");
+  return {
+    basis: "executed-tool-callbacks-only",
+    fromMs: from,
+    toMs: now,
+    days,
+    summary: total,
+    tools: tools.groups,
+    actors: actors.groups,
+    clients: clients.groups,
+    truncated: {
+      tools: tools.truncated,
+      actors: actors.truncated,
+      clients: clients.truncated,
+    },
+  };
 }

@@ -56,6 +56,16 @@ test("rejects unavailable, corrupted and incompatible databases", async (t) => {
 
   for (const [label, sql, code] of [
     [
+      "missing production MCP statistics table",
+      "DROP TABLE arr_production_mcp_daily_statistics",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
+      "relaxed production MCP statistics constraints",
+      "DROP TABLE arr_production_mcp_daily_statistics; CREATE TABLE arr_production_mcp_daily_statistics(day_start_ms INTEGER,tool TEXT,actor TEXT,client TEXT,calls INTEGER,errors INTEGER,latency_total_ms INTEGER,latency_min_ms INTEGER,latency_max_ms INTEGER,PRIMARY KEY(day_start_ms,tool,actor,client))",
+      "DATABASE_SCHEMA_LAYOUT",
+    ],
+    [
       "unknown migration",
       "UPDATE _prisma_migrations SET migration_name = 'unknown'",
       "DATABASE_SCHEMA_MIGRATION_UNKNOWN",

@@ -15,6 +15,51 @@ export const productionOAuthReadScopes = Object.freeze([
   "releases:search",
 ]);
 
+/** Installation-wide supervision is a separate, deliberately narrow consent.
+ * It remains unavailable through the historical read/grant parsers until an
+ * explicit administrator-MFA admission path calls this parser. */
+export const productionOAuthGlobalSupervisionScopes = Object.freeze([
+  "library:read",
+  "supervision:read",
+  "supervision:global",
+]);
+export function parseProductionOAuthGlobalSupervisionScopes(value) {
+  if (
+    typeof value !== "string" ||
+    value.length !== productionOAuthGlobalSupervisionScopes.join(" ").length ||
+    !/^[a-z:]+(?: [a-z:]+)*$/u.test(value)
+  )
+    return null;
+  const parts = value.split(" ");
+  return parts.length === productionOAuthGlobalSupervisionScopes.length &&
+    productionOAuthGlobalSupervisionScopes.every((scope) =>
+      parts.includes(scope),
+    )
+    ? productionOAuthGlobalSupervisionScopes
+    : null;
+}
+
+/** Per-actor/client statistics require a distinct administrator consent;
+ * a global health grant never acquires the statistics capability. */
+export const productionOAuthMcpStatisticsScopes = Object.freeze([
+  "library:read",
+  "supervision:read",
+  "supervision:statistics",
+]);
+export function parseProductionOAuthMcpStatisticsScopes(value) {
+  if (
+    typeof value !== "string" ||
+    value.length !== productionOAuthMcpStatisticsScopes.join(" ").length ||
+    !/^[a-z:]+(?: [a-z:]+)*$/u.test(value)
+  )
+    return null;
+  const parts = value.split(" ");
+  return parts.length === productionOAuthMcpStatisticsScopes.length &&
+    productionOAuthMcpStatisticsScopes.every((scope) => parts.includes(scope))
+    ? productionOAuthMcpStatisticsScopes
+    : null;
+}
+
 export function parseProductionOAuthReadScopes(value) {
   if (
     typeof value !== "string" ||
@@ -99,7 +144,17 @@ export function parseProductionOAuthGrantScopes(
   enableModeWrite = false,
   enableTargetedSearchBulk = false,
   enableReleaseGrabBulk = false,
+  enableGlobalSupervision = false,
+  enableMcpStatistics = false,
 ) {
+  if (enableGlobalSupervision === true) {
+    const global = parseProductionOAuthGlobalSupervisionScopes(value);
+    if (global) return global;
+  }
+  if (enableMcpStatistics === true) {
+    const stats = parseProductionOAuthMcpStatisticsScopes(value);
+    if (stats) return stats;
+  }
   const read = parseProductionOAuthReadScopes(value);
   if (read) return read;
   if (
@@ -198,6 +253,8 @@ export function productionOAuthGrantScopeSubset(
   enableModeWrite = false,
   enableTargetedSearchBulk = false,
   enableReleaseGrabBulk = false,
+  enableGlobalSupervision = false,
+  enableMcpStatistics = false,
 ) {
   const r = parseProductionOAuthGrantScopes(
     requested,
@@ -212,6 +269,8 @@ export function productionOAuthGrantScopeSubset(
     enableModeWrite,
     enableTargetedSearchBulk,
     enableReleaseGrabBulk,
+    enableGlobalSupervision,
+    enableMcpStatistics,
   );
   const a = parseProductionOAuthGrantScopes(
     approved,
@@ -226,6 +285,8 @@ export function productionOAuthGrantScopeSubset(
     enableModeWrite,
     enableTargetedSearchBulk,
     enableReleaseGrabBulk,
+    enableGlobalSupervision,
+    enableMcpStatistics,
   );
   return !!r && !!a && r.every((scope) => a.includes(scope));
 }

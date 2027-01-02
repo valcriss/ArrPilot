@@ -1396,15 +1396,21 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       readonly recordMcpToolObservation: (
         input: import("./local-mcp-statistics-types.js").McpToolObservation,
       ) => Promise<boolean>;
+      readonly recordProductionMcpToolObservation: (
+        input: import("./local-mcp-statistics-types.js").McpToolObservation,
+      ) => Promise<boolean>;
       readonly readLocalMcpStatistics: (
         actor: string,
         digest: Uint8Array,
         days: import("./local-mcp-statistics-types.js").McpStatisticsDays,
+        mode?: "production",
       ) => Promise<
         import("./local-mcp-statistics-types.js").LocalMcpStatistics | null
       >;
       readonly readLocalReadiness: () => Promise<boolean>;
-      readonly readLocalMetricsAggregate: () => Promise<
+      readonly readLocalMetricsAggregate: (
+        mode?: "production",
+      ) => Promise<
         import("./local-system-health-types.js").LocalMetricsAggregate | null
       >;
       readonly reviewNotificationRoutes: (

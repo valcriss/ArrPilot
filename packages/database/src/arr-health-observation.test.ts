@@ -40,10 +40,13 @@ import {
 } from "./local-notifications.js";
 import {
   recordMcpToolObservationUnderLease,
+  recordProductionMcpToolObservationUnderLease,
+  readAuthorizedProductionMcpStatistics,
   readLocalMcpStatisticsUnderLease,
 } from "./local-mcp-statistics.js";
 import {
   readLocalReadinessUnderLease,
+  readLocalMetricsAggregateUnderLease,
   readLocalSystemHealthUnderLease,
 } from "./local-system-health.js";
 import { disableArrConnectionUnderLease } from "./arr-active-connection.js";
@@ -2782,6 +2785,135 @@ test("deep report obtains incident totals, current and historical coverage in on
       )
       .run(f.source);
     expect(report(f.file, "observer", f.source, 7)).toBeNull();
+  } finally {
+    f.close();
+  }
+});
+
+test("production MCP callback statistics use separate pseudonymous rows, exact aggregates and UTC retention", () => {
+  const f = fixture();
+  try {
+    f.db.exec(
+      "CREATE TABLE _prisma_migrations(finished_at TEXT,rolled_back_at TEXT); INSERT INTO _prisma_migrations VALUES('now',NULL)",
+    );
+    const actor = "actor-" + "a".repeat(64),
+      client = "client-" + "b".repeat(64);
+    const item = {
+      tool: "list_instances",
+      actor,
+      client,
+      outcome: "success" as const,
+      latencyMs: 10,
+    };
+    expect(
+      recordMcpToolObservationUnderLease(f.file, {
+        ...item,
+        actor: "raw-actor",
+        client: "raw-client",
+      }),
+    ).toBe(true);
+    expect(
+      recordProductionMcpToolObservationUnderLease(f.file, {
+        ...item,
+        actor: "raw-actor",
+      }),
+    ).toBe(false);
+    expect(
+      recordProductionMcpToolObservationUnderLease(f.file, {
+        ...item,
+        client: "raw-client",
+      }),
+    ).toBe(false);
+    expect(recordProductionMcpToolObservationUnderLease(f.file, item)).toBe(
+      true,
+    );
+    expect(
+      recordProductionMcpToolObservationUnderLease(f.file, {
+        ...item,
+        outcome: "error",
+        latencyMs: 30,
+      }),
+    ).toBe(true);
+    expect(
+      recordProductionMcpToolObservationUnderLease(f.file, {
+        ...item,
+        actor: "unknown",
+        client: "unknown",
+        tool: "get_system_health",
+        latencyMs: 60,
+      }),
+    ).toBe(true);
+    const result = readAuthorizedProductionMcpStatistics(f.db, f.now(), 1)!;
+    expect(result.summary).toMatchObject({
+      calls: 3,
+      errors: 1,
+      latencyTotalMs: 100,
+      latencyMinMs: 10,
+      latencyMaxMs: 60,
+      latencyMeanMs: 100 / 3,
+    });
+    expect(result.actors).toMatchObject([
+      { key: actor, calls: 2 },
+      { key: "unknown", calls: 1 },
+    ]);
+    expect(result.clients).toMatchObject([
+      { key: client, calls: 2 },
+      { key: "unknown", calls: 1 },
+    ]);
+    expect(JSON.stringify(result)).not.toContain("raw-");
+    const token = Buffer.alloc(32, 99),
+      fixtureSessionId = randomUUID();
+    f.db
+      .prepare("INSERT INTO web_sessions VALUES(?,?,?,?,?,?,NULL)")
+      .run(
+        fixtureSessionId,
+        "admin",
+        token,
+        f.now() - 1000,
+        f.now() - 100,
+        f.now() + 60000,
+      );
+    recordFictionalMfaSession(f.db, "admin", fixtureSessionId);
+    expect(
+      readLocalMcpStatisticsUnderLease(f.file, "admin", token, 1, "production")
+        ?.summary.calls,
+    ).toBe(3);
+    expect(
+      readLocalMcpStatisticsUnderLease(f.file, "admin", token, 1)?.summary
+        .calls,
+    ).toBe(1);
+    expect(
+      readLocalMcpStatisticsUnderLease(
+        f.file,
+        "observer",
+        token,
+        1,
+        "production",
+      ),
+    ).toBeNull();
+
+    expect(
+      readLocalMetricsAggregateUnderLease(f.file, "production")
+        ?.mcpCallbacksToday,
+    ).toBe(3);
+    expect(readLocalMetricsAggregateUnderLease(f.file)?.mcpCallbacksToday).toBe(
+      1,
+    );
+    f.advance(750 * 86400000);
+    expect(recordProductionMcpToolObservationUnderLease(f.file, item)).toBe(
+      true,
+    );
+    expect(
+      f.db
+        .prepare(
+          "SELECT count(*) AS n FROM arr_production_mcp_daily_statistics",
+        )
+        .get()?.n,
+    ).toBe(1);
+    expect(
+      f.db.prepare("SELECT count(*) AS n FROM arr_mcp_daily_statistics").get()
+        ?.n,
+    ).toBe(1);
   } finally {
     f.close();
   }

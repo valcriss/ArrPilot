@@ -51,6 +51,8 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
               "preferences:read",
               "media:search",
               "supervision:read",
+              "supervision:global",
+              "supervision:statistics",
               "quality:read",
               "releases:search",
               "preferences:write",
@@ -69,6 +71,10 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
               "release:bulk",
             ].includes(scope),
           ) ||
+          ((additionalScopes.includes("supervision:global") ||
+            additionalScopes.includes("supervision:statistics")) &&
+            (additionalScopes.length !== 2 ||
+              !additionalScopes.includes("supervision:read"))) ||
           (additionalScopes.includes("preferences:write") &&
             !additionalScopes.includes("preferences:read")) ||
           ((additionalScopes.includes("media:add") ||
@@ -248,9 +254,19 @@ export function ProductionOAuthGrantsPanel({ locale }: { locale: Locale }) {
                   {labels[item.clientKind][locale === "fr" ? 0 : 1]}
                 </strong>{" "}
                 ·{" "}
-                {productionGrantHasLimitedWrite(item)
-                  ? copy("Écritures limitées", "Limited write")
-                  : copy("Lecture seule", "Read only")}{" "}
+                {item.additionalScopes?.includes("supervision:statistics")
+                  ? copy(
+                      "Statistiques MCP globales en lecture seule",
+                      "Global MCP statistics, read only",
+                    )
+                  : item.additionalScopes?.includes("supervision:global")
+                    ? copy(
+                        "Supervision globale en lecture seule",
+                        "Global supervision, read only",
+                      )
+                    : productionGrantHasLimitedWrite(item)
+                      ? copy("Écritures limitées", "Limited write")
+                      : copy("Lecture seule", "Read only")}{" "}
                 · {item.sources.length} {copy("source(s)", "source(s)")} ·{" "}
                 {[item.scope, ...(item.additionalScopes ?? [])].join(", ")} ·{" "}
                 {copy("Expire le", "Expires")}{" "}

@@ -631,6 +631,10 @@ export async function acquireStartupDatabase(databasePath) {
             state.preferenceWriteAuthority(...args),
           preferenceWriteAllowed: (...args) =>
             scope.run(() => state.preferenceWriteAllowed(...args)),
+          readProductionMcpStatistics: (...args) =>
+            scope.run(() => state.readProductionMcpStatistics(...args)),
+          readGlobalSystemHealth: (...args) =>
+            scope.run(() => state.readGlobalSystemHealth(...args)),
           read: (client, id) => scope.run(() => state.read(client, id)),
           renewVerifiedRefresh: (client, id, actor) =>
             scope.run(() => state.renewVerifiedRefresh(client, id, actor)),
@@ -2533,7 +2537,18 @@ export async function acquireStartupDatabase(databasePath) {
             return recordMcpToolObservationUnderLease(lease.database, input);
           })
           .catch(() => false),
-      readLocalMcpStatistics: (actor, digest, days) =>
+      recordProductionMcpToolObservation: (input) =>
+        scope
+          .run(async () => {
+            const { recordProductionMcpToolObservationUnderLease } =
+              await import("./local-mcp-statistics.js");
+            return recordProductionMcpToolObservationUnderLease(
+              lease.database,
+              input,
+            );
+          })
+          .catch(() => false),
+      readLocalMcpStatistics: (actor, digest, days, mode) =>
         scope
           .run(async () => {
             const { readLocalMcpStatisticsUnderLease } =
@@ -2543,6 +2558,7 @@ export async function acquireStartupDatabase(databasePath) {
               actor,
               digest,
               days,
+              mode,
             );
           })
           .catch(() => null),
@@ -2554,12 +2570,12 @@ export async function acquireStartupDatabase(databasePath) {
             return readLocalReadinessUnderLease(lease.database);
           })
           .catch(() => false),
-      readLocalMetricsAggregate: () =>
+      readLocalMetricsAggregate: (mode) =>
         scope
           .run(async () => {
             const { readLocalMetricsAggregateUnderLease } =
               await import("./local-system-health.js");
-            return readLocalMetricsAggregateUnderLease(lease.database);
+            return readLocalMetricsAggregateUnderLease(lease.database, mode);
           })
           .catch(() => null),
       reviewNotificationRoutes: (actor, digest, routes) =>

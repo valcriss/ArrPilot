@@ -69,6 +69,8 @@ export function createProductionOAuthProviderConfig({
   enableModeWrite = false,
   enableTargetedSearchBulk = false,
   enableReleaseGrabBulk = false,
+  enableGlobalSupervision = false,
+  enableMcpStatistics = false,
   now = Date.now,
 }: Readonly<{
   issuer: string;
@@ -88,6 +90,8 @@ export function createProductionOAuthProviderConfig({
   enableModeWrite?: boolean;
   enableTargetedSearchBulk?: boolean;
   enableReleaseGrabBulk?: boolean;
+  enableGlobalSupervision?: boolean;
+  enableMcpStatistics?: boolean;
   now?: () => number;
 }>) {
   const origin = readProductionOrigin(issuer);
@@ -116,6 +120,8 @@ export function createProductionOAuthProviderConfig({
     enableModeWrite,
     enableTargetedSearchBulk,
     enableReleaseGrabBulk,
+    enableGlobalSupervision,
+    enableMcpStatistics,
   );
   async function callbackFor(value: unknown): Promise<string | null> {
     if (manualClient && value === manualClient.id)
@@ -174,6 +180,8 @@ export function createProductionOAuthProviderConfig({
           enableModeWrite,
           enableTargetedSearchBulk,
           enableReleaseGrabBulk,
+          enableGlobalSupervision,
+          enableMcpStatistics,
         ) !== null &&
         productionOAuthGrantScopeSubset(
           value.scope ?? localPrivateOAuthScope,
@@ -189,6 +197,8 @@ export function createProductionOAuthProviderConfig({
           enableModeWrite,
           enableTargetedSearchBulk,
           enableReleaseGrabBulk,
+          enableGlobalSupervision,
+          enableMcpStatistics,
         ) &&
         (await isKnownAccount(value.accountId))
       );
@@ -344,6 +354,8 @@ export function createProductionOAuthProviderConfig({
         enableModeWrite,
         enableTargetedSearchBulk,
         enableReleaseGrabBulk,
+        enableGlobalSupervision,
+        enableMcpStatistics,
       ),
     ],
     pkce: { required: () => true },
@@ -450,6 +462,8 @@ export function createProductionOAuthProviderConfig({
               enableModeWrite,
               enableTargetedSearchBulk,
               enableReleaseGrabBulk,
+              enableGlobalSupervision,
+              enableMcpStatistics,
             ).join(" "),
             audience: resource.href,
             accessTokenFormat: "opaque",

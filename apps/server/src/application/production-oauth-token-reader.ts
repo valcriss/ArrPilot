@@ -29,6 +29,8 @@ export function createProductionOAuthTokenReader({
   enableModeWrite = false,
   enableTargetedSearchBulk = false,
   enableReleaseGrabBulk = false,
+  enableGlobalSupervision = false,
+  enableMcpStatistics = false,
   now = Date.now,
 }: Readonly<{
   resource: URL;
@@ -49,6 +51,8 @@ export function createProductionOAuthTokenReader({
   enableModeWrite?: boolean;
   enableTargetedSearchBulk?: boolean;
   enableReleaseGrabBulk?: boolean;
+  enableGlobalSupervision?: boolean;
+  enableMcpStatistics?: boolean;
   now?: () => number;
 }>) {
   return async (token: string): Promise<AuthInfo | null> => {
@@ -68,6 +72,8 @@ export function createProductionOAuthTokenReader({
           enableModeWrite,
           enableTargetedSearchBulk,
           enableReleaseGrabBulk,
+          enableGlobalSupervision,
+          enableMcpStatistics,
         );
       if (
         !record?.isValid ||
@@ -104,6 +110,8 @@ export function createProductionOAuthTokenReader({
           enableModeWrite,
           enableTargetedSearchBulk,
           enableReleaseGrabBulk,
+          enableGlobalSupervision,
+          enableMcpStatistics,
         )
       )
         return null;
