@@ -259,6 +259,9 @@ jobs:
       - name: Install all pinned Playwright browsers and system dependencies
         timeout-minutes: 25
         run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - run: pnpm --filter @arrpilot/web build:storybook
+        env:
+          STORYBOOK_DISABLE_TELEMETRY: "1"
       - run: pnpm test:accessibility --workers=2
 
   dependency-audit:

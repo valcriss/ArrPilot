@@ -1556,6 +1556,59 @@ export function BusinessReceipts({
     </Panel>
   );
 }
+export function BusinessNotificationRows({
+  view,
+  t,
+  locale,
+}: {
+  view: NotificationsView;
+  t: Copy;
+  locale: Locale;
+}) {
+  return (
+    <>
+      <p role="status">
+        {t("businessNotificationUnread", { count: view.unread })}
+      </p>
+      <p className="sub">
+        {t("businessObservedAt")} {observedTime(view.observedAtMs, locale)}
+      </p>
+      {!view.rows.length && (
+        <p role="status">{t("businessNotificationsEmpty")}</p>
+      )}
+      <ul className="business-results business-observations">
+        {view.rows.map((n) => (
+          <li key={n.id} className="line">
+            <div>
+              <strong>{receiptLabel(n.code, locale)}</strong>
+              <p>
+                {receiptLabel(n.severity, locale)} ·{" "}
+                {receiptLabel(n.transition, locale)} ·{" "}
+                {t(
+                  n.unread
+                    ? "businessNotificationNew"
+                    : "businessNotificationSeen",
+                )}
+              </p>
+              {n.label && <p>{n.label}</p>}
+              {(n.before || n.after) && (
+                <p>
+                  {n.before ?? "—"} → {n.after ?? "—"}
+                </p>
+              )}
+            </div>
+            <small>{observedTime(n.observedAtMs, locale)}</small>
+          </li>
+        ))}
+      </ul>
+      {view.truncated && (
+        <p className="notice" role="status">
+          {t("businessNotificationLimit")}
+        </p>
+      )}
+    </>
+  );
+}
 export function BusinessScopedNotifications({
   context,
   t,
@@ -1652,45 +1705,7 @@ export function BusinessScopedNotifications({
       <ReadStatus state={read.state} t={t} />
       {view && (
         <>
-          <p role="status">
-            {t("businessNotificationUnread", { count: view.unread })}
-          </p>
-          <p className="sub">
-            {t("businessObservedAt")} {observedTime(view.observedAtMs, locale)}
-          </p>
-          {!view.rows.length && (
-            <p role="status">{t("businessNotificationsEmpty")}</p>
-          )}
-          <ul className="business-results business-observations">
-            {view.rows.map((n) => (
-              <li key={n.id} className="line">
-                <div>
-                  <strong>{receiptLabel(n.code, locale)}</strong>
-                  <p>
-                    {receiptLabel(n.severity, locale)} ·{" "}
-                    {receiptLabel(n.transition, locale)} ·{" "}
-                    {t(
-                      n.unread
-                        ? "businessNotificationNew"
-                        : "businessNotificationSeen",
-                    )}
-                  </p>
-                  {n.label && <p>{n.label}</p>}
-                  {(n.before || n.after) && (
-                    <p>
-                      {n.before ?? "—"} → {n.after ?? "—"}
-                    </p>
-                  )}
-                </div>
-                <small>{observedTime(n.observedAtMs, locale)}</small>
-              </li>
-            ))}
-          </ul>
-          {view.truncated && (
-            <p className="notice" role="status">
-              {t("businessNotificationLimit")}
-            </p>
-          )}
+          <BusinessNotificationRows view={view} t={t} locale={locale} />
           <div className="business-filters">
             {view.page > 1 && (
               <Button onClick={() => load(view.page - 1)}>
