@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
-import { createHash } from "node:crypto";
+import { createHash, createSecretKey } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { createProductionNativeCommandService } from "../dist/application/production-native-command-service.js";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { request } from "node:http";
@@ -50,11 +52,12 @@ export async function assertNativeReleaseGrabWorkflow(
   kind,
   native,
   feed,
-  { channel = "web", dropReply = false } = {},
+  { channel = "web", dropReply = false, productionOAuth = false } = {},
 ) {
   await fixtureOnly();
   assert.ok(kind === "sonarr" || kind === "radarr");
   assert.ok(channel === "web" || channel === "mcp");
+  assert.ok(!productionOAuth || channel === "mcp");
   assert.equal(feed.syntheticGrab, true);
   const catalogue = await native.populate(feed, {
     destination: true,
@@ -386,7 +389,7 @@ export async function assertNativeReleaseGrabWorkflow(
       pageSize: 10,
       filter: "compatible",
     };
-    let inspect, execute, context;
+    let inspect, execute, context, nativeAuthority;
     if (channel === "web") {
       inspect = async (query) => {
         const r = await call({
@@ -402,6 +405,89 @@ export async function assertNativeReleaseGrabWorkflow(
         call({ action: "release-grab-execute", draftId: draft.id, query });
       context = (operationId) =>
         call({ action: "command-status", draftId: draft.id, operationId });
+    } else if (productionOAuth) {
+      const actor = fixture.adminId,
+        clientId = "arrpilot-manual-native-proof",
+        grantId = "native-release-grab-proof";
+      const store = await lease.openProductionOAuthReadGrants({
+        issuer: "https://arrpilot.example.com",
+        grantKey: createSecretKey(Buffer.alloc(32, 91)),
+        enableReleaseGrabWrite: true,
+      });
+      consent = store;
+      const sessionDigest = readWebSessionDigest(fixture.previous);
+      const pin = approval.find(draft.id);
+      const pinDigest = Buffer.from(pin.keySha256, "hex");
+      try {
+        const binding = await lease.readActiveArrBinding(
+          actor,
+          draft.id,
+          pin.baseUrl,
+          pin.address,
+          pinDigest,
+          envelope.open,
+        );
+        assert.ok(binding);
+        const revision = await store.commandConsentRevision(
+          actor,
+          draft.id,
+          "release-grab",
+          sessionDigest,
+        );
+        assert.ok(revision);
+        assert.equal(
+          await store.activate({
+            clientId,
+            grantId,
+            accountId: actor,
+            sessionDigest,
+            sources: [draft.id],
+            revisions: { [draft.id]: binding.revision },
+            commandRevisions: { [draft.id]: { "release-grab": revision } },
+            scope: "library:read releases:search release:grab",
+          }),
+          true,
+        );
+      } finally {
+        sessionDigest.fill(0);
+        pinDigest.fill(0);
+      }
+      const service = createProductionNativeCommandService({
+        store: lease,
+        approval,
+        openEnvelope: envelope.open,
+        fingerprints,
+        readConnect: createLocalVerifiedArrChannel(ca),
+        releaseConnect: createLocalVerifiedReleaseGrabChannel(ca),
+      });
+      const expiry = Math.floor(Date.now() / 1000) + 180;
+      const run = async (action, input) => {
+        const signal = globalThis.AbortSignal.timeout(30000);
+        const stillAuthorized = async () =>
+          !signal.aborted && !!(await store.read(clientId, grantId));
+        const authority = await store.nativeCommandAuthority(
+          clientId,
+          grantId,
+          actor,
+          draft.id,
+          "release-grab",
+          expiry,
+          signal,
+        );
+        if (!authority) return null;
+        nativeAuthority = authority;
+        return service(
+          { actor, authority, signal, stillAuthorized },
+          "release-grab",
+          action,
+          input,
+        );
+      };
+      inspect = (q) => run("review", q);
+      execute = ({ confirmed, ...q }) =>
+        run("execute", { ...q, confirmedByUser: confirmed });
+      context = (operationId) =>
+        run("observe", { source: draft.id, operationId });
     } else {
       const auth = {
         token: "synthetic-native-grab-token",
@@ -561,11 +647,18 @@ export async function assertNativeReleaseGrabWorkflow(
       sourceId: draft.id,
       operationId: response.operationId,
     };
-    const durableEvidence = await lease.runArrCommandLedger(
-      fixture.adminId,
-      "read-release-evidence",
-      evidenceQuery,
-    );
+    const durableEvidence = productionOAuth
+      ? await lease.runProductionNativeCommandLedger(
+          fixture.adminId,
+          "read-release-evidence",
+          evidenceQuery,
+          nativeAuthority,
+        )
+      : await lease.runArrCommandLedger(
+          fixture.adminId,
+          "read-release-evidence",
+          evidenceQuery,
+        );
     assert.equal(durableEvidence.state, "release-evidence");
     assert.deepEqual(
       fingerprints.compare(
@@ -647,6 +740,10 @@ export async function assertNativeReleaseGrabWorkflow(
       undefined,
     );
     assert.equal(posts, 1);
+    if (productionOAuth) {
+      assert.equal(await execute(exact), null);
+      assert.equal(await context(response.operationId), null);
+    }
     consent?.close();
     consent = undefined;
     await lease.release();
@@ -661,14 +758,50 @@ export async function assertNativeReleaseGrabWorkflow(
       dropReply ? "outcome-unknown" : "accepted",
     );
     assert.equal(recovered.receipt?.nativeCommandId, null);
-    assert.deepEqual(
-      await lease.runArrCommandLedger(
-        fixture.adminId,
-        "read-release-evidence",
-        evidenceQuery,
-      ),
-      durableEvidence,
-    );
+    if (productionOAuth) {
+      assert.equal(
+        (
+          await lease.runArrCommandLedger(
+            fixture.adminId,
+            "read-release-evidence",
+            evidenceQuery,
+          )
+        ).state,
+        "not-visible",
+      );
+      const db = new DatabaseSync(fixture.file, {
+        readOnly: true,
+        allowExtension: false,
+      });
+      try {
+        const stored = db
+          .prepare(
+            "SELECT reference_digest FROM arr_release_grab_evidence WHERE command_id=?",
+          )
+          .get(response.operationId);
+        assert.equal(
+          stored.reference_digest,
+          durableEvidence.fingerprint.reference,
+        );
+        assert.ok(
+          db
+            .prepare(
+              "SELECT 1 FROM oauth_prod_native_command_intents WHERE intent_id=?",
+            )
+            .get(response.operationId),
+        );
+      } finally {
+        db.close();
+      }
+    } else
+      assert.deepEqual(
+        await lease.runArrCommandLedger(
+          fixture.adminId,
+          "read-release-evidence",
+          evidenceQuery,
+        ),
+        durableEvidence,
+      );
     assert.equal(posts, 1);
     for (let i = 0; i < 20; i++) {
       if ((await get(historyPath)).totalRecords === 1) break;

@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test, expect, vi } from "vitest";
+import { afterAll, beforeAll, test, expect, vi } from "vitest";
 import { createSecretEnvelope } from "@arrpilot/security";
 import { applyMigrations } from "../test/prisma-fixture.mjs";
 import { enableDatabaseWal } from "./wal-maintenance.mjs";
@@ -30,9 +30,23 @@ import {
   type CustomWebSourceReadAuthorization,
 } from "./web-business-role.js";
 
+// Create the real migrated, empty SQLite fixture before the business
+// scenario. Prisma CLI startup/migration is separately tested by the full
+// migration gate; the unchanged test deadline covers the authorization,
+// durable writes, reads, and revocation assertions below.
+let root: string | undefined;
+let file: string;
+beforeAll(async () => {
+  root = mkdtempSync(join(tmpdir(), "arrpilot-custom-read-"));
+  file = join(root, "fixture.db");
+  applyMigrations(file);
+  await enableDatabaseWal(file);
+});
+afterAll(() => {
+  if (root) rmSync(root, { recursive: true, force: true });
+});
+
 test("custom active source key requires live exact session, permission, source grant and revision on each read", async () => {
-  const root = mkdtempSync(join(tmpdir(), "arrpilot-custom-read-")),
-    file = join(root, "fixture.db");
   const actor = "family",
     role = "custom:family",
     source = "arr-11111111-1111-4111-8111-111111111111",
@@ -56,8 +70,6 @@ test("custom active source key requires live exact session, permission, source g
     }
   };
   try {
-    applyMigrations(file);
-    await enableDatabaseWal(file);
     dbWork((db) => {
       db.exec("BEGIN IMMEDIATE");
       insertCustomRoleDefinitionWithinWriter(
@@ -479,6 +491,5 @@ test("custom active source key requires live exact session, permission, source g
     expect(open).not.toHaveBeenCalled();
   } finally {
     key.fill(0);
-    rmSync(root, { recursive: true, force: true });
   }
 });

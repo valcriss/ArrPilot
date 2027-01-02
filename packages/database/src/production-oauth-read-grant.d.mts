@@ -9,6 +9,8 @@ export type ProductionOAuthReadGrantOptions = Readonly<{
   enablePreferenceWrite?: boolean;
   enableMonitoringWrite?: boolean;
   enableAdditionWrite?: boolean;
+  enableTargetedSearchWrite?: boolean;
+  enableReleaseGrabWrite?: boolean;
 }>;
 export type ProductionReadGrant = Readonly<{
   id: string;
@@ -21,6 +23,8 @@ export type ProductionReadGrant = Readonly<{
     | "monitoring:write"
     | "media:add"
     | "series:add"
+    | "downloads:write"
+    | "release:grab"
   )[];
   sources: readonly string[];
   expiresAtMs: number;
@@ -43,6 +47,8 @@ export type ProductionReadGrantList = Readonly<{
       | "monitoring:write"
       | "media:add"
       | "series:add"
+      | "downloads:write"
+      | "release:grab"
     )[];
     createdAtMs: number;
     refreshedAtMs: number;
@@ -117,6 +123,38 @@ export function nativeAdditionLedgerAttribution(
   exact: NativeAdditionExactBinding,
   intentId: string,
 ): Readonly<{ stamp: string; mac: string }> | null;
+export type NativeCommandOperation = "targeted-search" | "release-grab";
+export type NativeCommandExactBinding = Readonly<{
+  actor: string;
+  source: string;
+  operation: NativeCommandOperation;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+declare const nativeCommandAuthorityMarker: unique symbol;
+export type ProductionNativeCommandAuthority = Readonly<{
+  kind: "production-native-command";
+  [nativeCommandAuthorityMarker]: true;
+}>;
+export function isProductionNativeCommandAuthority(
+  value: unknown,
+): value is ProductionNativeCommandAuthority;
+export function productionNativeCommandStamp(value: unknown): string | null;
+export function checkProductionNativeCommandAuthority(
+  value: unknown,
+  db: DatabaseSync,
+  exact: NativeCommandExactBinding,
+  now: number,
+): boolean;
+export function nativeCommandLedgerAttribution(
+  value: unknown,
+  exact: NativeCommandExactBinding,
+  intentId: string,
+): Readonly<{ stamp: string; mac: string }> | null;
+export function productionNativeCommandBinding(
+  value: unknown,
+): NativeCommandExactBinding | null;
 export interface ProductionOAuthReadGrantStore {
   monitoringConsentRevision(
     actor: string,
@@ -147,6 +185,21 @@ export interface ProductionOAuthReadGrantStore {
     expiresAtSeconds: number,
     signal: AbortSignal,
   ): ProductionNativeAdditionAuthority | null;
+  commandConsentRevision(
+    actor: string,
+    source: string,
+    operation: NativeCommandOperation,
+    sessionDigest: Uint8Array,
+  ): Promise<string | null>;
+  nativeCommandAuthority(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+    source: string,
+    operation: NativeCommandOperation,
+    expiresAtSeconds: number,
+    signal: AbortSignal,
+  ): ProductionNativeCommandAuthority | null;
   preferenceWriteAuthority(
     clientId: string,
     grantId: string,
@@ -175,6 +228,12 @@ export interface ProductionOAuthReadGrantStore {
       revisions: Readonly<Record<string, string>>;
       monitoringRevisions?: Readonly<Record<string, string>>;
       additionRevisions?: Readonly<Record<string, string>>;
+      commandRevisions?: Readonly<
+        Record<
+          string,
+          Readonly<Partial<Record<NativeCommandOperation, string>>>
+        >
+      >;
       scope?: string;
     }>,
   ): Promise<boolean>;

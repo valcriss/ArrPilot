@@ -20,7 +20,9 @@ import { once } from "node:events";
 import { URL } from "node:url";
 import { createServer } from "node:https";
 import { request, createServer as createHttpServer } from "node:http";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, createSecretKey } from "node:crypto";
+import { createProductionNativeCommandService } from "../dist/application/production-native-command-service.js";
+import { createReleaseEvidenceFingerprints } from "../dist/application/private-release-evidence-fingerprint.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { readFile } from "node:fs/promises";
 import { createLocalVerifiedTargetedSearchChannel } from "../dist/network/local-verified-arr-command-channel.js";
@@ -71,12 +73,18 @@ export async function assertTargetedSearchNativeContract(
   kind,
   native,
   feed,
-  { batch = false, dropFirstResponse = false, scheduler = false } = {},
+  {
+    batch = false,
+    dropFirstResponse = false,
+    scheduler = false,
+    productionOAuth = false,
+  } = {},
 ) {
   await fixtureOnly();
   assert.ok(["sonarr", "radarr"].includes(kind));
   assert.ok(!dropFirstResponse || batch);
   assert.ok(!scheduler || (batch && !dropFirstResponse));
+  assert.ok(!productionOAuth || (!batch && !scheduler && !dropFirstResponse));
   feed.change("empty");
   const catalogue = await native.populate(feed, { destination: true, batch });
   const localOrigin = "http://127.0.0.1:" + native.port + "/compat";
@@ -302,6 +310,7 @@ export async function assertTargetedSearchNativeContract(
         "installation-v1",
         new Map([["installation-v1", secret]]),
       );
+      const fingerprints = createReleaseEvidenceFingerprints(secret);
       secret.fill(0);
       lease = await acquireStartupDatabase(fixture.file);
       assert.equal(lease.status, "verified");
@@ -383,6 +392,182 @@ export async function assertTargetedSearchNativeContract(
         (await call({ action: "list" })).items[0].state,
         "active-targeted-search",
       );
+      if (productionOAuth) {
+        const actor = fixture.adminId,
+          clientId = "arrpilot-manual-native-targeted-proof",
+          grantId = "native-targeted-proof";
+        const store = await lease.openProductionOAuthReadGrants({
+          issuer: "https://arrpilot.example.com",
+          grantKey: createSecretKey(Buffer.alloc(32, 92)),
+          enableTargetedSearchWrite: true,
+        });
+        consent = store;
+        const sessionDigest = readWebSessionDigest(fixture.previous);
+        const pin = approval.find(draft.id),
+          pinDigest = Buffer.from(pin.keySha256, "hex");
+        try {
+          const binding = await lease.readActiveArrBinding(
+            actor,
+            draft.id,
+            pin.baseUrl,
+            pin.address,
+            pinDigest,
+            envelope.open,
+          );
+          assert.ok(binding);
+          const revision = await store.commandConsentRevision(
+            actor,
+            draft.id,
+            "targeted-search",
+            sessionDigest,
+          );
+          assert.ok(revision);
+          assert.equal(
+            await store.activate({
+              clientId,
+              grantId,
+              accountId: actor,
+              sessionDigest,
+              sources: [draft.id],
+              revisions: { [draft.id]: binding.revision },
+              commandRevisions: { [draft.id]: { "targeted-search": revision } },
+              scope:
+                "library:read quality:read downloads:read releases:search preferences:read downloads:write",
+            }),
+            true,
+          );
+        } finally {
+          sessionDigest.fill(0);
+          pinDigest.fill(0);
+        }
+        const service = createProductionNativeCommandService({
+          store: lease,
+          approval,
+          openEnvelope: envelope.open,
+          fingerprints,
+          readConnect: createLocalVerifiedArrChannel(ca),
+          targetedConnect: createLocalVerifiedTargetedSearchChannel(ca),
+        });
+        const expiry = Math.floor(Date.now() / 1000) + 180;
+        const run = async (action, input) => {
+          const signal = globalThis.AbortSignal.timeout(30000);
+          const stillAuthorized = async () =>
+            !signal.aborted && !!(await store.read(clientId, grantId));
+          const authority = await store.nativeCommandAuthority(
+            clientId,
+            grantId,
+            actor,
+            draft.id,
+            "targeted-search",
+            expiry,
+            signal,
+          );
+          return authority
+            ? service(
+                { actor, authority, signal, stillAuthorized },
+                "targeted-search",
+                action,
+                input,
+              )
+            : null;
+        };
+        const selection = { source: draft.id, target, page: 1 };
+        const prepared = await run("review", selection);
+        assert.equal(prepared?.targetedSearchPlan?.state, "prepared");
+        const preparationRef = prepared.targetedSearchPlan.preparationRef;
+        const launch = { ...selection, preparationRef, confirmedByUser: true };
+        assert.equal((await run("execute", launch)).state, "not-submitted");
+        assert.equal(seen.length, 0);
+        const reviewed = await run("review", { ...selection, preparationRef });
+        assert.equal(reviewed?.targetedSearchPlan?.state, "confirmed-preview");
+        const submitted = await run("execute", launch);
+        assert.equal(
+          submitted?.receipt?.state,
+          "accepted",
+          JSON.stringify(submitted),
+        );
+        assert.equal(submitted.receipt.channel, "mcp");
+        assert.equal(submitted.receipt.operationId, preparationRef);
+        assert.equal(submitted.receipt.file, "not-checked");
+        assert.deepEqual(seen, [expected]);
+        const nativeId = submitted.receipt.nativeCommandId;
+        let command;
+        for (let i = 0; i < 60; i++) {
+          command = await get("/api/v3/command/" + nativeId);
+          if (
+            ["completed", "failed", "aborted", "cancelled"].includes(
+              command.status,
+            )
+          )
+            break;
+          await delay(250);
+        }
+        assert.ok(
+          ["completed", "failed", "aborted", "cancelled"].includes(
+            command.status,
+          ),
+        );
+        allowedReads.add("/api/v3/command/" + nativeId);
+        const q = { source: draft.id, operationId: preparationRef };
+        const reconciled = await run("reconcile", q);
+        assert.equal(
+          reconciled?.state,
+          "reconciled",
+          JSON.stringify(reconciled),
+        );
+        assert.equal(reconciled.receipt.nativeCommandId, nativeId);
+        assert.equal(reconciled.receipt.reconciliation.status, command.status);
+        assert.equal((await run("receipt", q)).receipt.state, "accepted");
+        assert.equal((await run("execute", launch)).state, "not-submitted");
+        assert.equal(
+          (
+            await lease.runArrCommandLedger(actor, "preflight", {
+              sourceId: draft.id,
+              targets: [target],
+            })
+          ).entries[0].conflict,
+          "own-recent",
+        );
+        const revoke = await call({
+          action: "targeted-access-prepare",
+          draftId: draft.id,
+          enable: false,
+        });
+        assert.equal(
+          (
+            await call({
+              action: "targeted-access-confirm",
+              draftId: draft.id,
+              enable: false,
+              proof: revoke.proof,
+            })
+          ).state,
+          "targeted-access-changed",
+        );
+        assert.equal(await run("execute", launch), null);
+        assert.equal(await run("reconcile", q), null);
+        assert.equal(
+          (
+            await lease.runArrCommandLedger(actor, "read", {
+              sourceId: draft.id,
+              operationId: preparationRef,
+            })
+          ).receipt.nativeCommandId,
+          nativeId,
+        );
+        assert.deepEqual(seen, [expected]);
+        assert.equal(
+          (await get("/api/v3/queue?page=1&pageSize=25")).totalRecords,
+          0,
+        );
+        assert.equal(feed.stats().downloads, 0);
+        process.stdout.write(
+          "Verified exact native " +
+            expected.name +
+            " via production scope, revoked grant, one native POST and terminal reconciliation, no media.\n",
+        );
+        return;
+      }
       if (batch && !dropFirstResponse) {
         const preview = await call({
           action: "scheduled-draft-prepare",

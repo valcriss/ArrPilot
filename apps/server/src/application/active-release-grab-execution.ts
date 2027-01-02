@@ -1,3 +1,7 @@
+import {
+  productionNativeCommandBinding,
+  type ProductionNativeCommandAuthority,
+} from "@arrpilot/database";
 import { customCommandWebProof } from "./custom-web-action-policy.js";
 import type { CustomSourceReadAuthorization } from "@arrpilot/database";
 import { createCommandLedgerCoordinator } from "./command-ledger-coordinator.js";
@@ -17,12 +21,24 @@ type Store = Pick<
     { status: "verified" }
   >,
   "runArrCommandLedger" | "readReleaseGrabAccess" | "readActiveReleaseGrabKey"
->;
+> &
+  Partial<
+    Pick<
+      Extract<
+        Awaited<ReturnType<typeof acquireStartupDatabase>>,
+        { status: "verified" }
+      >,
+      | "readProductionNativeCommandBinding"
+      | "readProductionNativeCommandKey"
+      | "runProductionNativeCommandLedger"
+    >
+  >;
 type Cap = Readonly<{
   customRead?: CustomSourceReadAuthorization | undefined;
   actor: string;
   channel: "web" | "mcp";
-  sessionDigest: Uint8Array;
+  sessionDigest?: Uint8Array;
+  productionAuthority?: ProductionNativeCommandAuthority;
   revision: string;
   activationId: string;
   writeEpoch: string;
@@ -61,26 +77,45 @@ export function createActiveReleaseGrabExecution({
     selection: Readonly<NativeReleaseGrabIdentity>,
     stillCurrent: () => boolean,
   ) {
+    const native = cap.productionAuthority;
+    const nativeBinding = productionNativeCommandBinding(native);
     try {
       if (
         !nativeQualified() ||
         !cap.actor ||
         !["web", "mcp"].includes(cap.channel) ||
         cap.signal.aborted ||
-        !(cap.sessionDigest instanceof Uint8Array) ||
-        cap.sessionDigest.length !== 32 ||
+        (native !== undefined
+          ? !nativeBinding ||
+            nativeBinding.actor !== cap.actor ||
+            nativeBinding.source !== selection.sourceId ||
+            nativeBinding.operation !== "release-grab" ||
+            nativeBinding.revision !== cap.revision ||
+            nativeBinding.activationId !== cap.activationId ||
+            nativeBinding.writeEpoch !== cap.writeEpoch ||
+            cap.channel !== "mcp" ||
+            cap.sessionDigest !== undefined ||
+            cap.customRead ||
+            !fingerprints ||
+            !store.readProductionNativeCommandBinding ||
+            !store.readProductionNativeCommandKey ||
+            !store.runProductionNativeCommandLedger
+          : !(cap.sessionDigest instanceof Uint8Array) ||
+            cap.sessionDigest.length !== 32) ||
         !stillCurrent()
       )
         return notSubmitted;
     } catch {
       return notSubmitted;
     }
-    const delegated = customCommandWebProof(
-      cap.customRead,
-      cap.channel,
-      "release-grab",
-      cap.sessionDigest,
-    );
+    const delegated = native
+      ? undefined
+      : customCommandWebProof(
+          cap.customRead,
+          cap.channel,
+          "release-grab",
+          cap.sessionDigest,
+        );
     if (delegated === null) return notSubmitted;
     const custom = delegated
       ? Object.freeze({
@@ -91,7 +126,7 @@ export function createActiveReleaseGrabExecution({
       : undefined;
     const pin = approval.find(selection.sourceId);
     if (!pin) return notSubmitted;
-    const token = new Uint8Array(cap.sessionDigest),
+    const token = cap.sessionDigest ? new Uint8Array(cap.sessionDigest) : null,
       keyDigest = Buffer.from(pin.keySha256, "hex");
     const authorized = async () => {
       if (
@@ -102,10 +137,32 @@ export function createActiveReleaseGrabExecution({
         !(await cap.stillChannelAuthorized())
       )
         return false;
+      if (native && nativeBinding) {
+        const grant = await store.readProductionNativeCommandBinding!(
+          cap.actor,
+          selection.sourceId,
+          pin.baseUrl,
+          pin.address,
+          keyDigest,
+          native,
+          "release-grab",
+          openEnvelope,
+        );
+        return (
+          !!grant &&
+          grant.revision === cap.revision &&
+          grant.activationId === cap.activationId &&
+          grant.writeEpoch === cap.writeEpoch &&
+          !cap.signal.aborted &&
+          stillCurrent() &&
+          (await cap.stillSignedIn()) &&
+          (await cap.stillChannelAuthorized())
+        );
+      }
       const grant = await store.readReleaseGrabAccess(
         cap.actor,
         selection.sourceId,
-        token,
+        token!,
         ...(custom ? ([custom] as const) : []),
       );
       return (
@@ -144,19 +201,33 @@ export function createActiveReleaseGrabExecution({
         readKey: async (id, signal) =>
           id !== selection.sourceId || signal.aborted || !(await authorized())
             ? null
-            : store.readActiveReleaseGrabKey(
-                cap.actor,
-                id,
-                pin.baseUrl,
-                pin.address,
-                keyDigest,
-                openEnvelope,
-                cap.revision,
-                cap.activationId,
-                cap.writeEpoch,
-                token,
-                ...(custom ? ([custom] as const) : []),
-              ),
+            : native && nativeBinding
+              ? store.readProductionNativeCommandKey!(
+                  cap.actor,
+                  id,
+                  pin.baseUrl,
+                  pin.address,
+                  keyDigest,
+                  native,
+                  "release-grab",
+                  openEnvelope,
+                  cap.revision,
+                  cap.activationId,
+                  cap.writeEpoch,
+                )
+              : store.readActiveReleaseGrabKey(
+                  cap.actor,
+                  id,
+                  pin.baseUrl,
+                  pin.address,
+                  keyDigest,
+                  openEnvelope,
+                  cap.revision,
+                  cap.activationId,
+                  cap.writeEpoch,
+                  token!,
+                  ...(custom ? ([custom] as const) : []),
+                ),
       })(
         {
           kind: selection.target.kind === "film" ? "Radarr" : "Sonarr",
@@ -172,6 +243,7 @@ export function createActiveReleaseGrabExecution({
         authorized,
         transport,
         custom,
+        native,
       );
       attempted = true;
       return await coordinator(cap.actor, {
@@ -189,7 +261,7 @@ export function createActiveReleaseGrabExecution({
         ? { state: "needs-reconciliation" as const }
         : notSubmitted;
     } finally {
-      token.fill(0);
+      token?.fill(0);
       keyDigest.fill(0);
     }
   };

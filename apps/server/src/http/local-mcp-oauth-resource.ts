@@ -42,6 +42,8 @@ export function createLocalMcpOAuthResource({
   enablePreferenceWrite = false,
   enableMonitoringWrite = false,
   enableAdditionWrite = false,
+  enableTargetedSearchWrite = false,
+  enableReleaseGrabWrite = false,
   enableTargetedSearch = false,
   enableSupervision = false,
   enableMediaSearch = false,
@@ -59,6 +61,8 @@ export function createLocalMcpOAuthResource({
   enablePreferenceWrite?: boolean;
   enableMonitoringWrite?: boolean;
   enableAdditionWrite?: boolean;
+  enableTargetedSearchWrite?: boolean;
+  enableReleaseGrabWrite?: boolean;
   enableTargetedSearch?: boolean;
   enableSupervision?: boolean;
   enableMediaSearch?: boolean;
@@ -84,7 +88,13 @@ export function createLocalMcpOAuthResource({
       throw new Error("Expected the exact production OAuth authority");
     expectedOrigin = authorizationOrigin = origin.origin;
   }
-  if ((enableMonitoringWrite || enableAdditionWrite) && !productionReadScopes)
+  if (
+    (enableMonitoringWrite ||
+      enableAdditionWrite ||
+      enableTargetedSearchWrite ||
+      enableReleaseGrabWrite) &&
+    !productionReadScopes
+  )
     throw new Error("Native monitoring scope requires production admission");
   if (productionReadScopes && originMode !== "trusted-https-edge")
     throw new Error("Production scopes require an admitted HTTPS edge");
@@ -108,6 +118,8 @@ export function createLocalMcpOAuthResource({
             enablePreferenceWrite,
             enableMonitoringWrite,
             enableAdditionWrite,
+            enableTargetedSearchWrite,
+            enableReleaseGrabWrite,
           ),
         ]
       : [

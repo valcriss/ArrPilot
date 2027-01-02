@@ -27,6 +27,7 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
     if (!row || typeof row !== "object" || Array.isArray(row))
       throw Error("Invalid grant");
     const item = row as Record<string, unknown>;
+    const additionalScopes = item.additionalScopes;
     if (
       typeof item.id !== "string" ||
       !/^[a-f0-9]{64}$/u.test(item.id) ||
@@ -34,13 +35,12 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
         String(item.clientKind),
       ) ||
       item.scope !== "library:read" ||
-      (item.additionalScopes !== undefined &&
-        (!Array.isArray(item.additionalScopes) ||
-          item.additionalScopes.length < 1 ||
-          item.additionalScopes.length > 12 ||
-          new Set(item.additionalScopes).size !==
-            item.additionalScopes.length ||
-          !item.additionalScopes.every((scope) =>
+      (additionalScopes !== undefined &&
+        (!Array.isArray(additionalScopes) ||
+          additionalScopes.length < 1 ||
+          additionalScopes.length > 17 ||
+          new Set(additionalScopes).size !== additionalScopes.length ||
+          !additionalScopes.every((scope) =>
             [
               "calendar:read",
               "statistics:read",
@@ -54,10 +54,27 @@ export function parseProductionOAuthGrantView(raw: unknown): GrantsView {
               "quality:read",
               "releases:search",
               "preferences:write",
+              "monitoring:write",
+              "media:add",
+              "series:add",
+              "downloads:write",
+              "release:grab",
             ].includes(scope),
           ) ||
-          (item.additionalScopes.includes("preferences:write") &&
-            !item.additionalScopes.includes("preferences:read")))) ||
+          (additionalScopes.includes("preferences:write") &&
+            !additionalScopes.includes("preferences:read")) ||
+          ((additionalScopes.includes("media:add") ||
+            additionalScopes.includes("series:add")) &&
+            !additionalScopes.includes("media:search")) ||
+          (additionalScopes.includes("downloads:write") &&
+            ![
+              "quality:read",
+              "downloads:read",
+              "releases:search",
+              "preferences:read",
+            ].every((scope) => additionalScopes.includes(scope))) ||
+          (additionalScopes.includes("release:grab") &&
+            !additionalScopes.includes("releases:search")))) ||
       ![item.createdAtMs, item.refreshedAtMs, item.expiresAtMs].every(
         (time) =>
           typeof time === "number" &&

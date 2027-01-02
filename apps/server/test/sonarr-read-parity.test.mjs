@@ -23,6 +23,7 @@ import { checkArrReadParity } from "./sonarr-read-parity.mjs";
 import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
 import {
   checkArrReferenceLists,
+  pinnedSonarrDefaultProfileNames,
   createArrReferenceReader,
 } from "./arr-reference-read-proof.mjs";
 
@@ -712,6 +713,72 @@ test("Sonarr and Radarr read native profiles and distinguish an empty root list 
         ["GET", folderPath, true],
       ]);
     }
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("pinned fresh Sonarr reference readiness waits for the final native profile before strict parity", async () => {
+  const key = "test-fictional-sonarr-profile-startup";
+  const requests = [];
+  let reads = 0;
+  const profilePath = "/compat/api/v3/qualityprofile";
+  const folderPath = "/compat/api/v3/rootfolder";
+  const all = pinnedSonarrDefaultProfileNames.map((name, i) => ({
+    id: i + 1,
+    name,
+  }));
+  const server = createServer((request, response) => {
+    const allowed = request.headers["x-api-key"] === key;
+    requests.push([request.method, request.url, allowed]);
+    if (request.method !== "GET" || !allowed) {
+      response.writeHead(401).end();
+      return;
+    }
+    const rows =
+      request.url === profilePath
+        ? ++reads === 1
+          ? all.slice(0, -1)
+          : all
+        : request.url === folderPath
+          ? []
+          : null;
+    if (rows === null) {
+      response.writeHead(404).end();
+      return;
+    }
+    response
+      .writeHead(200, {
+        "Content-Type": "application/json",
+        Connection: "close",
+      })
+      .end(JSON.stringify(rows));
+  });
+  const ready = once(server, "listening");
+  server.listen(0, "127.0.0.1");
+  await ready;
+  try {
+    assert.deepEqual(
+      await checkArrReferenceLists(
+        "Sonarr",
+        {
+          port: server.address().port,
+          key,
+          basePath: "/compat",
+        },
+        pinnedSonarrDefaultProfileNames,
+      ),
+      all,
+    );
+    assert.deepEqual(requests, [
+      ["GET", profilePath, true],
+      ["GET", profilePath, true],
+      ["GET", folderPath, true],
+      ["GET", profilePath, false],
+      ["GET", folderPath, false],
+      ["GET", profilePath, true],
+      ["GET", folderPath, true],
+    ]);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

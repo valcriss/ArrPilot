@@ -601,6 +601,15 @@ export async function assembleProductionWebRuntime(
         enablePreferenceWrite: config.mcpPreferenceWriteEnabled === true,
         enableMonitoringWrite: config.mcpMonitoringWriteEnabled === true,
         enableAdditionWrite: config.mcpAdditionWriteEnabled === true,
+        enableTargetedSearchWrite:
+          config.mcpTargetedSearchWriteEnabled === true,
+        enableReleaseGrabWrite: config.mcpReleaseGrabWriteEnabled === true,
+        ...(dependencies.connectPrivateTargetedSearch
+          ? { nativeTargetedConnect: dependencies.connectPrivateTargetedSearch }
+          : {}),
+        ...(dependencies.connectPrivateReleaseGrab
+          ? { nativeReleaseGrabConnect: dependencies.connectPrivateReleaseGrab }
+          : {}),
         ...(dependencies.connectPrivateMovieAddition
           ? {
               nativeMovieAdditionConnect:

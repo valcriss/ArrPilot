@@ -118,6 +118,19 @@ jobs:
               env -i PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 ARRPILOT_PRODUCTION_ADDITION_WRITE_QUALIFICATION=1 \
               node --test apps/server/test/production-oauth-runtime.test.mjs
           ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")"
+      - name: Prove scoped native targeted search and exact release grab through production OAuth and isolated Arr TLS
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          for capability in ARRPILOT_PRODUCTION_TARGETED_MCP_QUALIFICATION ARRPILOT_PRODUCTION_RELEASE_GRAB_MCP_QUALIFICATION; do
+            sudo -n unshare --net -- /bin/bash -euc '
+              ip link set lo up
+              test "$(ip -o link show | wc -l)" -eq 1
+              ip address add 192.168.249.17/32 dev lo
+              exec setpriv --reuid "$1" --regid "$2" --clear-groups --no-new-privs \
+                env -i PATH="$3:/usr/bin:/bin" LANG=C.UTF-8 "$4=1" node --test apps/server/test/production-oauth-runtime.test.mjs
+            ' bash "$(id -u)" "$(id -g)" "$(dirname "$(command -v node)")" "$capability"
+          done
       - run: pnpm --filter @arrpilot/server test:startup:post-oauth
       - name: Rehearse a loopback TLS proxy without opening a deployment
         run: node --test apps/server/test/proxy-rehearsal.test.mjs

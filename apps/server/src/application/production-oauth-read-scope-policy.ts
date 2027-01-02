@@ -60,17 +60,23 @@ export type ProductionAdmittedScope =
   | "preferences:write"
   | "monitoring:write"
   | "media:add"
-  | "series:add";
+  | "series:add"
+  | "downloads:write"
+  | "release:grab";
 export function productionAdmittedScopes(
   enablePreferenceWrite = false,
   enableMonitoringWrite = false,
   enableAdditionWrite = false,
+  enableTargetedSearchWrite = false,
+  enableReleaseGrabWrite = false,
 ): readonly ProductionAdmittedScope[] {
   return [
     ...productionAdmittedReadScopes,
     ...(enablePreferenceWrite ? ["preferences:write" as const] : []),
     ...(enableMonitoringWrite ? ["monitoring:write" as const] : []),
     ...(enableAdditionWrite ? (["media:add", "series:add"] as const) : []),
+    ...(enableTargetedSearchWrite ? ["downloads:write" as const] : []),
+    ...(enableReleaseGrabWrite ? ["release:grab" as const] : []),
   ];
 }
 export function parseAdmittedProductionScopes(
@@ -78,18 +84,24 @@ export function parseAdmittedProductionScopes(
   enablePreferenceWrite = false,
   enableMonitoringWrite = false,
   enableAdditionWrite = false,
+  enableTargetedSearchWrite = false,
+  enableReleaseGrabWrite = false,
 ): readonly ProductionAdmittedScope[] | null {
   const scopes = parseProductionOAuthGrantScopes(
     value,
     enablePreferenceWrite,
     enableMonitoringWrite,
     enableAdditionWrite,
+    enableTargetedSearchWrite,
+    enableReleaseGrabWrite,
   );
   return scopes?.every((s) =>
     productionAdmittedScopes(
       enablePreferenceWrite,
       enableMonitoringWrite,
       enableAdditionWrite,
+      enableTargetedSearchWrite,
+      enableReleaseGrabWrite,
     ).includes(s as ProductionAdmittedScope),
   )
     ? (scopes as readonly ProductionAdmittedScope[])
@@ -105,6 +117,10 @@ export const productionScopeLabels: Readonly<
     "Ajout natif d’un film précis dans Radarr après vérification de la destination et confirmation explicite ; recherche uniquement si choisie.",
   "series:add":
     "Ajout natif d’une série précise dans Sonarr après vérification de la destination et confirmation explicite ; aucune surveillance ni recherche implicite.",
+  "downloads:write":
+    "Lancer une recherche ciblée native pour un film ou épisode manquant précis après confirmation explicite ; peut déclencher un téléchargement, aucun autre contrôle de la file.",
+  "release:grab":
+    "Saisir une release compatible précise après examen des doublons et confirmation explicite ; peut déclencher un téléchargement, aucun remplacement de fichier.",
   "monitoring:write":
     "Modifier la surveillance native d’un film ou d’un épisode précis, après aperçu et confirmation explicite ; aucune recherche ni téléchargement demandé",
 });

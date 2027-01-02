@@ -100,6 +100,7 @@ import { assertPackagedNativeRead } from "./packaged-native-read-proof.mjs";
 import { checkRadarrEmptyFileCatalogue } from "./radarr-file-read-proof.mjs";
 import {
   checkArrReferenceLists,
+  pinnedSonarrDefaultProfileNames,
   createArrReferenceReader,
 } from "./arr-reference-read-proof.mjs";
 
@@ -2178,7 +2179,11 @@ async function runSingle(kind, binary, version) {
       const vendor = kind === "sonarr" ? "Sonarr" : "Radarr";
       const options = { port, key, basePath: "/compat" };
       const destinationReferences = {
-        profiles: await checkArrReferenceLists(vendor, options),
+        profiles: await checkArrReferenceLists(
+          vendor,
+          options,
+          kind === "sonarr" ? pinnedSonarrDefaultProfileNames : undefined,
+        ),
         read: createArrReferenceReader(vendor, options),
       };
       process.stdout.write(
@@ -2513,6 +2518,7 @@ if (kind === "mixed") {
     await withVendor("sonarr", binary, version, (native) =>
       assertNativeReleaseGrabWorkflow("sonarr", native, sonarrGrab, {
         channel: "mcp",
+        productionOAuth: true,
         dropReply: true,
       }),
     );
@@ -2539,7 +2545,9 @@ if (kind === "mixed") {
     await using radarrCommandFeed =
       await startNativeReleaseFeedFixture("radarr");
     await withVendor("sonarr", binary, version, (native) =>
-      assertTargetedSearchNativeContract("sonarr", native, sonarrCommandFeed),
+      assertTargetedSearchNativeContract("sonarr", native, sonarrCommandFeed, {
+        productionOAuth: true,
+      }),
     );
     await withVendor("radarr", peerBinary, peerVersion, (native) =>
       assertTargetedSearchNativeContract("radarr", native, radarrCommandFeed),

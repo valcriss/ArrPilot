@@ -54,6 +54,8 @@ import {
   loadWantedApp,
 } from "../dist/http/local-mcp-library-app.js";
 import { assembleProductionWebRuntime } from "../dist/application/assemble-production-web-runtime.js";
+import { createLocalVerifiedTargetedSearchChannel } from "../dist/network/local-verified-arr-command-channel.js";
+import { createLocalVerifiedReleaseGrabChannel } from "../dist/network/local-verified-arr-release-grab-channel.js";
 import { createLocalVerifiedArrChannel } from "../dist/network/local-verified-arr-channel.js";
 import { createLocalVerifiedMovieAdditionChannel } from "../dist/network/local-verified-radarr-movie-addition-channel.js";
 import { createLocalVerifiedMovieMonitoringChannel } from "../dist/network/local-verified-radarr-movie-monitoring-channel.js";
@@ -84,8 +86,19 @@ const nativeAdditionTls =
 const nativeAdditionQualification =
   nativeAdditionTls ||
   process.env.ARRPILOT_PRODUCTION_ADDITION_CONSENT_QUALIFICATION === "1";
+const nativeCommandLoopback =
+  process.env.ARRPILOT_PRODUCTION_COMMAND_LOOPBACK_FIXTURE === "1";
+const targetedQualification =
+  process.env.ARRPILOT_PRODUCTION_TARGETED_MCP_QUALIFICATION === "1";
+const releaseGrabQualification =
+  process.env.ARRPILOT_PRODUCTION_RELEASE_GRAB_MCP_QUALIFICATION === "1";
+const nativeCommandQualification =
+  targetedQualification || releaseGrabQualification;
 const nativeTls =
-  nativePreferenceTls || nativeMonitoringTls || nativeAdditionTls;
+  nativePreferenceTls ||
+  nativeMonitoringTls ||
+  nativeAdditionTls ||
+  nativeCommandQualification;
 const preferenceWriteQualification =
   nativePreferenceTls ||
   process.env.ARRPILOT_PRODUCTION_PREFERENCE_WRITE_CONSENT_QUALIFICATION ===
@@ -124,6 +137,17 @@ const extraScopes = [
   "releases:search",
 ];
 const requestedScope = [
+  ...(targetedQualification
+    ? [
+        "quality:read",
+        "downloads:read",
+        "releases:search",
+        "preferences:read",
+        "downloads:write",
+      ]
+    : releaseGrabQualification
+      ? ["releases:search", "release:grab"]
+      : []),
   "library:read",
   ...(extraScope
     ? extraScopes
@@ -140,6 +164,8 @@ const requestedScope = [
   ...(nativeAdditionQualification ? ["media:add"] : []),
 ].join(" ");
 const advertisedScopes = [
+  ...(targetedQualification ? ["downloads:write"] : []),
+  ...(releaseGrabQualification ? ["release:grab"] : []),
   "library:read",
   ...extraScopes,
   ...(preferenceWriteQualification ? ["preferences:write"] : []),
@@ -151,7 +177,10 @@ test(
   "explicit production OAuth Web consent, PKCE, opaque SDK admission, refresh rotation and replay notice on a real TLS edge",
   {
     skip: !supported,
-    timeout: nativeMonitoringTls || nativeAdditionTls ? 250000 : 60000,
+    timeout:
+      nativeMonitoringTls || nativeAdditionTls || nativeCommandQualification
+        ? 250000
+        : 60000,
   },
   async (t) => {
     const seed = await localPreviewFixture(t),
@@ -189,6 +218,8 @@ test(
     const nativeHits = [];
     const nativeMonitorWrites = [];
     const nativeAdditionWrites = [];
+    const nativeCommandWrites = [];
+    let commandAt = 0;
     const addedMovies = new Map();
     let movieMonitored = true,
       loseMonitoringResponse = false;
@@ -274,6 +305,52 @@ test(
             ]),
           );
         }
+        if (nativeCommandQualification && req.method === "POST") {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const command = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+          if (targetedQualification && req.url === "/private/api/v3/command") {
+            assert.deepEqual(command, { name: "MoviesSearch", movieIds: [42] });
+            assert.equal(nativeCommandWrites.length, 0);
+            nativeCommandWrites.push(command);
+            commandAt = Date.now();
+            return res.writeHead(201).end(
+              JSON.stringify({
+                id: 102,
+                name: "MoviesSearch",
+                body: { movieIds: [42] },
+                status: "queued",
+                queued: new Date(commandAt).toISOString(),
+              }),
+            );
+          }
+          if (
+            releaseGrabQualification &&
+            req.url === "/private/api/v3/release"
+          ) {
+            assert.deepEqual(command, {
+              guid: "fixture-hidden-guid",
+              indexerId: 21,
+            });
+            assert.equal(nativeCommandWrites.length, 0);
+            nativeCommandWrites.push(command);
+            return res.end(JSON.stringify(command));
+          }
+        }
+        if (
+          req.url === "/private/api/v3/command/102" &&
+          targetedQualification &&
+          commandAt
+        )
+          return res.end(
+            JSON.stringify({
+              id: 102,
+              name: "MoviesSearch",
+              body: { movieIds: [42] },
+              status: "completed",
+              queued: new Date(commandAt).toISOString(),
+            }),
+          );
         if (req.method !== "GET") return res.writeHead(401).end();
         if (req.url === "/private/api/v3/system/status")
           return res.end(
@@ -466,6 +543,7 @@ test(
               title: "Synthetic private HTTP title",
               tmdbId: 12345,
               hasFile: false,
+              movieFileId: 0,
               monitored: true,
               qualityProfileId: 11,
             }),
@@ -535,7 +613,9 @@ test(
           handler,
         ).listen(
           0,
-          nativeMonitoringLoopback || nativeAdditionLoopback
+          nativeMonitoringLoopback ||
+            nativeAdditionLoopback ||
+            nativeCommandLoopback
             ? "127.0.0.1"
             : address,
         );
@@ -642,7 +722,7 @@ test(
         db.prepare("INSERT INTO arr_instance_grants VALUES(?,?,?)").run(
           seed.adminId,
           id,
-          "read",
+          targetedQualification && id === source ? "write" : "read",
         );
         const activatedAt = Date.now(),
           activationId = id.slice(4);
@@ -657,6 +737,26 @@ test(
           activatedAt,
           activationId,
         );
+        if (targetedQualification && id === source)
+          db.prepare(
+            "INSERT INTO arr_targeted_search_grants VALUES(?,?,?,?,?)",
+          ).run(
+            seed.adminId,
+            id,
+            activationId,
+            "55555555-5555-4555-8555-555555555555",
+            now,
+          );
+        if (releaseGrabQualification && id === source)
+          db.prepare(
+            "INSERT INTO arr_release_grab_grants VALUES(?,?,?,?,?)",
+          ).run(
+            seed.adminId,
+            id,
+            activationId,
+            "66666666-6666-4666-8666-666666666666",
+            now,
+          );
         if (nativeAdditionQualification && id === source)
           db.prepare(
             "INSERT INTO arr_movie_addition_grants VALUES(?,?,?,?,?)",
@@ -873,7 +973,9 @@ test(
         // observations. Only the fixture client deadline changes; production
         // operation budgets remain unchanged.
         const nativeOperation =
-          (nativeMonitoringTls || nativeAdditionTls) &&
+          (nativeMonitoringTls ||
+            nativeAdditionTls ||
+            nativeCommandQualification) &&
           body?.method === "tools/call";
         req.setTimeout(nativeOperation ? 100000 : 8000, () =>
           req.destroy(
@@ -899,6 +1001,18 @@ test(
       ARRPILOT_SESSION_SECRET: "cd".repeat(32),
       ARRPILOT_SOURCE_APPROVAL_FILE: approval,
       ARRPILOT_PRODUCTION_MCP: "1",
+      ...(targetedQualification
+        ? {
+            ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1",
+            ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE: "1",
+          }
+        : {}),
+      ...(releaseGrabQualification
+        ? {
+            ARRPILOT_PRODUCTION_RELEASE_GRAB: "1",
+            ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE: "1",
+          }
+        : {}),
       ...(preferenceWriteQualification
         ? { ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE: "1" }
         : {}),
@@ -944,9 +1058,17 @@ test(
         };
       };
       runtime = await assembleProductionWebRuntime(env, undefined, {
-        ...(nativeMonitoringLoopback || nativeAdditionLoopback
+        ...(nativeMonitoringLoopback ||
+        nativeAdditionLoopback ||
+        nativeCommandLoopback
           ? {
               connectPrivateArrRead: relay(createLocalVerifiedArrChannel()),
+              connectPrivateTargetedSearch: relay(
+                createLocalVerifiedTargetedSearchChannel(),
+              ),
+              connectPrivateReleaseGrab: relay(
+                createLocalVerifiedReleaseGrabChannel(),
+              ),
               connectPrivateMovieAddition: relay(
                 createLocalVerifiedMovieAdditionChannel(),
               ),
@@ -1276,6 +1398,278 @@ test(
           ])
             assert.ok(tools.body.includes(name), name);
           assert.doesNotMatch(tools.body, /"name":"execute_/);
+          assert.equal(
+            tools.body.includes('"name":"launch_targeted_search"'),
+            targetedQualification,
+          );
+          assert.equal(
+            tools.body.includes('"name":"grab_exact_release"'),
+            releaseGrabQualification,
+          );
+          const finishGrant = async () => {
+            const grantsView = await send("/api/v1/session/oauth-grants");
+            assert.equal(grantsView.status, 200, grantsView.body);
+            const grants = JSON.parse(grantsView.body);
+            assert.equal(grants.items.length, 1);
+            assert.equal(grants.items[0].clientKind, "manual-client");
+            assert.deepEqual(
+              new Set(grants.items[0].additionalScopes ?? []),
+              new Set(
+                requestedScope
+                  .split(" ")
+                  .filter((scope) => scope !== "library:read"),
+              ),
+            );
+            assert.equal(
+              (
+                await send("/api/v1/session/oauth-grants/revoke", {
+                  body: { id: grants.items[0].id, csrf: "a".repeat(64) },
+                })
+              ).status,
+              403,
+            );
+            if (nativeHttp && extraScope && !releaseOnly)
+              assert.equal(
+                nativeHits.filter(
+                  (hit) => hit.path === "/private/api/v3/release?movieId=42",
+                ).length,
+                0,
+                "granting a release-search scope never implicitly queries indexers",
+              );
+            const refresh = await send("/token", {
+              form: {
+                grant_type: "refresh_token",
+                client_id: client,
+                refresh_token: access.refresh_token,
+                resource,
+              },
+            });
+            assert.equal(refresh.status, 200, refresh.body);
+            const rotated = JSON.parse(refresh.body);
+            assert.deepEqual(
+              new Set(rotated.scope.split(" ")),
+              new Set(requestedScope.split(" ")),
+            );
+            assert.notEqual(rotated.refresh_token, access.refresh_token);
+            const replay = await send("/token", {
+              form: {
+                grant_type: "refresh_token",
+                client_id: client,
+                refresh_token: access.refresh_token,
+                resource,
+              },
+            });
+            assert.equal(replay.status, 400, replay.body);
+            assert.equal(JSON.parse(replay.body).error, "invalid_grant");
+            const deniedMcp = await send("/mcp", {
+              authorization: rotated.access_token,
+              body: {
+                jsonrpc: "2.0",
+                id: 2,
+                method: "initialize",
+                params: {
+                  protocolVersion: "2025-11-25",
+                  capabilities: {},
+                  clientInfo: { name: "fixture", version: "1.0" },
+                },
+              },
+              headers: { Accept: "application/json, text/event-stream" },
+            });
+            assert.equal(deniedMcp.status, 401, deniedMcp.body);
+            assert.equal(
+              JSON.parse((await send("/api/v1/session/oauth-grants")).body)
+                .items.length,
+              0,
+            );
+            const notice = await send("/api/v1/private/account-security");
+            assert.equal(notice.status, 200, notice.body);
+            assert.ok(
+              JSON.parse(notice.body).items.some(
+                (row) => row.code === "oauth-refresh-replay",
+              ),
+            );
+          };
+          if (nativeCommandQualification) {
+            const call = async (name, args) => {
+              const response = await send("/mcp", {
+                authorization: access.access_token,
+                body: {
+                  jsonrpc: "2.0",
+                  id: 99,
+                  method: "tools/call",
+                  params: { name, arguments: args },
+                },
+                headers: {
+                  Accept: "application/json, text/event-stream",
+                  "MCP-Protocol-Version": "2025-11-25",
+                },
+              });
+              assert.equal(response.status, 200, response.body);
+              const line = response.body
+                .split("\n")
+                .find((x) => x.startsWith("data: "));
+              return JSON.parse(line ? line.slice(6) : response.body);
+            };
+            const target = { kind: "film", movieId: 42, tmdbId: 12345 };
+            assert.equal(nativeCommandWrites.length, 0);
+            if (targetedQualification) {
+              const args = { source, target, page: 1 };
+              const review = await call("review_targeted_search", args);
+              assert.equal(
+                review.result?.structuredContent?.targetedSearchPlan?.state,
+                "prepared",
+                JSON.stringify(review),
+              );
+              const preparationRef =
+                review.result.structuredContent.targetedSearchPlan
+                  .preparationRef;
+              await call("launch_targeted_search", {
+                ...args,
+                preparationRef,
+                confirmedByUser: false,
+              });
+              await call("launch_targeted_search", {
+                ...args,
+                source: foreign,
+                preparationRef,
+                confirmedByUser: true,
+              });
+              assert.equal(nativeCommandWrites.length, 0);
+              const early = await call("launch_targeted_search", {
+                ...args,
+                preparationRef,
+                confirmedByUser: true,
+              });
+              assert.equal(
+                early.result?.structuredContent?.state,
+                "not-submitted",
+              );
+              const confirmedPreview = await call("review_targeted_search", {
+                ...args,
+                preparationRef,
+              });
+              assert.equal(
+                confirmedPreview.result?.structuredContent?.targetedSearchPlan
+                  ?.state,
+                "confirmed-preview",
+                JSON.stringify(confirmedPreview),
+              );
+              const launched = await call("launch_targeted_search", {
+                ...args,
+                preparationRef,
+                confirmedByUser: true,
+              });
+              assert.equal(
+                launched.result?.structuredContent?.receipt?.state,
+                "accepted",
+                JSON.stringify(launched),
+              );
+              assert.equal(nativeCommandWrites.length, 1);
+              await call("launch_targeted_search", {
+                ...args,
+                preparationRef,
+                confirmedByUser: true,
+              });
+              const receipt = await call("get_targeted_search_receipt", {
+                source,
+                operationId: preparationRef,
+              });
+              assert.equal(
+                receipt.result?.structuredContent?.receipt?.state,
+                "accepted",
+                JSON.stringify(receipt),
+              );
+              const reconciled = await call(
+                "reconcile_targeted_search_receipt",
+                { source, operationId: preparationRef },
+              );
+              assert.equal(
+                reconciled.result?.structuredContent?.state,
+                "reconciled",
+                JSON.stringify(reconciled),
+              );
+            } else {
+              const first = await call("review_exact_release_grab", {
+                source,
+                target,
+              });
+              const sessionId = first.result?.structuredContent?.sessionId;
+              assert.ok(sessionId, JSON.stringify(first));
+              const row = first.result.structuredContent.rows.find(
+                (row) => row.scope === "singleton" || row.rank === 1,
+              );
+              assert.ok(row);
+              const prep = await call("review_exact_release_grab", {
+                source,
+                target,
+                sessionId,
+                prepareRank: row.rank,
+              });
+              const p = prep.result?.structuredContent?.preparation;
+              assert.equal(p?.status, "revalidated", JSON.stringify(prep));
+              const confirmed = await call("review_exact_release_grab", {
+                source,
+                target,
+                sessionId,
+                confirmPreparationRef: p.preparationRef,
+              });
+              assert.equal(
+                confirmed.result?.structuredContent?.confirmation?.status,
+                "selection-recorded",
+                JSON.stringify(confirmed),
+              );
+              assert.equal(nativeCommandWrites.length, 0);
+              const args = {
+                source,
+                target,
+                sessionId,
+                preparationRef: p.preparationRef,
+              };
+              await call("grab_exact_release", {
+                ...args,
+                confirmedByUser: false,
+              });
+              assert.equal(nativeCommandWrites.length, 0);
+              const grab = await call("grab_exact_release", {
+                ...args,
+                confirmedByUser: true,
+              });
+              assert.equal(
+                grab.result?.structuredContent?.acknowledgment,
+                "accepted",
+                JSON.stringify(grab),
+              );
+              assert.doesNotMatch(
+                JSON.stringify(grab),
+                /fixture-hidden-guid|fixture-only-key/,
+              );
+              const operationId = grab.result.structuredContent.operationId;
+              await call("grab_exact_release", {
+                ...args,
+                confirmedByUser: true,
+              });
+              const receipt = await call("get_release_grab_receipt", {
+                source,
+                operationId,
+              });
+              assert.equal(
+                receipt.result?.structuredContent?.receipt?.state,
+                "accepted",
+                JSON.stringify(receipt),
+              );
+              const observation = await call("observe_release_grab_receipt", {
+                source,
+                operationId,
+              });
+              assert.ok(
+                observation.result?.structuredContent,
+                JSON.stringify(observation),
+              );
+            }
+            assert.equal(nativeCommandWrites.length, 1);
+            await finishGrant();
+            return;
+          }
           for (const name of [
             "inspect_movie_monitoring",
             "review_movie_monitoring",
@@ -2968,87 +3362,7 @@ test(
               assert.equal(nativeHits.length, beforeDenied);
             }
           }
-          const grantsView = await send("/api/v1/session/oauth-grants");
-          assert.equal(grantsView.status, 200, grantsView.body);
-          const grants = JSON.parse(grantsView.body);
-          assert.equal(grants.items.length, 1);
-          assert.equal(grants.items[0].clientKind, "manual-client");
-          assert.deepEqual(
-            new Set(grants.items[0].additionalScopes ?? []),
-            new Set(
-              requestedScope
-                .split(" ")
-                .filter((scope) => scope !== "library:read"),
-            ),
-          );
-          assert.equal(
-            (
-              await send("/api/v1/session/oauth-grants/revoke", {
-                body: { id: grants.items[0].id, csrf: "a".repeat(64) },
-              })
-            ).status,
-            403,
-          );
-          if (nativeHttp && extraScope && !releaseOnly)
-            assert.equal(
-              nativeHits.filter(
-                (hit) => hit.path === "/private/api/v3/release?movieId=42",
-              ).length,
-              0,
-              "granting a release-search scope never implicitly queries indexers",
-            );
-          const refresh = await send("/token", {
-            form: {
-              grant_type: "refresh_token",
-              client_id: client,
-              refresh_token: access.refresh_token,
-              resource,
-            },
-          });
-          assert.equal(refresh.status, 200, refresh.body);
-          const rotated = JSON.parse(refresh.body);
-          assert.deepEqual(
-            new Set(rotated.scope.split(" ")),
-            new Set(requestedScope.split(" ")),
-          );
-          assert.notEqual(rotated.refresh_token, access.refresh_token);
-          const replay = await send("/token", {
-            form: {
-              grant_type: "refresh_token",
-              client_id: client,
-              refresh_token: access.refresh_token,
-              resource,
-            },
-          });
-          assert.equal(replay.status, 400, replay.body);
-          assert.equal(JSON.parse(replay.body).error, "invalid_grant");
-          const deniedMcp = await send("/mcp", {
-            authorization: rotated.access_token,
-            body: {
-              jsonrpc: "2.0",
-              id: 2,
-              method: "initialize",
-              params: {
-                protocolVersion: "2025-11-25",
-                capabilities: {},
-                clientInfo: { name: "fixture", version: "1.0" },
-              },
-            },
-            headers: { Accept: "application/json, text/event-stream" },
-          });
-          assert.equal(deniedMcp.status, 401, deniedMcp.body);
-          assert.equal(
-            JSON.parse((await send("/api/v1/session/oauth-grants")).body).items
-              .length,
-            0,
-          );
-          const notice = await send("/api/v1/private/account-security");
-          assert.equal(notice.status, 200, notice.body);
-          assert.ok(
-            JSON.parse(notice.body).items.some(
-              (row) => row.code === "oauth-refresh-replay",
-            ),
-          );
+          await finishGrant();
           return;
         }
         next = await send(location.pathname + location.search);

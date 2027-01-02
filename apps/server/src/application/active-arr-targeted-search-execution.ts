@@ -1,3 +1,4 @@
+import { productionNativeCommandBinding } from "@arrpilot/database";
 import { customCommandWebProof } from "./custom-web-action-policy.js";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
@@ -19,7 +20,18 @@ type Store = Pick<
     { status: "verified" }
   >,
   "readActiveArrWriteBinding" | "readActiveArrWriteKey" | "runArrCommandLedger"
->;
+> &
+  Partial<
+    Pick<
+      Extract<
+        Awaited<ReturnType<typeof acquireStartupDatabase>>,
+        { status: "verified" }
+      >,
+      | "readProductionNativeCommandBinding"
+      | "readProductionNativeCommandKey"
+      | "runProductionNativeCommandLedger"
+    >
+  >;
 type Permission = Parameters<ReturnType<typeof createPrivateRead>>[2];
 export const targetedSearchExecuteQuery = privateWantedInput.refine(
   (q) =>
@@ -70,6 +82,21 @@ export function createTargetedSearchExecution({
       !query.data.selection?.[0]
     )
       return denied;
+    const native = permission.productionCommandAuthority;
+    const nativeBinding = productionNativeCommandBinding(native);
+    if (
+      native !== undefined &&
+      (!nativeBinding ||
+        nativeBinding.actor !== actor ||
+        nativeBinding.operation !== "targeted-search" ||
+        nativeBinding.source !== query.data.source ||
+        channel !== "mcp" ||
+        permission.customRead ||
+        !store.readProductionNativeCommandBinding ||
+        !store.readProductionNativeCommandKey ||
+        !store.runProductionNativeCommandLedger)
+    )
+      return denied;
     const custom = customCommandWebProof(
       permission.customRead,
       channel,
@@ -82,15 +109,26 @@ export function createTargetedSearchExecution({
     let entered = false;
     try {
       const writeBinding = () =>
-        store.readActiveArrWriteBinding(
-          actor,
-          query.data.source,
-          pin.baseUrl,
-          pin.address,
-          digest,
-          openEnvelope,
-          ...(custom ? ([custom] as const) : []),
-        );
+        native && nativeBinding
+          ? store.readProductionNativeCommandBinding!(
+              actor,
+              query.data.source,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              native,
+              "targeted-search",
+              openEnvelope,
+            )
+          : store.readActiveArrWriteBinding(
+              actor,
+              query.data.source,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              openEnvelope,
+              ...(custom ? ([custom] as const) : []),
+            );
       const binding = await writeBinding();
       if (
         !binding ||
@@ -153,6 +191,7 @@ export function createTargetedSearchExecution({
           signal: permission.signal,
           stillAuthorized: guard,
           ...(custom ? { customCommand: custom } : {}),
+          ...(native ? { productionAuthority: native } : {}),
           beforeDispatch: async () => {
             if (!(await guard())) return false;
             // Re-observe with the now-reserved own command as the sole allowed

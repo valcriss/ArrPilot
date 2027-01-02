@@ -164,6 +164,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20270102013000_oauth_personal_preference_write_bindings",
           "20270102033500_oauth_native_monitoring_bindings",
           "20270102040800_oauth_native_addition_bindings",
+          "20270102044600_oauth_native_command_bindings",
         ],
       );
       assert.deepEqual(readSettings(rerun), {

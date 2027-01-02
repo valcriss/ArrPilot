@@ -23,6 +23,8 @@ const supported = new Set([
   "ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE",
   "ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE",
   "ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE",
+  "ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE",
+  "ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE",
   "ARRPILOT_PRODUCTION_OBSERVATIONS",
   "ARRPILOT_PRODUCTION_NATIVE_ADDITIONS",
   "ARRPILOT_PRODUCTION_NATIVE_MONITORING",
@@ -58,6 +60,9 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const mcp = env.ARRPILOT_PRODUCTION_MCP;
   const mcpPreferenceWrite = env.ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE;
   const mcpAdditionWrite = env.ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE;
+  const mcpTargetedSearchWrite =
+    env.ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE;
+  const mcpReleaseGrabWrite = env.ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE;
   const mcpMonitoringWrite = env.ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE;
   const observations = env.ARRPILOT_PRODUCTION_OBSERVATIONS;
   const nativeAdditions = env.ARRPILOT_PRODUCTION_NATIVE_ADDITIONS;
@@ -75,6 +80,16 @@ export function readProductionWebRuntimeConfig(env: Env) {
       mcpPreferenceWrite !== "0" &&
       mcpPreferenceWrite !== "1") ||
     (mcpPreferenceWrite === "1" && (mcp !== "1" || !approvalPath)) ||
+    (mcpTargetedSearchWrite !== undefined &&
+      mcpTargetedSearchWrite !== "0" &&
+      mcpTargetedSearchWrite !== "1") ||
+    (mcpTargetedSearchWrite === "1" &&
+      (mcp !== "1" || nativeTargetedSearch !== "1" || !approvalPath)) ||
+    (mcpReleaseGrabWrite !== undefined &&
+      mcpReleaseGrabWrite !== "0" &&
+      mcpReleaseGrabWrite !== "1") ||
+    (mcpReleaseGrabWrite === "1" &&
+      (mcp !== "1" || nativeReleaseGrab !== "1" || !approvalPath)) ||
     (mcpAdditionWrite !== undefined &&
       mcpAdditionWrite !== "0" &&
       mcpAdditionWrite !== "1") ||
@@ -175,6 +190,12 @@ export function readProductionWebRuntimeConfig(env: Env) {
     ...(mcp === "1" ? { mcpEnabled: true as const } : {}),
     ...(mcpPreferenceWrite === "1"
       ? { mcpPreferenceWriteEnabled: true as const }
+      : {}),
+    ...(mcpTargetedSearchWrite === "1"
+      ? { mcpTargetedSearchWriteEnabled: true as const }
+      : {}),
+    ...(mcpReleaseGrabWrite === "1"
+      ? { mcpReleaseGrabWriteEnabled: true as const }
       : {}),
     ...(mcpAdditionWrite === "1"
       ? { mcpAdditionWriteEnabled: true as const }

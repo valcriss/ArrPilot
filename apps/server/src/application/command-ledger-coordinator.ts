@@ -1,3 +1,7 @@
+import {
+  productionNativeCommandBinding,
+  type ProductionNativeCommandAuthority,
+} from "@arrpilot/database";
 import type {
   acquireStartupDatabase,
   CommandReceipt,
@@ -14,7 +18,16 @@ type Journal = Pick<
     { status: "verified" }
   >,
   "runArrCommandLedger"
->;
+> &
+  Partial<
+    Pick<
+      Extract<
+        Awaited<ReturnType<typeof acquireStartupDatabase>>,
+        { status: "verified" }
+      >,
+      "runProductionNativeCommandLedger"
+    >
+  >;
 type Intent = Readonly<{
   sourceId: string;
   operationId: string;
@@ -47,6 +60,7 @@ export function createCommandLedgerCoordinator(
   stillAuthorized: () => Promise<boolean>,
   transport: (intent: Intent) => Promise<TransportResult>,
   custom?: CustomCommandWebProof,
+  native?: ProductionNativeCommandAuthority,
 ) {
   async function allowed() {
     try {
@@ -61,6 +75,15 @@ export function createCommandLedgerCoordinator(
     candidate: unknown,
   ): Promise<CommandLedgerResult> {
     try {
+      if (native !== undefined)
+        return journal.runProductionNativeCommandLedger
+          ? await journal.runProductionNativeCommandLedger(
+              actor,
+              action,
+              candidate,
+              native,
+            )
+          : { state: "unavailable" };
       return await journal.runArrCommandLedger(
         actor,
         action,
@@ -110,7 +133,17 @@ export function createCommandLedgerCoordinator(
           }
         : {}),
     });
+    const nativeBinding = productionNativeCommandBinding(native);
     if (
+      (native !== undefined &&
+        (!nativeBinding ||
+          custom ||
+          !journal.runProductionNativeCommandLedger ||
+          requested.channel !== "mcp" ||
+          requested.batch ||
+          nativeBinding.actor !== actor ||
+          nativeBinding.source !== requested.sourceId ||
+          nativeBinding.operation !== requested.operation)) ||
       (custom &&
         (requested.channel !== "web" ||
           requested.operation !== custom.operation)) ||

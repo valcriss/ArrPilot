@@ -1,3 +1,7 @@
+import {
+  productionNativeCommandBinding,
+  type ProductionNativeCommandAuthority,
+} from "@arrpilot/database";
 import type { ReleaseEvidenceFingerprints } from "./private-release-evidence-fingerprint.js";
 import {
   projectReleaseLifecycleHistory,
@@ -33,9 +37,19 @@ type Ledger = Pick<
     { status: "verified" }
   >,
   "runArrCommandLedger"
->;
+> &
+  Partial<
+    Pick<
+      Extract<
+        Awaited<ReturnType<typeof acquireStartupDatabase>>,
+        { status: "verified" }
+      >,
+      "runProductionNativeCommandLedger"
+    >
+  >;
 type Permission = {
   signal: AbortSignal;
+  productionCommandAuthority?: ProductionNativeCommandAuthority;
   stillSignedIn: () => Promise<boolean>;
 };
 /** The command identity comes exclusively from the caller's own local receipt.
@@ -54,8 +68,31 @@ export function createPrivateCommandObservation(
     const parsed = privateCommandStatusInput.safeParse(input);
     if (!parsed.success || permission.signal.aborted) return null;
     const query = parsed.data;
+    const native = permission.productionCommandAuthority,
+      binding = productionNativeCommandBinding(native);
+    if (
+      native !== undefined &&
+      (!binding ||
+        binding.actor !== actor ||
+        binding.source !== query.source ||
+        !ledger.runProductionNativeCommandLedger)
+    )
+      return null;
+    const call = (
+      action: "read" | "read-release-evidence",
+      candidate: { sourceId: string; operationId: string },
+    ) =>
+      native
+        ? ledger.runProductionNativeCommandLedger!(
+            actor,
+            action,
+            candidate,
+            native,
+          )
+        : ledger.runArrCommandLedger(actor, action, candidate);
+
     const receipt = async () => {
-      const result = await ledger.runArrCommandLedger(actor, "read", {
+      const result = await call("read", {
         sourceId: query.source,
         operationId: query.operationId,
       });
@@ -63,7 +100,10 @@ export function createPrivateCommandObservation(
       const value = privateCommandReceipt.safeParse(result.receipt);
       return value.success &&
         value.data.sourceId === query.source &&
-        value.data.operationId === query.operationId
+        value.data.operationId === query.operationId &&
+        (!binding ||
+          (value.data.operation === binding.operation &&
+            value.data.channel === "mcp"))
         ? value.data
         : null;
     };
@@ -125,11 +165,10 @@ export function createPrivateCommandObservation(
             if (fingerprints && value.state === "release-history-context") {
               if (!(await stillOwnReceipt()) || !(await permit.canContinue()))
                 return null;
-              const evidence = await ledger.runArrCommandLedger(
-                actor,
-                "read-release-evidence",
-                { sourceId: query.source, operationId: query.operationId },
-              );
+              const evidence = await call("read-release-evidence", {
+                sourceId: query.source,
+                operationId: query.operationId,
+              });
               if (evidence.state === "release-evidence") {
                 const context = {
                   actor,

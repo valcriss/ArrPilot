@@ -207,10 +207,16 @@ export type {
   NativeMonitoringOperation,
   ProductionNativeAdditionAuthority,
   NativeAdditionOperation,
+  ProductionNativeCommandAuthority,
+  NativeCommandOperation,
+  NativeCommandExactBinding,
 } from "./production-oauth-read-grant.mjs";
 export {
   isProductionNativeMonitoringAuthority,
   productionNativeMonitoringStamp,
   isProductionNativeAdditionAuthority,
   productionNativeAdditionStamp,
+  isProductionNativeCommandAuthority,
+  productionNativeCommandStamp,
+  productionNativeCommandBinding,
 } from "./production-oauth-read-grant.mjs";
