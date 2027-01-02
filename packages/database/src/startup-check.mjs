@@ -1,5 +1,6 @@
 import {
   isProductionNativeMonitoringAuthority,
+  isProductionNativeEpisodeModeAuthority,
   isProductionNativePolicyAuthority,
   isProductionNativeAdditionAuthority,
   isProductionNativeCommandAuthority,
@@ -146,6 +147,56 @@ export async function acquireStartupDatabase(databasePath) {
             operation === "movie-monitoring"
               ? material.readActiveMovieMonitoringMaterialUnderLease
               : material.readActiveEpisodeMonitoringMaterialUnderLease;
+          return read(
+            lease.database,
+            actor,
+            id,
+            url,
+            address,
+            key,
+            credential,
+            open,
+            revision,
+            activationId,
+            writeEpoch,
+          );
+        })
+        .catch(() => null)
+        .finally(() => key.fill(0));
+    };
+    const readNativeEpisodeModeMaterial = (
+      actor,
+      id,
+      url,
+      address,
+      keyDigest,
+      credential,
+      open,
+      revision,
+      activationId,
+      writeEpoch,
+    ) => {
+      if (
+        typeof actor !== "string" ||
+        typeof id !== "string" ||
+        typeof url !== "string" ||
+        typeof address !== "string" ||
+        !(keyDigest instanceof Uint8Array) ||
+        keyDigest.byteLength !== 32 ||
+        !isProductionNativeEpisodeModeAuthority(credential) ||
+        typeof open !== "function" ||
+        (revision === undefined
+          ? activationId !== undefined || writeEpoch !== undefined
+          : typeof revision !== "string" ||
+            typeof activationId !== "string" ||
+            typeof writeEpoch !== "string")
+      )
+        return Promise.resolve(null);
+      const key = new Uint8Array(keyDigest);
+      return scope
+        .run(async () => {
+          const material = await import("./arr-active-connection.js");
+          const read = material.readActiveEpisodeMonitoringMaterialUnderLease;
           return read(
             lease.database,
             actor,
@@ -551,6 +602,8 @@ export async function acquireStartupDatabase(databasePath) {
             scope.run(() => state.monitoringConsentRevision(...args)),
           nativeMonitoringAuthority: (...args) =>
             scope.run(() => state.nativeMonitoringAuthority(...args)),
+          nativeEpisodeModeAuthority: (...args) =>
+            scope.run(() => state.nativeEpisodeModeAuthority(...args)),
           policyConsentRevision: (...args) =>
             scope.run(() => state.policyConsentRevision(...args)),
           nativePolicyAuthority: (...args) =>
@@ -1486,6 +1539,48 @@ export async function acquireStartupDatabase(databasePath) {
       ) =>
         readNativeMonitoringMaterial(
           "episode-monitoring",
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          open,
+          revision,
+          activationId,
+          writeEpoch,
+        ),
+      readProductionEpisodeModeBinding: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+      ) =>
+        readNativeEpisodeModeMaterial(
+          actor,
+          id,
+          url,
+          address,
+          keyDigest,
+          credential,
+          open,
+        ),
+      readProductionEpisodeModeKey: (
+        actor,
+        id,
+        url,
+        address,
+        keyDigest,
+        credential,
+        open,
+        revision,
+        activationId,
+        writeEpoch,
+      ) =>
+        readNativeEpisodeModeMaterial(
           actor,
           id,
           url,

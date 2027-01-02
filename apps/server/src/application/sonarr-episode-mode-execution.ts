@@ -1,3 +1,7 @@
+import {
+  productionNativeEpisodeModeContext,
+  type ProductionNativeEpisodeModeAuthority,
+} from "@arrpilot/database";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import {
@@ -54,20 +58,32 @@ export function sonarrModeChildId(
 export async function executeReviewedSonarrEpisodeMode(
   journal: Coordinator[0],
   actor: string,
-  token: Uint8Array,
+  token: Uint8Array | ProductionNativeEpisodeModeAuthority,
   rawIntent: unknown,
   stillAuthorized: () => Promise<boolean>,
   readModeEvidence: () => Promise<unknown>,
   readInitialFence: () => Promise<string | null>,
   transport: Coordinator[4],
   now = () => Date.now(),
+  mintModeChild?: (
+    plan: unknown,
+    mode: ReturnType<typeof sonarrEpisodeModeIntent.parse>,
+  ) => Promise<ProductionNativeEpisodeModeAuthority | null>,
 ) {
   const input = sonarrEpisodeModeIntent.safeParse(rawIntent);
+  const review = productionNativeEpisodeModeContext(token);
   if (
     !input.success ||
     !actor ||
-    !(token instanceof Uint8Array) ||
-    token.byteLength !== 32
+    (review
+      ? review.stage !== "review" ||
+        !mintModeChild ||
+        input.data.channel !== "mcp" ||
+        input.data.seriesId !== review.seriesId ||
+        input.data.tvdbId !== review.tvdbId
+      : !(token instanceof Uint8Array) ||
+        token.byteLength !== 32 ||
+        mintModeChild !== undefined)
   )
     return denied;
   const mode = input.data;
@@ -181,6 +197,7 @@ export async function executeReviewedSonarrEpisodeMode(
         now,
         undefined,
         fence,
+        mintModeChild ? (plan) => mintModeChild(plan, mode) : undefined,
       )(actor, token, child);
       if (
         result.state === "not-submitted" ||

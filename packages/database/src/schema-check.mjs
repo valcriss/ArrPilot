@@ -2365,7 +2365,7 @@ export function assertDatabaseSchema(databasePath) {
       "DATABASE_SCHEMA_LAYOUT",
     );
     const scopeMigration = manifest.get(
-      "20270102085000_oauth_native_policy_bindings",
+      "20270102092000_oauth_native_episode_mode",
     );
     requireSchema(scopeMigration, "DATABASE_SCHEMA_LAYOUT");
     const scopeObjects = scopeMigration.sql
@@ -2520,7 +2520,11 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
-    const nativePolicyObjects = scopeMigration.sql
+    const policyMigration = manifest.get(
+      "20270102085000_oauth_native_policy_bindings",
+    );
+    requireSchema(policyMigration, "DATABASE_SCHEMA_LAYOUT");
+    const nativePolicyObjects = policyMigration.sql
       .split(/\n(?=CREATE |INSERT |DROP |ALTER |COMMIT;)/u)
       .filter((part) =>
         /^CREATE (?:TABLE|TRIGGER) oauth_prod_native_policy_/u.test(part),
@@ -2542,6 +2546,36 @@ export function assertDatabaseSchema(databasePath) {
       requireSchema(
         name &&
           storedNativePolicyObjects.some(
+            (row) =>
+              row.name === name &&
+              row.sql.trim() === statement.trim().replace(/;$/u, ""),
+          ),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
+    const modeObjects = scopeMigration.sql
+      .split(/\n(?=CREATE |INSERT |DROP |ALTER |-- |COMMIT;)/u)
+      .filter((part) =>
+        /^CREATE (?:TABLE|TRIGGER) oauth_prod_native_episode_mode_intents/u.test(
+          part,
+        ),
+      );
+    const storedModeObjects = db
+      .prepare(
+        "SELECT name,sql FROM sqlite_schema WHERE name GLOB 'oauth_prod_native_episode_mode_intents*' AND sql IS NOT NULL",
+      )
+      .all();
+    requireSchema(
+      modeObjects.length === 5 && storedModeObjects.length === 5,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const statement of modeObjects) {
+      const name = /^CREATE (?:TABLE|TRIGGER) ([a-z0-9_]+)/u.exec(
+        statement,
+      )?.[1];
+      requireSchema(
+        name &&
+          storedModeObjects.some(
             (row) =>
               row.name === name &&
               row.sql.trim() === statement.trim().replace(/;$/u, ""),

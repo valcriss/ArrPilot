@@ -28,7 +28,6 @@ import {
   type EpisodeMonitoringEvidence,
 } from "./sonarr-episode-monitoring-contract.js";
 import {
-  sonarrEpisodeMode,
   prepareSonarrEpisodeModePlan,
   sonarrEpisodeModeIntent,
 } from "./sonarr-episode-mode-plan.js";
@@ -46,17 +45,14 @@ export {
   episodeMonitoringPrepareQuery,
 } from "./monitoring-prepare-contract.js";
 const source = episodeMonitoringInspectQuery.shape.source;
-export const episodeModeReviewQuery = episodeMonitoringInspectQuery.extend({
-  strategy: z.enum(["additive", "replacement"]),
-  includeSpecials: z.boolean(),
-  mode: sonarrEpisodeMode,
-});
-export const episodeModeConfirmQuery = z.strictObject({
-  source,
-  reviewId: z.uuidv4(),
-  planDigest: z.string().regex(/^[a-f0-9]{64}$/u),
-  confirmedByUser: z.literal(true),
-});
+import {
+  episodeModeReviewQuery,
+  episodeModeConfirmQuery,
+} from "./sonarr-episode-mode-queries.js";
+export {
+  episodeModeReviewQuery,
+  episodeModeConfirmQuery,
+} from "./sonarr-episode-mode-queries.js";
 export const episodeMonitoringConfirmQuery = z.strictObject({
   source,
   proof: z.uuidv4(),

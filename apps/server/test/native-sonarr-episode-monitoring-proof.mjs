@@ -20,6 +20,8 @@ import { acquireStartupDatabase } from "@arrpilot/database";
 import { createSecretEnvelope } from "@arrpilot/security";
 import { enableDatabaseWal } from "../../../packages/database/src/wal-maintenance.mjs";
 import { createActiveEpisodeMonitoringExecution } from "../dist/application/active-episode-monitoring-execution.js";
+import { createProductionEpisodeModeService } from "../dist/application/production-episode-mode-service.js";
+import { sonarrModeChildId } from "../dist/application/sonarr-episode-mode-execution.js";
 import { parsePrivateArrApproval } from "../dist/infrastructure/private-arr-approval-file.js";
 import { createLocalVerifiedArrChannel } from "../dist/network/local-verified-arr-channel.js";
 import { createLocalVerifiedEpisodeMonitoringChannel } from "../dist/network/local-verified-sonarr-episode-monitoring-channel.js";
@@ -700,6 +702,11 @@ async function assertNativeDurableEpisodeMode({
       { id: changed.id, monitored: true },
       { id: changed.id, monitored: false, lost: true },
       { id: already.id, monitored: true },
+      // Independent production OAuth mode journey after the Web baseline is restored.
+      { id: already.id, monitored: false },
+      { id: changed.id, monitored: true },
+      { id: changed.id, monitored: false, lost: true },
+      { id: already.id, monitored: true },
     ],
   });
   const actor = "native-episode-mode-owner",
@@ -935,6 +942,222 @@ async function assertNativeDurableEpisodeMode({
       assert.equal(steps[3].review_id, repair.reviewId);
     } finally {
       auditDb.close();
+    }
+    const grants = await lease.openProductionOAuthReadGrants({
+      issuer: "https://arrpilot.example.com",
+      grantKey: createSecretKey(randomBytes(32)),
+      enableMonitoringWrite: true,
+      enableModeWrite: true,
+    });
+    try {
+      const client = "arrpilot-manual-native-episode-mode",
+        foreign = "arrpilot-manual-native-other-mode";
+      const scope = "library:read monitoring:write monitoring:mode";
+      const revision = await grants.monitoringConsentRevision(
+        actor,
+        sourceId,
+        token,
+      );
+      assert.ok(revision);
+      const consent = (clientId, grantId) =>
+        grants.activate({
+          clientId,
+          grantId,
+          accountId: actor,
+          sessionDigest: token,
+          sources: [sourceId],
+          revisions: { [sourceId]: access.revision },
+          monitoringRevisions: { [sourceId]: revision },
+          scope,
+        });
+      assert.equal(await consent(client, "mode-native"), true);
+      assert.equal(await consent(foreign, "mode-foreign"), true);
+      const service = createProductionEpisodeModeService({
+        store: lease,
+        approval,
+        openEnvelope: envelope.open,
+        connect: createLocalVerifiedArrChannel(ca),
+        monitorConnect: createLocalVerifiedEpisodeMonitoringChannel(ca),
+        nativeQualified: () => true,
+      });
+      const expiry = Math.floor(Date.now() / 1000) + 240;
+      const signal = globalThis.AbortSignal.timeout(240000);
+      const capability = async (clientId, grantId, context) => {
+        const mintChild = (value) =>
+          grants.nativeEpisodeModeAuthority(
+            clientId,
+            grantId,
+            actor,
+            sourceId,
+            expiry,
+            signal,
+            value,
+          );
+        const authority = await mintChild(context);
+        assert.ok(authority);
+        return {
+          actor,
+          scope,
+          authority,
+          signal,
+          stillAuthorized: async () => !!(await grants.read(clientId, grantId)),
+          mintChild,
+        };
+      };
+      const reviewContext = { stage: "review", seriesId, tvdbId };
+      const cap = await capability(client, "mode-native", reviewContext),
+        other = await capability(foreign, "mode-foreign", reviewContext);
+      const queryProof = (r) => ({
+        ...exact,
+        reviewId: r.reviewId,
+        planDigest: r.planDigest,
+        confirmedByUser: true,
+      });
+      const receiptQuery = (r, step) => ({
+        ...exact,
+        reviewId: r.reviewId,
+        planDigest: r.planDigest,
+        step,
+      });
+      const receiptContext = (r, step) => ({
+        stage: "receipt",
+        seriesId,
+        tvdbId,
+        reviewId: r.reviewId,
+        planDigest: r.planDigest,
+        step,
+        childId: sonarrModeChildId(r.reviewId, r.planDigest, step - 1),
+      });
+      const nativeReview = await service.prepare(cap, query(changed));
+      assert.equal(
+        nativeReview.state,
+        "episode-mode-review",
+        JSON.stringify(nativeReview),
+      );
+      assert.deepEqual(await service.execute(other, queryProof(nativeReview)), {
+        state: "not-submitted",
+      });
+      assert.equal(adapter.writes().length, 4);
+      const nativeResult = await service.execute(cap, queryProof(nativeReview));
+      assert.equal(
+        nativeResult.finalObservation,
+        "matched",
+        JSON.stringify(nativeResult),
+      );
+      assert.equal(adapter.writes().length, 6);
+      const firstReceipt = await service.receipt(
+        await capability(
+          client,
+          "mode-native",
+          receiptContext(nativeReview, 1),
+        ),
+        receiptQuery(nativeReview, 1),
+      );
+      assert.equal(firstReceipt.receipt.state, "change-observed");
+      assert.deepEqual(
+        await service.receipt(
+          await capability(
+            foreign,
+            "mode-foreign",
+            receiptContext(nativeReview, 1),
+          ),
+          receiptQuery(nativeReview, 1),
+        ),
+        { state: "not-submitted" },
+      );
+      assert.deepEqual(
+        await service.receipt(
+          await capability(client, "mode-native", receiptContext(first, 1)),
+          receiptQuery(first, 1),
+        ),
+        { state: "not-submitted" },
+      );
+      const nativeSecond = await service.prepare(cap, query(already));
+      assert.equal(nativeSecond.state, "episode-mode-review");
+      const nativeLost = await service.execute(cap, queryProof(nativeSecond));
+      assert.equal(nativeLost.state, "mode-execution");
+      assert.deepEqual(
+        nativeLost.steps.map((e) => e.outcome),
+        ["needs-reconciliation", "not-attempted"],
+      );
+      assert.equal(adapter.writes().length, 7);
+      const lostCap = await capability(
+        client,
+        "mode-native",
+        receiptContext(nativeSecond, 1),
+      );
+      const lostQuery = receiptQuery(nativeSecond, 1);
+      assert.equal(
+        (await service.receipt(lostCap, lostQuery)).receipt.state,
+        "outcome-unknown",
+      );
+      assert.equal(
+        (await service.reconcile(lostCap, lostQuery)).receipt.state,
+        "change-observed",
+      );
+      assert.deepEqual(
+        await service.receipt(
+          await capability(
+            client,
+            "mode-native",
+            receiptContext(nativeSecond, 2),
+          ),
+          receiptQuery(nativeSecond, 2),
+        ),
+        { state: "not-submitted" },
+      );
+      assert.deepEqual(await service.execute(cap, queryProof(nativeSecond)), {
+        state: "not-submitted",
+      });
+      assert.equal(adapter.writes().length, 7);
+      const nativeRepair = await service.prepare(
+        cap,
+        query(already, "additive"),
+      );
+      assert.equal(nativeRepair.state, "episode-mode-review");
+      assert.equal(
+        (await service.execute(cap, queryProof(nativeRepair))).finalObservation,
+        "matched",
+      );
+      assert.equal(adapter.writes().length, 8);
+      assert.equal(
+        await grants.revokeGrant(client, "mode-native", actor),
+        true,
+      );
+      assert.deepEqual(await service.receipt(lostCap, lostQuery), {
+        state: "not-submitted",
+      });
+      assert.equal(
+        (
+          await exec.readReceipt(
+            {
+              actor,
+              scope: "native-episode-mode-proof",
+              channel: "web",
+              sessionDigest: token,
+              permission: { signal, stillSignedIn: async () => true },
+            },
+            {
+              source: sourceId,
+              operationId: nativeSecond.steps[0].operationId,
+            },
+          )
+        ).receipt.state,
+        "change-observed",
+      );
+      assert.deepEqual(
+        projectEpisodeMonitoringEvidence(
+          binding,
+          await api("series/" + seriesId),
+          await api("episode?seriesId=" + seriesId),
+        ),
+        baseline,
+      );
+      process.stdout.write(
+        "Pinned Sonarr OAuth mode proof: exact grant-bound two-child write, lost first response stops tail, GET-only reconciliation, fresh repair, foreign grant and Web replay denied, revoked credential and owner audit verified.\n",
+      );
+    } finally {
+      grants.close();
     }
     process.stdout.write(
       "Pinned Sonarr durable mode proof: real TLS exact sequential remove/add, independent full UTC observation, lost first response stops tail, SQLite reopen, GET-only reconciliation, fresh confirmed repair restores baseline, S00 preserved; no replay or search.\n",

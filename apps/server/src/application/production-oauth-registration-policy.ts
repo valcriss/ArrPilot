@@ -37,6 +37,7 @@ export function createProductionOAuthRegistrationPolicy(
   enableMonitoringBulk = false,
   enableAdditionBulk = false,
   enablePolicyWrite = false,
+  enableModeWrite = false,
 ) {
   const attempts: number[] = [];
   let last = 0;
@@ -66,6 +67,7 @@ export function createProductionOAuthRegistrationPolicy(
           enableMonitoringBulk,
           enableAdditionBulk,
           enablePolicyWrite,
+          enableModeWrite,
         ) === null)
     )
       return false;

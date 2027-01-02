@@ -1042,3 +1042,251 @@ test("durable native OAuth episode monitoring permits only one exact episode and
     "refused",
   );
 });
+
+test("production episode mode child proof binds exact ordered plan, predecessor, grant and conservative receipts", async (t) => {
+  const f = await fixture(t),
+    g = f.grant();
+  const { nativeEpisodeModePlanHash } =
+    await import("../dist/native-episode-mode-ledger-credential.mjs");
+  const store = createProductionOAuthReadGrantStore(f.file, {
+    issuer: "https://arrpilot.example.com",
+    grantKey: createSecretKey(Buffer.alloc(32, 56)),
+    enableMonitoringWrite: true,
+    enableModeWrite: true,
+  });
+  t.after(() => store.close());
+  const client = "arrpilot-manual-12345678",
+    foreign = "arrpilot-manual-87654321";
+  const revision = await store.monitoringConsentRevision(owner, source, token);
+  assert.ok(revision);
+  const grant = (
+    clientId,
+    grantId,
+    scope = "library:read monitoring:write monitoring:mode",
+  ) =>
+    store.activate({
+      clientId,
+      grantId,
+      accountId: owner,
+      sessionDigest: token,
+      sources: [source],
+      revisions: { [source]: g.revision },
+      monitoringRevisions: { [source]: revision },
+      scope,
+    });
+  assert.equal(await grant(client, "mode"), true);
+  assert.equal(await grant(foreign, "foreign"), true);
+  assert.equal(
+    await grant(client, "singleton", "library:read monitoring:write"),
+    true,
+  );
+  const sig = new globalThis.AbortController(),
+    expiry = Math.floor(Date.now() / 1000) + 60;
+  const mint = (context, clientId = client, grantId = "mode") =>
+    store.nativeEpisodeModeAuthority(
+      clientId,
+      grantId,
+      owner,
+      source,
+      expiry,
+      sig.signal,
+      context,
+    );
+  const review = mint({ stage: "review", seriesId: 420, tvdbId: 420 });
+  const singleton = store.nativeMonitoringAuthority(
+    client,
+    "singleton",
+    owner,
+    source,
+    "episode-monitoring",
+    expiry,
+    sig.signal,
+  );
+  const call = (action, value, authority) =>
+    f.call(action, value, owner, authority);
+  assert.ok(review && singleton);
+  const q = {
+    source,
+    activationId: g.activationId,
+    writeEpoch: g.writeEpoch,
+    revision: g.revision,
+    seriesId: 420,
+    tvdbId: 420,
+  };
+  const fence = call("mode-fence", q, review);
+  assert.equal(fence.state, "mode-fence");
+  assert.equal(
+    call("mode-fence", { ...q, seriesId: 421 }, review).state,
+    "denied",
+  );
+  assert.equal(call("mode-fence", q, singleton).state, "invalid");
+  const reviewId = id(777),
+    planDigest = "a".repeat(64);
+  const childId = (step) => {
+    const bytes = createHash("sha256")
+      .update(
+        JSON.stringify([
+          "arrpilot-sonarr-mode-child-v1",
+          reviewId,
+          planDigest,
+          step - 1,
+        ]),
+      )
+      .digest()
+      .subarray(0, 16);
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const h = bytes.toString("hex");
+    return (
+      h.slice(0, 8) +
+      "-" +
+      h.slice(8, 12) +
+      "-" +
+      h.slice(12, 16) +
+      "-" +
+      h.slice(16, 20) +
+      "-" +
+      h.slice(20)
+    );
+  };
+  const make = (step, prior) => {
+    const p = plan(g, step);
+    p.intent.operationId = childId(step);
+    p.intent.channel = "mcp";
+    p.intent.operation = step === 1 ? "remove-only" : "add-only";
+    if (step === 2)
+      p.intent.targets = [
+        { id: 14, tvdbId: 103, seasonNumber: 3, episodeNumber: 1 },
+        { id: 15, tvdbId: 104, seasonNumber: 3, episodeNumber: 2 },
+      ];
+    p.changedIds = p.intent.targets.map((x) => x.id);
+    p.modeStep = {
+      reviewId,
+      step,
+      decisionDigest: fence.digest,
+      beforeObservationDigest:
+        prior?.expectedObservationDigest ?? "d".repeat(64),
+      priorOperationId: prior?.intent.operationId ?? null,
+    };
+    p.expectedObservationDigest = (step === 1 ? "b" : "c").repeat(64);
+    return p;
+  };
+  const context = (p, stage = "child") => ({
+    stage,
+    seriesId: p.intent.seriesId,
+    tvdbId: p.intent.tvdbId,
+    reviewId,
+    planDigest,
+    step: p.modeStep.step,
+    childId: p.intent.operationId,
+    ...(stage === "child" ? { planHash: nativeEpisodeModePlanHash(p) } : {}),
+  });
+  const first = make(1),
+    a = mint(context(first)),
+    r1 = mint(context(first, "receipt"));
+  assert.ok(a && r1);
+  assert.equal(call("reserve", first, review).state, "invalid");
+  assert.equal(call("reserve", first, r1).state, "invalid");
+  assert.equal(call("reserve", first, singleton).state, "invalid");
+  assert.equal(
+    call("reserve", { ...first, changedIds: [12] }, a).state,
+    "invalid",
+  );
+  assert.equal(call("reserve", first, a).state, "reserved");
+  assert.equal(call("reserve", first, token).state, "denied");
+  assert.equal(call("claim", first, token).state, "denied");
+  assert.throws(
+    () =>
+      f.sql((db) =>
+        db
+          .prepare(
+            "INSERT INTO oauth_prod_native_monitoring_episode_intents VALUES(?,?,?)",
+          )
+          .run(first.intent.operationId, "a".repeat(64), "b".repeat(64)),
+      ),
+    /IMMUTABLE/,
+  );
+  const c = call("claim", first, a);
+  assert.equal(c.state, "claimed");
+  assert.equal(
+    call("admit", { plan: first, claimId: c.claimId }, r1).state,
+    "invalid",
+  );
+  assert.equal(
+    call("admit", { plan: first, claimId: c.claimId }, a).state,
+    "admitted",
+  );
+  assert.equal(
+    call("settle", { plan: first, claimId: c.claimId, outcome: "reported" }, a)
+      .receipt.state,
+    "reported",
+  );
+  const obs = {
+    source,
+    operationId: first.intent.operationId,
+    revision: g.revision,
+    observationDigest: first.expectedObservationDigest,
+    observedAtMs: Date.now(),
+  };
+  assert.equal(call("reconcile", obs, token).state, "denied");
+  assert.equal(call("reconcile", obs, singleton).state, "denied");
+  assert.equal(call("reconcile", obs, r1).receipt.state, "change-observed");
+  assert.equal(
+    call("read", { operationId: first.intent.operationId }, r1).receipt.state,
+    "change-observed",
+  );
+  assert.equal(
+    call("undo-check", { source, operationId: first.intent.operationId }, token)
+      .state,
+    "denied",
+  );
+  const second = make(2, first),
+    b = mint(context(second)),
+    foreignChild = mint(context(second), foreign, "foreign");
+  assert.ok(b && foreignChild);
+  assert.equal(call("reserve", second, foreignChild).state, "denied");
+  assert.equal(call("reserve", second, b).state, "reserved");
+  const c2 = call("claim", second, b);
+  assert.equal(c2.state, "claimed");
+  assert.equal(
+    call("admit", { plan: second, claimId: c2.claimId }, b).state,
+    "admitted",
+  );
+  assert.equal(await store.revokeGrant(client, "mode", owner), true);
+  assert.equal(
+    call(
+      "settle",
+      { plan: second, claimId: c2.claimId, outcome: "reported" },
+      foreignChild,
+    ).state,
+    "denied",
+  );
+  assert.equal(
+    call(
+      "settle",
+      { plan: second, claimId: c2.claimId, outcome: "reported" },
+      b,
+    ).receipt.state,
+    "outcome-unknown",
+  );
+  assert.equal(
+    call("read", { operationId: second.intent.operationId }, b).state,
+    "denied",
+  );
+  assert.equal(
+    call("read", { operationId: second.intent.operationId }, token).receipt
+      .state,
+    "outcome-unknown",
+  );
+  assert.equal(
+    f.sql(
+      (db) =>
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM oauth_prod_native_episode_mode_intents",
+          )
+          .get().n,
+    ),
+    2,
+  );
+});

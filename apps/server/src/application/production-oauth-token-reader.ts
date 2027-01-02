@@ -26,6 +26,7 @@ export function createProductionOAuthTokenReader({
   enableMonitoringBulk = false,
   enableAdditionBulk = false,
   enablePolicyWrite = false,
+  enableModeWrite = false,
   now = Date.now,
 }: Readonly<{
   resource: URL;
@@ -43,6 +44,7 @@ export function createProductionOAuthTokenReader({
   enableMonitoringBulk?: boolean;
   enableAdditionBulk?: boolean;
   enablePolicyWrite?: boolean;
+  enableModeWrite?: boolean;
   now?: () => number;
 }>) {
   return async (token: string): Promise<AuthInfo | null> => {
@@ -59,6 +61,7 @@ export function createProductionOAuthTokenReader({
           enableMonitoringBulk,
           enableAdditionBulk,
           enablePolicyWrite,
+          enableModeWrite,
         );
       if (
         !record?.isValid ||
@@ -92,6 +95,7 @@ export function createProductionOAuthTokenReader({
           enableMonitoringBulk,
           enableAdditionBulk,
           enablePolicyWrite,
+          enableModeWrite,
         )
       )
         return null;

@@ -523,3 +523,44 @@ test("native policy scopes are separately opt-in, independent of episode monitor
   );
   assert.deepEqual(next, [...old, "series:policy"]);
 });
+
+test("monitoring mode scope is an independent opt-in qualifier, not a bulk or singleton escalation", () => {
+  const flags = [false, true, false, false, false, false, false, false, true];
+  const text = "library:read monitoring:write monitoring:mode";
+  assert.deepEqual(parseProductionOAuthGrantScopes(text, ...flags), [
+    "library:read",
+    "monitoring:write",
+    "monitoring:mode",
+  ]);
+  assert.equal(
+    parseProductionOAuthGrantScopes(text, ...flags.slice(0, -1)),
+    null,
+  );
+  assert.equal(
+    parseProductionOAuthGrantScopes("library:read monitoring:mode", ...flags),
+    null,
+  );
+  assert.equal(
+    parseProductionOAuthGrantScopes(
+      "library:read monitoring:write monitoring:mode monitoring:bulk",
+      ...flags,
+    ),
+    null,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(
+      text,
+      "library:read monitoring:write",
+      ...flags,
+    ),
+    false,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(
+      "library:read monitoring:write",
+      text,
+      ...flags,
+    ),
+    true,
+  );
+});

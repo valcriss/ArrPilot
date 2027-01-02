@@ -607,6 +607,7 @@ export async function assembleProductionWebRuntime(
         enableMonitoringBulk: config.mcpMonitoringBulkEnabled === true,
         enableAdditionBulk: config.mcpAdditionBulkEnabled === true,
         enablePolicyWrite: config.mcpPolicyWriteEnabled === true,
+        enableModeWrite: config.mcpModeWriteEnabled === true,
         ...(dependencies.connectPrivateTargetedSearch
           ? { nativeTargetedConnect: dependencies.connectPrivateTargetedSearch }
           : {}),

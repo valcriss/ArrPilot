@@ -533,3 +533,36 @@ test("native MCP policy is explicit and independent of episode MCP write", () =>
       readProductionWebRuntimeConfig({ ...optIn, [key!]: value }),
     ).toBeNull();
 });
+
+test("native MCP episode mode requires explicit independent opt-in", () => {
+  const withMonitor = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/approval.json",
+    ARRPILOT_PRODUCTION_MCP: "1",
+    ARRPILOT_PRODUCTION_NATIVE_MONITORING: "1",
+    ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE: "1",
+  };
+  expect(readProductionWebRuntimeConfig(withMonitor)).not.toHaveProperty(
+    "mcpModeWriteEnabled",
+  );
+  const optIn = { ...withMonitor, ARRPILOT_PRODUCTION_MCP_MODE_WRITE: "1" };
+  expect(readProductionWebRuntimeConfig(optIn)).toHaveProperty(
+    "mcpModeWriteEnabled",
+    true,
+  );
+  for (const name of [
+    "mcpMonitoringBulkEnabled",
+    "mcpPolicyWriteEnabled",
+    "mcpAdditionWriteEnabled",
+  ])
+    expect(readProductionWebRuntimeConfig(optIn)).not.toHaveProperty(name);
+  for (const [key, value] of [
+    ["ARRPILOT_PRODUCTION_MCP", "0"],
+    ["ARRPILOT_PRODUCTION_NATIVE_MONITORING", "0"],
+    ["ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE", "0"],
+    ["ARRPILOT_PRODUCTION_MCP_MODE_WRITE", "yes"],
+  ])
+    expect(
+      readProductionWebRuntimeConfig({ ...optIn, [key!]: value }),
+    ).toBeNull();
+});

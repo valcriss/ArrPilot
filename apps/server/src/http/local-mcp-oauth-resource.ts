@@ -47,6 +47,7 @@ export function createLocalMcpOAuthResource({
   enableMonitoringBulk = false,
   enableAdditionBulk = false,
   enablePolicyWrite = false,
+  enableModeWrite = false,
   enableTargetedSearch = false,
   enableSupervision = false,
   enableMediaSearch = false,
@@ -69,6 +70,7 @@ export function createLocalMcpOAuthResource({
   enableMonitoringBulk?: boolean;
   enableAdditionBulk?: boolean;
   enablePolicyWrite?: boolean;
+  enableModeWrite?: boolean;
   enableTargetedSearch?: boolean;
   enableSupervision?: boolean;
   enableMediaSearch?: boolean;
@@ -101,7 +103,8 @@ export function createLocalMcpOAuthResource({
       enableReleaseGrabWrite ||
       enableMonitoringBulk ||
       enableAdditionBulk ||
-      enablePolicyWrite) &&
+      enablePolicyWrite ||
+      enableModeWrite) &&
     !productionReadScopes
   )
     throw new Error("Native monitoring scope requires production admission");
@@ -132,6 +135,7 @@ export function createLocalMcpOAuthResource({
             enableMonitoringBulk,
             enableAdditionBulk,
             enablePolicyWrite,
+            enableModeWrite,
           ),
         ]
       : [

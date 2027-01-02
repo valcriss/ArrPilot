@@ -46,6 +46,17 @@ import {
   type NativeAdditionOperation,
 } from "@arrpilot/database";
 import type { ProductionNativeAdditionCapability } from "./native-addition-credential.js";
+import { createProductionEpisodeModeService } from "./production-episode-mode-service.js";
+import {
+  productionEpisodeModeInput,
+  productionEpisodeModeScopes,
+} from "./production-episode-mode-contract.js";
+import { sonarrModeChildId } from "./sonarr-episode-mode-execution.js";
+import {
+  productionNativeEpisodeModeStamp,
+  type NativeEpisodeModeContext,
+} from "@arrpilot/database";
+import type { ProductionEpisodeMode } from "../http/production-episode-mode-tools.js";
 import { createActiveSeriesMonitoringPolicyExecution } from "./active-series-monitoring-policy-execution.js";
 import { createActiveSeasonMonitoringPolicyExecution } from "./active-season-monitoring-policy-execution.js";
 import {
@@ -189,6 +200,7 @@ export async function assembleProductionOAuthRuntime({
   enableMonitoringBulk = false,
   enableAdditionBulk = false,
   enablePolicyWrite = false,
+  enableModeWrite = false,
   nativeTargetedConnect,
   nativeReleaseGrabConnect,
   nativeMovieAdditionConnect,
@@ -214,6 +226,7 @@ export async function assembleProductionOAuthRuntime({
   enableMonitoringBulk?: boolean;
   enableAdditionBulk?: boolean;
   enablePolicyWrite?: boolean;
+  enableModeWrite?: boolean;
   nativeTargetedConnect?: NonNullable<
     Parameters<
       typeof createProductionNativeCommandService
@@ -252,9 +265,10 @@ export async function assembleProductionOAuthRuntime({
 }>) {
   if (
     (enableMonitoringBulk && !enableMonitoringWrite) ||
-    (enableAdditionBulk && !enableAdditionWrite)
+    (enableAdditionBulk && !enableAdditionWrite) ||
+    (enableModeWrite && !enableMonitoringWrite)
   )
-    throw new Error("Production native group prerequisites unavailable");
+    throw new Error("Production native grouped/mode prerequisites unavailable");
   const origin = new URL(admission.origin),
     proxyAddresses = admission.proxyAddresses;
   const admitsTransport = createTrustedProxyTransportPolicy({
@@ -289,6 +303,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enableMonitoringBulk ? { enableMonitoringBulk: true } : {}),
       ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
       ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
+      ...(enableModeWrite ? { enableModeWrite: true } : {}),
     });
     const consent = grants;
     const policy = createProductionOAuthProviderConfig({
@@ -303,6 +318,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enableMonitoringBulk ? { enableMonitoringBulk: true } : {}),
       ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
       ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
+      ...(enableModeWrite ? { enableModeWrite: true } : {}),
       isKnownAccount: async (actor) => (await consent.list(actor)) !== null,
       ...(manualClient ? { manualClient } : {}),
       ...(metadata ? { metadata } : {}),
@@ -363,6 +379,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enableMonitoringBulk ? { enableMonitoringBulk: true } : {}),
       ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
       ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
+      ...(enableModeWrite ? { enableModeWrite: true } : {}),
       async readSources(actor, sessionDigest, requestedScopes) {
         const identity = await lease.readWebBusinessRoleProof(
           actor,
@@ -433,6 +450,11 @@ export async function assembleProductionOAuthRuntime({
         if (!rows) return null;
         const allowed = [];
         for (const row of rows.slice(0, 100)) {
+          if (
+            requestedScopes.includes("monitoring:mode") &&
+            (!enableModeWrite || row.kind !== "sonarr")
+          )
+            continue;
           const pin = approval.find(row.id);
           if (
             (requestedScopes.includes("preferences:write") ||
@@ -533,6 +555,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enableMonitoringBulk ? { enableMonitoringBulk: true } : {}),
       ...(enableAdditionBulk ? { enableAdditionBulk: true } : {}),
       ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
+      ...(enableModeWrite ? { enableModeWrite: true } : {}),
     });
     const sourceOptions = {
       approval,
@@ -1141,6 +1164,132 @@ export async function assembleProductionOAuthRuntime({
           productionRequests.delete(first.actor);
         }
       },
+    };
+
+    const episodeModeService =
+      enableModeWrite && enableMonitoringWrite
+        ? createProductionEpisodeModeService({
+            store: lease,
+            approval,
+            openEnvelope: vault.open,
+            nativeQualified: () => !closing && enableModeWrite,
+            ...(nativeReadConnect ? { connect: nativeReadConnect } : {}),
+            ...(nativeEpisodeConnect
+              ? { monitorConnect: nativeEpisodeConnect }
+              : {}),
+          })
+        : null;
+    const exactModeToken = async (
+      auth: AuthInfo,
+      source: string,
+      signal: AbortSignal,
+    ) => {
+      if (
+        !enableModeWrite ||
+        !productionEpisodeModeScopes.every((s) => auth.scopes.includes(s))
+      )
+        return null;
+      const token = await exactMonitoringToken(auth, source, signal);
+      if (!token) return null;
+      const grant = await readConsent(token.id, token.client);
+      return grant?.accountId === token.actor &&
+        grant.sources.includes(source) &&
+        grant.additionalScopes?.includes("monitoring:mode") &&
+        !signal.aborted
+        ? token
+        : null;
+    };
+    const productionEpisodeMode: ProductionEpisodeMode = async (
+      auth,
+      action,
+      input,
+      signal,
+    ) => {
+      if (!episodeModeService) return null;
+      const q = productionEpisodeModeInput(action, input);
+      if (!q) return null;
+      const first = await exactModeToken(auth, q.source, signal);
+      if (
+        !first ||
+        (action === "reconcile" && !admitWrite(first.actor)) ||
+        !(await productionRequests.acquire(first.actor, signal))
+      )
+        return null;
+      try {
+        const permitted = async () =>
+          !signal.aborted && !!(await exactModeToken(auth, q.source, signal));
+        if (!(await permitted())) return null;
+        let context: NativeEpisodeModeContext = {
+          stage: "review",
+          seriesId: q.seriesId,
+          tvdbId: q.tvdbId,
+        };
+        if (action === "receipt" || action === "reconcile") {
+          if (
+            !("step" in q) ||
+            (q.step !== 1 && q.step !== 2) ||
+            !("reviewId" in q) ||
+            !("planDigest" in q)
+          )
+            return null;
+          const childId = sonarrModeChildId(
+            q.reviewId,
+            q.planDigest,
+            q.step - 1,
+          );
+          if (!childId) return null;
+          context = {
+            stage: "receipt",
+            seriesId: q.seriesId,
+            tvdbId: q.tvdbId,
+            reviewId: q.reviewId,
+            planDigest: q.planDigest,
+            step: q.step,
+            childId,
+          };
+        }
+        const mint = (value: NativeEpisodeModeContext) =>
+          consent.nativeEpisodeModeAuthority(
+            first.client,
+            first.id,
+            first.actor,
+            q.source,
+            first.expiry,
+            signal,
+            value,
+          );
+        const authority = await mint(context);
+        if (!authority) return null;
+        const cap = {
+          actor: first.actor,
+          scope: first.scope,
+          authority,
+          signal,
+          stillAuthorized: permitted,
+          mintChild: async (c: NativeEpisodeModeContext) => {
+            // Every actual native child command is counted against the same
+            // actor quota; the outer review never grants a free second child.
+            if (
+              action !== "execute" ||
+              c.stage !== "child" ||
+              !(await permitted()) ||
+              !admitWrite(first.actor)
+            )
+              return null;
+            return mint(c);
+          },
+        };
+        const result = await episodeModeService[action](cap, q);
+        if (!(await permitted())) return null;
+        const final = await mint(context);
+        return final &&
+          productionNativeEpisodeModeStamp(final) ===
+            productionNativeEpisodeModeStamp(authority)
+          ? result
+          : null;
+      } finally {
+        productionRequests.delete(first.actor);
+      }
     };
     const nativeMovieAddition = enableAdditionWrite
       ? createActiveMovieAdditionExecution({
@@ -2136,6 +2285,7 @@ export async function assembleProductionOAuthRuntime({
         : {}),
       ...(enableMonitoringWrite ? { productionNativeMonitoring } : {}),
       ...(enablePolicyWrite ? { productionNativePolicy } : {}),
+      ...(episodeModeService ? { productionEpisodeMode } : {}),
       ...(enableAdditionWrite ? { productionNativeAddition } : {}),
       ...(commandService ? { productionNativeCommands } : {}),
       ...(productionNativeGroup.monitoring || productionNativeGroup.addition

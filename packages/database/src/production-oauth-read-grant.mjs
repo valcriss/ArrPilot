@@ -97,6 +97,119 @@ export function nativeMonitoringLedgerAttribution(value, exact, intentId) {
     nativeMonitoringCredential(value)?.attribution(exact, intentId) ?? null
   );
 }
+
+// A mode is not a singleton or generic group. Capture an exact read-only
+// review principal, or one deterministic child/receipt of a reviewed plan.
+// The child plan hash is checked against the ledger's canonical immutable
+// decision before reservation, claim or native dispatch.
+const modeNumber = (v) => Number.isSafeInteger(v) && v > 0 && v <= 2147483647;
+function modeChildId(reviewId, planDigest, step) {
+  const bytes = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "arrpilot-sonarr-mode-child-v1",
+        reviewId,
+        planDigest,
+        step - 1,
+      ]),
+    )
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const h = bytes.toString("hex");
+  return (
+    h.slice(0, 8) +
+    "-" +
+    h.slice(8, 12) +
+    "-" +
+    h.slice(12, 16) +
+    "-" +
+    h.slice(16, 20) +
+    "-" +
+    h.slice(20)
+  );
+}
+function captureNativeEpisodeModeContext(v) {
+  if (
+    !v ||
+    typeof v !== "object" ||
+    Array.isArray(v) ||
+    !modeNumber(v.seriesId) ||
+    !modeNumber(v.tvdbId)
+  )
+    return null;
+  const common = ["stage", "seriesId", "tvdbId"];
+  if (v.stage === "review") {
+    return Object.keys(v).length === common.length &&
+      common.every((k) => Object.hasOwn(v, k))
+      ? Object.freeze({
+          stage: "review",
+          seriesId: v.seriesId,
+          tvdbId: v.tvdbId,
+        })
+      : null;
+  }
+  if (v.stage !== "child" && v.stage !== "receipt") return null;
+  const keys = [
+    ...common,
+    "reviewId",
+    "planDigest",
+    "step",
+    "childId",
+    ...(v.stage === "child" ? ["planHash"] : []),
+  ];
+  if (
+    Object.keys(v).length !== keys.length ||
+    !keys.every((k) => Object.hasOwn(v, k)) ||
+    !nativeEpoch(v.reviewId) ||
+    !reference(v.planDigest) ||
+    ![1, 2].includes(v.step) ||
+    !nativeEpoch(v.childId) ||
+    v.childId !== modeChildId(v.reviewId, v.planDigest, v.step) ||
+    (v.stage === "child" && !reference(v.planHash))
+  )
+    return null;
+  return Object.freeze({
+    stage: v.stage,
+    seriesId: v.seriesId,
+    tvdbId: v.tvdbId,
+    reviewId: v.reviewId,
+    planDigest: v.planDigest,
+    step: v.step,
+    childId: v.childId,
+    ...(v.stage === "child" ? { planHash: v.planHash } : {}),
+  });
+}
+const nativeEpisodeModeCredentials = new WeakMap();
+function nativeEpisodeModeCredential(value) {
+  return value && typeof value === "object"
+    ? (nativeEpisodeModeCredentials.get(value) ?? null)
+    : null;
+}
+export function isProductionNativeEpisodeModeAuthority(value) {
+  return nativeEpisodeModeCredential(value) !== null;
+}
+export function productionNativeEpisodeModeContext(value) {
+  return nativeEpisodeModeCredential(value)?.context ?? null;
+}
+export function productionNativeEpisodeModePlanStamp(value) {
+  return nativeEpisodeModeCredential(value)?.planStamp ?? null;
+}
+export function productionNativeEpisodeModeStamp(value) {
+  return nativeEpisodeModeCredential(value)?.stamp ?? null;
+}
+export function checkProductionNativeEpisodeModeAuthority(
+  value,
+  db,
+  exact,
+  now,
+) {
+  return nativeEpisodeModeCredential(value)?.check(db, exact, now) === true;
+}
+export function nativeEpisodeModeLedgerAttribution(value, exact, entry) {
+  return nativeEpisodeModeCredential(value)?.attribution(exact, entry) ?? null;
+}
 const additionOperation = (value) =>
   value === "movie-addition" || value === "series-addition";
 const additionScope = (operation) =>
@@ -289,6 +402,7 @@ export function createProductionOAuthReadGrantStore(
     enableMonitoringBulk = false,
     enableAdditionBulk = false,
     enablePolicyWrite = false,
+    enableModeWrite = false,
   },
 ) {
   let url;
@@ -420,6 +534,7 @@ export function createProductionOAuthReadGrantStore(
       enableMonitoringBulk,
       enableAdditionBulk,
       enablePolicyWrite,
+      enableModeWrite,
     );
     if (
       !scopes ||
@@ -1107,6 +1222,7 @@ export function createProductionOAuthReadGrantStore(
           enableMonitoringBulk,
           enableAdditionBulk,
           enablePolicyWrite,
+          enableModeWrite,
         );
       if (
         !kind ||
@@ -1236,6 +1352,8 @@ export function createProductionOAuthReadGrantStore(
                 : null;
             if (
               !row ||
+              (scopes.includes("monitoring:mode") &&
+                (row.kind !== "sonarr" || row.version !== "4.0.20.3014")) ||
               (role.kind === "custom" && !authority) ||
               (scopes.includes("preferences:write") &&
                 (typeof row.baseUrl !== "string" ||
@@ -1811,6 +1929,221 @@ export function createProductionOAuthReadGrantStore(
         check,
         attribution,
         group,
+      });
+      return authority;
+    },
+    nativeEpisodeModeAuthority(
+      clientId,
+      grantId,
+      accountId,
+      source,
+      expiresAtSeconds,
+      signal,
+      rawContext,
+    ) {
+      const operation = "episode-monitoring";
+      const context = captureNativeEpisodeModeContext(rawContext);
+      if (
+        !context ||
+        !enableModeWrite ||
+        !enableMonitoringWrite ||
+        closed ||
+        !clientKind(clientId) ||
+        !identifier(grantId) ||
+        !identifier(accountId) ||
+        !sourceId(source) ||
+        !Number.isSafeInteger(expiresAtSeconds) ||
+        expiresAtSeconds <= 0 ||
+        !(signal instanceof globalThis.AbortSignal) ||
+        signal.aborted
+      )
+        return null;
+      const id = grantDigest(clientId, grantId);
+      let admitted;
+      try {
+        admitted = operate((db, now) => {
+          const row = exact(db, clientId, grantId);
+          if (
+            !row ||
+            row.user_id !== accountId ||
+            row.revoked !== 0 ||
+            row.expires_at_ms <= now ||
+            Math.floor(now / 1000) >= expiresAtSeconds ||
+            readLiveGrantAssurance(db, id, accountId, now) !== "mfa"
+          )
+            return null;
+          const scopes = readScopeSet(db, row);
+          if (
+            !scopes?.includes("monitoring:write") ||
+            !scopes?.includes("monitoring:mode") ||
+            liveRoleScope(db, accountId, ["library:read", ...scopes])?.kind !==
+              "builtin" ||
+            !db
+              .prepare(
+                "SELECT 1 FROM oauth_production_read_sources WHERE grant_digest=? AND user_id=? AND source_id=?",
+              )
+              .get(id, accountId, source)
+          )
+            return null;
+          const binding = readMonitoringBinding(db, accountId, source);
+          return binding &&
+            binding.operation === operation &&
+            checkedMonitoringBinding(db, row, source, binding)
+            ? {
+                binding,
+                created: row.created_at_ms,
+                session: row.approval_session_id,
+                mac: monitoringBindingMac(row, source, binding),
+              }
+            : null;
+        });
+      } catch {
+        return null;
+      }
+      if (!admitted || signal.aborted) return null;
+      const principal = digest(
+        "native-episode-mode-principal",
+        id,
+        accountId,
+        source,
+        operation,
+        admitted.created,
+        admitted.session,
+        admitted.mac,
+        context.seriesId,
+        context.tvdbId,
+      );
+      // Child/receipt stamps agree across a legitimate token renewal, while
+      // review credentials cannot access any intent attribution.
+      const planStamp =
+        context.stage === "review"
+          ? null
+          : digest(
+              "native-episode-mode-plan",
+              principal,
+              context.reviewId,
+              context.planDigest,
+            );
+      const stamp =
+        context.stage === "review"
+          ? digest("native-episode-mode-review", principal)
+          : digest(
+              "native-episode-mode-child",
+              principal,
+              context.reviewId,
+              context.planDigest,
+              context.step,
+              context.childId,
+            );
+      const exactIdentity = (binding) =>
+        !!binding &&
+        binding.actor === accountId &&
+        binding.source === source &&
+        binding.operation === operation &&
+        reference(binding.revision) &&
+        binding.revision === admitted.binding.revision &&
+        binding.activationId === admitted.binding.activationId &&
+        binding.writeEpoch === admitted.binding.writeEpoch;
+      const check = (db, binding, now) => {
+        if (
+          closed ||
+          signal.aborted ||
+          !exactIdentity(binding) ||
+          !Number.isSafeInteger(now) ||
+          now <= 0 ||
+          Math.floor(now / 1000) >= expiresAtSeconds
+        )
+          return false;
+        try {
+          const high = db
+            .prepare(
+              "SELECT high_water_ms AS t FROM oauth_production_read_clock WHERE singleton=1",
+            )
+            .get()?.t;
+          if (
+            !Number.isSafeInteger(high) ||
+            high < 0 ||
+            Math.floor(Math.max(now, high) / 1000) >= expiresAtSeconds
+          )
+            return false;
+          const time = Math.max(now, high),
+            row = exact(db, clientId, grantId);
+          if (
+            !row ||
+            row.grant_digest !== id ||
+            row.user_id !== accountId ||
+            row.revoked !== 0 ||
+            row.expires_at_ms <= time ||
+            row.created_at_ms > time ||
+            row.created_at_ms !== admitted.created ||
+            row.approval_session_id !== admitted.session ||
+            readLiveGrantAssurance(db, id, accountId, time) !== "mfa"
+          )
+            return false;
+          const scopes = readScopeSet(db, row);
+          if (
+            !scopes?.includes("monitoring:write") ||
+            !scopes?.includes("monitoring:mode") ||
+            liveRoleScope(db, accountId, ["library:read", ...scopes])?.kind !==
+              "builtin" ||
+            !db
+              .prepare(
+                "SELECT 1 FROM oauth_production_read_sources WHERE grant_digest=? AND user_id=? AND source_id=?",
+              )
+              .get(id, accountId, source)
+          )
+            return false;
+          const live = readMonitoringBinding(db, accountId, source);
+          return (
+            !!live &&
+            live.operation === operation &&
+            live.revision === binding.revision &&
+            live.activationId === binding.activationId &&
+            live.writeEpoch === binding.writeEpoch &&
+            checkedMonitoringBinding(db, row, source, live) &&
+            !signal.aborted
+          );
+        } catch {
+          return false;
+        }
+      };
+      // Private identity permits a conservative unknown/refused settlement after
+      // revocation, never a new write. The ledger must match this stored MAC
+      // and the already reserved intent/claim; only check() authorizes dispatch.
+      const attribution = (binding, entry) =>
+        exactIdentity(binding) &&
+        context.stage !== "review" &&
+        !!entry &&
+        entry.seriesId === context.seriesId &&
+        entry.tvdbId === context.tvdbId &&
+        entry.intentId === context.childId &&
+        entry.reviewId === context.reviewId &&
+        entry.planDigest === context.planDigest &&
+        entry.step === context.step &&
+        reference(entry.planHash) &&
+        (context.stage !== "child" || context.planHash === entry.planHash)
+          ? Object.freeze({
+              stamp,
+              planStamp,
+              mac: digest(
+                "native-episode-mode-intent",
+                stamp,
+                entry.planHash,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+              ),
+            })
+          : null;
+      const authority = Object.freeze({
+        kind: "production-native-episode-mode",
+      });
+      nativeEpisodeModeCredentials.set(authority, {
+        stamp,
+        planStamp,
+        check,
+        attribution,
+        context,
       });
       return authority;
     },

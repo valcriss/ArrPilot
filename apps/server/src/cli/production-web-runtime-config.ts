@@ -23,6 +23,7 @@ const supported = new Set([
   "ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE",
   "ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE",
   "ARRPILOT_PRODUCTION_MCP_POLICY_WRITE",
+  "ARRPILOT_PRODUCTION_MCP_MODE_WRITE",
   "ARRPILOT_PRODUCTION_MCP_MONITORING_BULK_WRITE",
   "ARRPILOT_PRODUCTION_MCP_ADDITION_BULK_WRITE",
   "ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE",
@@ -68,6 +69,7 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const mcpReleaseGrabWrite = env.ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE;
   const mcpMonitoringWrite = env.ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE;
   const mcpPolicyWrite = env.ARRPILOT_PRODUCTION_MCP_POLICY_WRITE;
+  const mcpModeWrite = env.ARRPILOT_PRODUCTION_MCP_MODE_WRITE;
   const mcpMonitoringBulk = env.ARRPILOT_PRODUCTION_MCP_MONITORING_BULK_WRITE;
   const mcpAdditionBulk = env.ARRPILOT_PRODUCTION_MCP_ADDITION_BULK_WRITE;
   const observations = env.ARRPILOT_PRODUCTION_OBSERVATIONS;
@@ -111,6 +113,10 @@ export function readProductionWebRuntimeConfig(env: Env) {
       mcpPolicyWrite !== "1") ||
     (mcpPolicyWrite === "1" &&
       (mcp !== "1" || nativePolicyMonitoring !== "1" || !approvalPath)) ||
+    (mcpModeWrite !== undefined &&
+      mcpModeWrite !== "0" &&
+      mcpModeWrite !== "1") ||
+    (mcpModeWrite === "1" && mcpMonitoringWrite !== "1") ||
     (mcpMonitoringBulk !== undefined &&
       mcpMonitoringBulk !== "0" &&
       mcpMonitoringBulk !== "1") ||
@@ -223,6 +229,7 @@ export function readProductionWebRuntimeConfig(env: Env) {
       ? { mcpMonitoringWriteEnabled: true as const }
       : {}),
     ...(mcpPolicyWrite === "1" ? { mcpPolicyWriteEnabled: true as const } : {}),
+    ...(mcpModeWrite === "1" ? { mcpModeWriteEnabled: true as const } : {}),
     ...(mcpMonitoringBulk === "1"
       ? { mcpMonitoringBulkEnabled: true as const }
       : {}),

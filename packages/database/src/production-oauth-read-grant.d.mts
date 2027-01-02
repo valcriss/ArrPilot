@@ -14,6 +14,7 @@ export type ProductionOAuthReadGrantOptions = Readonly<{
   enableMonitoringBulk?: boolean;
   enableAdditionBulk?: boolean;
   enablePolicyWrite?: boolean;
+  enableModeWrite?: boolean;
 }>;
 export type ProductionReadGrant = Readonly<{
   id: string;
@@ -33,6 +34,7 @@ export type ProductionReadGrant = Readonly<{
     | "series:bulk"
     | "series:policy"
     | "season:policy"
+    | "monitoring:mode"
   )[];
   sources: readonly string[];
   expiresAtMs: number;
@@ -62,6 +64,7 @@ export type ProductionReadGrantList = Readonly<{
       | "series:bulk"
       | "series:policy"
       | "season:policy"
+      | "monitoring:mode"
     )[];
     createdAtMs: number;
     refreshedAtMs: number;
@@ -194,6 +197,55 @@ export type NativePolicyExactBinding = Readonly<{
   activationId: string;
   writeEpoch: string;
 }>;
+export type NativeEpisodeModeContext = Readonly<
+  {
+    seriesId: number;
+    tvdbId: number;
+  } & (
+    | { stage: "review" }
+    | ({
+        reviewId: string;
+        planDigest: string;
+        step: 1 | 2;
+        childId: string;
+      } & ({ stage: "child"; planHash: string } | { stage: "receipt" }))
+  )
+>;
+export type NativeEpisodeModeEntry = Readonly<{
+  seriesId: number;
+  tvdbId: number;
+  intentId: string;
+  reviewId: string;
+  planDigest: string;
+  step: 1 | 2;
+  planHash: string;
+}>;
+declare const nativeEpisodeModeAuthorityMarker: unique symbol;
+export type ProductionNativeEpisodeModeAuthority = Readonly<{
+  kind: "production-native-episode-mode";
+  [nativeEpisodeModeAuthorityMarker]: true;
+}>;
+export function isProductionNativeEpisodeModeAuthority(
+  value: unknown,
+): value is ProductionNativeEpisodeModeAuthority;
+export function productionNativeEpisodeModeContext(
+  value: unknown,
+): NativeEpisodeModeContext | null;
+export function productionNativeEpisodeModePlanStamp(
+  value: unknown,
+): string | null;
+export function productionNativeEpisodeModeStamp(value: unknown): string | null;
+export function checkProductionNativeEpisodeModeAuthority(
+  value: unknown,
+  db: DatabaseSync,
+  exact: NativeMonitoringExactBinding,
+  now: number,
+): boolean;
+export function nativeEpisodeModeLedgerAttribution(
+  value: unknown,
+  exact: NativeMonitoringExactBinding,
+  entry: NativeEpisodeModeEntry,
+): Readonly<{ stamp: string; planStamp: string; mac: string }> | null;
 declare const nativePolicyAuthorityMarker: unique symbol;
 export type ProductionNativePolicyAuthority = Readonly<{
   kind: "production-native-policy";
@@ -215,6 +267,16 @@ export function nativePolicyLedgerAttribution(
   intentId: string,
 ): Readonly<{ stamp: string; mac: string }> | null;
 export interface ProductionOAuthReadGrantStore {
+  nativeEpisodeModeAuthority(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+    source: string,
+    expiresAtSeconds: number,
+    signal: AbortSignal,
+    context: NativeEpisodeModeContext,
+  ): ProductionNativeEpisodeModeAuthority | null;
+
   policyConsentRevision(
     actor: string,
     source: string,
