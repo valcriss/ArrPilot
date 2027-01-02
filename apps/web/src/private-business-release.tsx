@@ -1,3 +1,4 @@
+import { BusinessReleaseGrab } from "./private-business-release-grab";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@arrpilot/ui";
 import type {
@@ -541,6 +542,17 @@ export function BusinessRelease({
                     </li>
                   ))}
                 </ul>
+              )}
+              {context.capabilities.nativeReleaseGrab && (
+                <BusinessReleaseGrab
+                  key={page.sessionId + ":" + page.page + ":" + page.filter}
+                  context={context}
+                  page={page}
+                  locale={locale}
+                  beginRead={beginRead}
+                  onDenied={onDenied}
+                  disabled={busy}
+                />
               )}
               {selected.length === 2 && (
                 <section aria-label={l.comparison}>

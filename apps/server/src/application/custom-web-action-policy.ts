@@ -2,6 +2,7 @@ import {
   classifyProductionNativeAddition,
   classifyProductionNativeMonitoring,
   classifyProductionTargetedSearch,
+  classifyProductionReleaseGrab,
   isProductionMetadataReview,
 } from "./production-source-action-policy.js";
 import type {
@@ -371,6 +372,24 @@ export function productionNativeMonitoringRoleAllows(
   return !!required && customWebRoleAllows(identity.permissions, required);
 }
 
+export function productionReleaseGrabPermissions(
+  input: unknown,
+): readonly BusinessPermission[] | null {
+  const operation = classifyProductionReleaseGrab(input);
+  return !operation || operation.administration
+    ? null
+    : ["library:read", "releases:search", "release:grab"];
+}
+export function productionReleaseGrabRoleAllows(
+  identity: WebBusinessRoleProof,
+  input: unknown,
+) {
+  if (!classifyProductionReleaseGrab(input)) return false;
+  if (identity.kind === "builtin") return identity.roleKey === "administrator";
+  const required = productionReleaseGrabPermissions(input);
+  return !!required && customWebRoleAllows(identity.permissions, required);
+}
+
 export function productionTargetedSearchPermissions(
   input: unknown,
 ): readonly BusinessPermission[] | null {
@@ -403,6 +422,7 @@ export function projectProductionBusinessCapabilities(
   nativeAdditionsEnabled = false,
   nativeMonitoringEnabled = false,
   nativeTargetedSearchEnabled = false,
+  nativeReleaseGrabEnabled = false,
 ) {
   const allows = (action: string, review?: string, category?: string) => {
     if (!configured) return false;
@@ -455,6 +475,14 @@ export function projectProductionBusinessCapabilities(
       allows("preference-read") &&
       allows("preference-save") &&
       (identity.kind !== "builtin" || identity.roleKey !== "observer"),
+    nativeReleaseGrab:
+      configured &&
+      nativeReleaseGrabEnabled &&
+      allows("library-search") &&
+      allows("review", "releases") &&
+      productionReleaseGrabRoleAllows(identity, {
+        action: "release-grab-execute",
+      }),
     nativeTargetedSearch:
       configured &&
       nativeTargetedSearchEnabled &&

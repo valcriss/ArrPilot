@@ -7,19 +7,10 @@ import type { createSecretEnvelope } from "@arrpilot/security";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { parsePrivateArrApproval } from "../infrastructure/private-arr-approval-file.js";
 import type { createPrivateArrDraftInspection } from "./private-arr-draft-inspection.js";
-import { isolatedReleaseLookup } from "./isolated-arr-release-projection.js";
 import { createActiveReleaseGrabExecution } from "./active-release-grab-execution.js";
 
-const sourceId = z
-  .string()
-  .regex(/^arr-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u);
-export const releaseGrabConfirmInput = z.strictObject({
-  source: sourceId,
-  target: isolatedReleaseLookup,
-  sessionId: z.uuidv4(),
-  preparationRef: z.uuidv4(),
-  confirmed: z.literal(true),
-});
+import { releaseGrabConfirmInput } from "./private-release-grab-web-contract.js";
+export { releaseGrabConfirmInput } from "./private-release-grab-web-contract.js";
 type Store = Pick<
   Extract<
     Awaited<ReturnType<typeof acquireStartupDatabase>>,

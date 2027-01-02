@@ -19,6 +19,7 @@ render() {
     ARRPILOT_PRODUCTION_NATIVE_ADDITIONS="${ARRPILOT_PRODUCTION_NATIVE_ADDITIONS:-0}" \
     ARRPILOT_PRODUCTION_NATIVE_MONITORING="${ARRPILOT_PRODUCTION_NATIVE_MONITORING:-0}" \
     ARRPILOT_PRODUCTION_TARGETED_SEARCH="${ARRPILOT_PRODUCTION_TARGETED_SEARCH:-0}" \
+    ARRPILOT_PRODUCTION_RELEASE_GRAB="${ARRPILOT_PRODUCTION_RELEASE_GRAB:-0}" \
     ARRPILOT_ENCRYPTION_KEY_PATH="$scratch/secrets/encryption_key" ARRPILOT_SESSION_SECRET_PATH="$scratch/secrets/session_secret" \
     "${base[@]}" "$@" config --format json
 }
@@ -41,20 +42,22 @@ ARRPILOT_PRODUCTION_OBSERVATIONS=1 render "${source_overlay[@]}" > "$scratch/sou
 ARRPILOT_PRODUCTION_NATIVE_ADDITIONS=1 render "${source_overlay[@]}" > "$scratch/source-additions.json"
 ARRPILOT_PRODUCTION_NATIVE_MONITORING=1 render "${source_overlay[@]}" > "$scratch/source-monitoring.json"
 ARRPILOT_PRODUCTION_TARGETED_SEARCH=1 render "${source_overlay[@]}" > "$scratch/source-targeted.json"
-python3 - "$scratch/traefik-arr.json" "$scratch/source-off.json" "$scratch/source-on.json" "$scratch/source-additions.json" "$scratch/source-monitoring.json" "$scratch/source-targeted.json" <<'PYTHON'
+ARRPILOT_PRODUCTION_RELEASE_GRAB=1 render "${source_overlay[@]}" > "$scratch/source-grab.json"
+python3 - "$scratch/traefik-arr.json" "$scratch/source-off.json" "$scratch/source-on.json" "$scratch/source-additions.json" "$scratch/source-monitoring.json" "$scratch/source-targeted.json" "$scratch/source-grab.json" <<'PYTHON'
 import json, sys
-base, off, on, additions, monitoring, targeted = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:]]
-for model, value, native, monitor, search in [(off, "0", "0", "0", "0"), (on, "1", "0", "0", "0"), (additions, "0", "1", "0", "0"), (monitoring, "0", "0", "1", "0"), (targeted, "0", "0", "0", "1")]:
+base, off, on, additions, monitoring, targeted, grabbing = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:]]
+for model, value, native, monitor, search, grab in [(off, "0", "0", "0", "0", "0"), (on, "1", "0", "0", "0", "0"), (additions, "0", "1", "0", "0", "0"), (monitoring, "0", "0", "1", "0", "0"), (targeted, "0", "0", "0", "1", "0"), (grabbing, "0", "0", "0", "0", "1")]:
     runtime = model["services"]["arrpilot"]
     expected = base["services"]["arrpilot"]
     assert runtime["environment"]["ARRPILOT_PRODUCTION_OBSERVATIONS"] == value
     assert runtime["environment"]["ARRPILOT_PRODUCTION_NATIVE_ADDITIONS"] == native
     assert runtime["environment"]["ARRPILOT_PRODUCTION_NATIVE_MONITORING"] == monitor
     assert runtime["environment"]["ARRPILOT_PRODUCTION_TARGETED_SEARCH"] == search
+    assert runtime["environment"]["ARRPILOT_PRODUCTION_RELEASE_GRAB"] == grab
     assert runtime["environment"]["ARRPILOT_SOURCE_APPROVAL_FILE"] == "/run/arrpilot-approvals/sources.json"
     assert runtime["ports"] == expected["ports"] if "ports" in expected else "ports" not in runtime
     assert runtime["networks"] == expected["networks"]
-    assert {k:v for k,v in runtime["environment"].items() if k not in {"ARRPILOT_PRODUCTION_OBSERVATIONS","ARRPILOT_PRODUCTION_NATIVE_ADDITIONS","ARRPILOT_PRODUCTION_NATIVE_MONITORING","ARRPILOT_PRODUCTION_TARGETED_SEARCH","ARRPILOT_SOURCE_APPROVAL_FILE"}} == expected["environment"]
+    assert {k:v for k,v in runtime["environment"].items() if k not in {"ARRPILOT_PRODUCTION_OBSERVATIONS","ARRPILOT_PRODUCTION_NATIVE_ADDITIONS","ARRPILOT_PRODUCTION_NATIVE_MONITORING","ARRPILOT_PRODUCTION_TARGETED_SEARCH","ARRPILOT_PRODUCTION_RELEASE_GRAB","ARRPILOT_SOURCE_APPROVAL_FILE"}} == expected["environment"]
     approval = [mount for mount in runtime["volumes"] if mount["target"] == "/run/arrpilot-approvals/sources.json"]
     assert len(approval) == 1 and approval[0]["read_only"] is True and approval[0].get("bind", {}).get("create_host_path", False) is False
 PYTHON

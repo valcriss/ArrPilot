@@ -41,6 +41,7 @@ type Capabilities = {
   wantedPreferences: boolean;
   wantedPreferencesWrite: boolean;
   nativeTargetedSearch: boolean;
+  nativeReleaseGrab: boolean;
   nativeMovieAddition: boolean;
   nativeSeriesAddition: boolean;
   statistics: boolean;
@@ -101,6 +102,7 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       "wantedPreferences",
       "wantedPreferencesWrite",
       "nativeTargetedSearch",
+      "nativeReleaseGrab",
       "nativeMovieAddition",
       "nativeSeriesAddition",
       "statistics",
@@ -128,6 +130,7 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       !capabilities.metadataSearch) ||
     (capabilities.goalsWrite && !capabilities.goals) ||
     (capabilities.nativeTargetedSearch && !capabilities.wantedReview) ||
+    (capabilities.nativeReleaseGrab && !capabilities.releaseSearch) ||
     (capabilities.wantedPreferences && !capabilities.wantedReview) ||
     (capabilities.wantedPreferencesWrite && !capabilities.wantedPreferences) ||
     ((capabilities.releaseSearch ||
@@ -145,6 +148,7 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.wantedPreferencesWrite ||
         capabilities.wantedReview ||
         capabilities.nativeTargetedSearch ||
+        capabilities.nativeReleaseGrab ||
         capabilities.nativeMovieAddition ||
         capabilities.nativeSeriesAddition ||
         capabilities.statistics ||
@@ -173,6 +177,7 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.wantedPreferencesWrite ||
         capabilities.wantedReview ||
         capabilities.nativeTargetedSearch ||
+        capabilities.nativeReleaseGrab ||
         capabilities.nativeMovieAddition ||
         capabilities.nativeSeriesAddition ||
         capabilities.statistics ||
