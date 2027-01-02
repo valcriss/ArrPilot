@@ -32,6 +32,17 @@ import {
   type NativeTargetedBatchContext,
 } from "@arrpilot/database";
 import type { ProductionTargetedBatch } from "../http/production-targeted-batch-tools.js";
+import { createProductionReleaseGroupService } from "./production-release-group-service.js";
+import {
+  productionReleaseGroupInput,
+  productionReleaseGroupScopes,
+  releaseGroupReceiptInput,
+} from "./production-release-group-contract.js";
+import {
+  productionNativeReleaseGroupStamp,
+  type NativeReleaseGroupContext,
+} from "@arrpilot/database";
+import type { ProductionReleaseGroup } from "../http/production-release-group-tools.js";
 import { createProductionNativeCommandService } from "./production-native-command-service.js";
 import {
   productionCommandScopes,
@@ -213,6 +224,7 @@ export async function assembleProductionOAuthRuntime({
   enablePolicyWrite = false,
   enableModeWrite = false,
   enableTargetedSearchBulk = false,
+  enableReleaseGrabBulk = false,
   nativeTargetedConnect,
   nativeReleaseGrabConnect,
   nativeMovieAdditionConnect,
@@ -240,6 +252,7 @@ export async function assembleProductionOAuthRuntime({
   enablePolicyWrite?: boolean;
   enableModeWrite?: boolean;
   enableTargetedSearchBulk?: boolean;
+  enableReleaseGrabBulk?: boolean;
   nativeTargetedConnect?: NonNullable<
     Parameters<
       typeof createProductionNativeCommandService
@@ -280,7 +293,8 @@ export async function assembleProductionOAuthRuntime({
     (enableMonitoringBulk && !enableMonitoringWrite) ||
     (enableAdditionBulk && !enableAdditionWrite) ||
     (enableModeWrite && !enableMonitoringWrite) ||
-    (enableTargetedSearchBulk && !enableTargetedSearchWrite)
+    (enableTargetedSearchBulk && !enableTargetedSearchWrite) ||
+    (enableReleaseGrabBulk && !enableReleaseGrabWrite)
   )
     throw new Error("Production native grouped/mode prerequisites unavailable");
   const origin = new URL(admission.origin),
@@ -319,6 +333,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
       ...(enableModeWrite ? { enableModeWrite: true } : {}),
       ...(enableTargetedSearchBulk ? { enableTargetedSearchBulk: true } : {}),
+      ...(enableReleaseGrabBulk ? { enableReleaseGrabBulk: true } : {}),
     });
     const consent = grants;
     const policy = createProductionOAuthProviderConfig({
@@ -335,6 +350,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
       ...(enableModeWrite ? { enableModeWrite: true } : {}),
       ...(enableTargetedSearchBulk ? { enableTargetedSearchBulk: true } : {}),
+      ...(enableReleaseGrabBulk ? { enableReleaseGrabBulk: true } : {}),
       isKnownAccount: async (actor) => (await consent.list(actor)) !== null,
       ...(manualClient ? { manualClient } : {}),
       ...(metadata ? { metadata } : {}),
@@ -397,6 +413,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
       ...(enableModeWrite ? { enableModeWrite: true } : {}),
       ...(enableTargetedSearchBulk ? { enableTargetedSearchBulk: true } : {}),
+      ...(enableReleaseGrabBulk ? { enableReleaseGrabBulk: true } : {}),
       async readSources(actor, sessionDigest, requestedScopes) {
         const identity = await lease.readWebBusinessRoleProof(
           actor,
@@ -574,6 +591,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enablePolicyWrite ? { enablePolicyWrite: true } : {}),
       ...(enableModeWrite ? { enableModeWrite: true } : {}),
       ...(enableTargetedSearchBulk ? { enableTargetedSearchBulk: true } : {}),
+      ...(enableReleaseGrabBulk ? { enableReleaseGrabBulk: true } : {}),
     });
     const sourceOptions = {
       approval,
@@ -1297,6 +1315,117 @@ export async function assembleProductionOAuthRuntime({
         return final &&
           productionNativeTargetedBatchStamp(final) ===
             productionNativeTargetedBatchStamp(authority)
+          ? result
+          : null;
+      } finally {
+        productionRequests.delete(first.actor);
+      }
+    };
+    const releaseGroupService =
+      enableReleaseGrabBulk && enableReleaseGrabWrite
+        ? createProductionReleaseGroupService({
+            store: lease,
+            approval,
+            openEnvelope: vault.open,
+            fingerprints: vault.releaseEvidenceFingerprints,
+            ...(nativeReadConnect ? { readConnect: nativeReadConnect } : {}),
+            ...(nativeReleaseGrabConnect
+              ? { releaseConnect: nativeReleaseGrabConnect }
+              : {}),
+          })
+        : null;
+    const exactReleaseGroupToken = async (
+      auth: AuthInfo,
+      source: string,
+      signal: AbortSignal,
+    ) => {
+      if (
+        !enableReleaseGrabBulk ||
+        !productionReleaseGroupScopes.every((s) => auth.scopes.includes(s))
+      )
+        return null;
+      const token = await exactCommandToken(
+        auth,
+        "release-grab",
+        source,
+        signal,
+      );
+      if (!token) return null;
+      const grant = await readConsent(token.id, token.client);
+      return grant?.accountId === token.actor &&
+        grant.sources.includes(source) &&
+        !grant.customRole &&
+        grant.additionalScopes?.includes("release:bulk") &&
+        !signal.aborted
+        ? token
+        : null;
+    };
+    const productionReleaseGroup: ProductionReleaseGroup = async (
+      auth,
+      action,
+      input,
+      signal,
+    ) => {
+      if (!releaseGroupService) return null;
+      const q = productionReleaseGroupInput(action, input);
+      if (!q) return null;
+      const first = await exactReleaseGroupToken(auth, q.source, signal);
+      if (!first || !(await productionRequests.acquire(first.actor, signal)))
+        return null;
+      try {
+        const permitted = async () =>
+          !signal.aborted &&
+          !!(await exactReleaseGroupToken(auth, q.source, signal));
+        if (!(await permitted())) return null;
+        let context: NativeReleaseGroupContext = { stage: "review" };
+        if (action === "receipt" || action === "observe") {
+          const receipt = releaseGroupReceiptInput.safeParse(q);
+          if (!receipt.success) return null;
+          context = {
+            stage: "receipt",
+            groupRef: receipt.data.groupRef,
+            planDigest: receipt.data.planDigest,
+            childId: receipt.data.operationId,
+            position: receipt.data.position,
+            size: receipt.data.size,
+            selection: receipt.data.selection,
+          };
+        }
+        const mint = (value: NativeReleaseGroupContext) =>
+          consent.nativeReleaseGroupAuthority(
+            first.client,
+            first.id,
+            first.actor,
+            q.source,
+            first.expiry,
+            signal,
+            value,
+          );
+        const authority = await mint(context);
+        if (!authority) return null;
+        const result = await releaseGroupService(
+          {
+            actor: first.actor,
+            authority,
+            signal,
+            stillAuthorized: permitted,
+            mintChild: async (c) =>
+              action === "execute" && c.stage === "child" && (await permitted())
+                ? mint(c)
+                : null,
+            admitChildWrite: () =>
+              action === "execute" &&
+              !signal.aborted &&
+              admitWrite(first.actor),
+          },
+          action,
+          q,
+        );
+        if (!(await permitted())) return null;
+        const final = await mint(context);
+        return final &&
+          productionNativeReleaseGroupStamp(final) ===
+            productionNativeReleaseGroupStamp(authority)
           ? result
           : null;
       } finally {
@@ -2424,6 +2553,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enablePolicyWrite ? { productionNativePolicy } : {}),
       ...(episodeModeService ? { productionEpisodeMode } : {}),
       ...(targetedBatchService ? { productionTargetedBatch } : {}),
+      ...(releaseGroupService ? { productionReleaseGroup } : {}),
       ...(enableAdditionWrite ? { productionNativeAddition } : {}),
       ...(commandService ? { productionNativeCommands } : {}),
       ...(productionNativeGroup.monitoring || productionNativeGroup.addition

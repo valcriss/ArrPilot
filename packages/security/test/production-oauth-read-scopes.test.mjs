@@ -611,3 +611,87 @@ test("targeted search bulk is explicitly qualified, never implied by singleton o
     true,
   );
 });
+
+test("release group qualifier requires distinct grab opt-in and cannot inherit targeted batch scope", () => {
+  const flags = [
+    false,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    false,
+    false,
+    false,
+    true,
+  ];
+  const singleton = "library:read releases:search release:grab",
+    bulk = singleton + " release:bulk";
+  const granted = parseProductionOAuthGrantScopes(singleton, ...flags);
+  assert.ok(granted);
+  assert.deepEqual(parseProductionOAuthGrantScopes(bulk, ...flags), [
+    ...granted,
+    "release:bulk",
+  ]);
+  assert.equal(
+    parseProductionOAuthGrantScopes(bulk, ...flags.slice(0, -1)),
+    null,
+  );
+  assert.equal(
+    parseProductionOAuthGrantScopes(
+      bulk,
+      ...flags.map((v, i) => (i === 4 ? false : v)),
+    ),
+    null,
+  );
+  for (const wrong of [
+    "library:read release:bulk",
+    "library:read releases:search release:bulk",
+    "library:read release:grab release:bulk",
+    "library:read releases:search release:grab release:bulk release:bulk",
+    "library:read releases:search release:grab downloads:bulk",
+    "library:read releases:search release:grab release:bulk unknown:scope",
+  ])
+    assert.equal(parseProductionOAuthGrantScopes(wrong, ...flags), null);
+  assert.equal(
+    productionOAuthGrantScopeSubset(bulk, singleton, ...flags),
+    false,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(singleton, bulk, ...flags),
+    true,
+  );
+  assert.equal(parseProductionOAuthReadScopes(bulk), null);
+  const all = [
+    ...productionOAuthReadScopes,
+    "preferences:write",
+    "monitoring:write",
+    "media:add",
+    "series:add",
+    "downloads:write",
+    "release:grab",
+    "monitoring:bulk",
+    "media:bulk",
+    "series:bulk",
+    "series:policy",
+    "season:policy",
+    "monitoring:mode",
+    "downloads:bulk",
+    "release:bulk",
+  ];
+  assert.deepEqual(
+    parseProductionOAuthGrantScopes(
+      [...all].reverse().join(" "),
+      ...Array(11).fill(true),
+    ),
+    all,
+  );
+  assert.deepEqual(
+    parseProductionOAuthGrantScopes(
+      all.slice(0, -1).join(" "),
+      ...Array(10).fill(true),
+    ),
+    all.slice(0, -1),
+  );
+});

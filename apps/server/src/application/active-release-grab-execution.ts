@@ -1,7 +1,9 @@
 import {
-  productionNativeCommandBinding,
-  type ProductionNativeCommandAuthority,
-} from "@arrpilot/database";
+  nativeCommandAccess,
+  matchesNativeReleaseGroupIntent,
+  type NativeCommandAuthority,
+  type NativeCommandStore,
+} from "./native-command-access.js";
 import { customCommandWebProof } from "./custom-web-action-policy.js";
 import type { CustomSourceReadAuthorization } from "@arrpilot/database";
 import { createCommandLedgerCoordinator } from "./command-ledger-coordinator.js";
@@ -32,13 +34,14 @@ type Store = Pick<
       | "readProductionNativeCommandKey"
       | "runProductionNativeCommandLedger"
     >
-  >;
+  > &
+  NativeCommandStore;
 type Cap = Readonly<{
   customRead?: CustomSourceReadAuthorization | undefined;
   actor: string;
   channel: "web" | "mcp";
   sessionDigest?: Uint8Array;
-  productionAuthority?: ProductionNativeCommandAuthority;
+  productionAuthority?: NativeCommandAuthority;
   revision: string;
   activationId: string;
   writeEpoch: string;
@@ -78,7 +81,8 @@ export function createActiveReleaseGrabExecution({
     stillCurrent: () => boolean,
   ) {
     const native = cap.productionAuthority;
-    const nativeBinding = productionNativeCommandBinding(native);
+    const access = nativeCommandAccess(store, native),
+      nativeBinding = access?.identity;
     try {
       if (
         !nativeQualified() ||
@@ -97,9 +101,13 @@ export function createActiveReleaseGrabExecution({
             cap.sessionDigest !== undefined ||
             cap.customRead ||
             !fingerprints ||
-            !store.readProductionNativeCommandBinding ||
-            !store.readProductionNativeCommandKey ||
-            !store.runProductionNativeCommandLedger
+            !access?.hasBinding ||
+            !access.hasKey ||
+            !access.hasLedger ||
+            !matchesNativeReleaseGroupIntent(
+              access.releaseGroupContext,
+              selection,
+            )
           : !(cap.sessionDigest instanceof Uint8Array) ||
             cap.sessionDigest.length !== 32) ||
         !stillCurrent()
@@ -138,13 +146,12 @@ export function createActiveReleaseGrabExecution({
       )
         return false;
       if (native && nativeBinding) {
-        const grant = await store.readProductionNativeCommandBinding!(
+        const grant = await access!.binding(
           cap.actor,
           selection.sourceId,
           pin.baseUrl,
           pin.address,
           keyDigest,
-          native,
           "release-grab",
           openEnvelope,
         );
@@ -202,13 +209,12 @@ export function createActiveReleaseGrabExecution({
           id !== selection.sourceId || signal.aborted || !(await authorized())
             ? null
             : native && nativeBinding
-              ? store.readProductionNativeCommandKey!(
+              ? access!.key(
                   cap.actor,
                   id,
                   pin.baseUrl,
                   pin.address,
                   keyDigest,
-                  native,
                   "release-grab",
                   openEnvelope,
                   cap.revision,

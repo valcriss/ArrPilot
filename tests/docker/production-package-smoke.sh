@@ -28,6 +28,7 @@ render() {
     ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE="${ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE:-0}" \
     ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_BULK_WRITE="${ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_BULK_WRITE:-0}" \
     ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE="${ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE:-0}" \
+    ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_BULK_WRITE="${ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_BULK_WRITE:-0}" \
     ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE="${ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE:-0}" \
     ARRPILOT_PRODUCTION_GROUP_MONITORING="${ARRPILOT_PRODUCTION_GROUP_MONITORING:-0}" \
     ARRPILOT_PRODUCTION_TARGETED_SEARCH="${ARRPILOT_PRODUCTION_TARGETED_SEARCH:-0}" \
@@ -86,14 +87,15 @@ ARRPILOT_PRODUCTION_NATIVE_ADDITIONS=1 ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE=1 
 ARRPILOT_PRODUCTION_TARGETED_SEARCH=1 ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-targeted.json"
 ARRPILOT_PRODUCTION_TARGETED_SEARCH=1 ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE=1 ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_BULK_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-targeted-bulk.json"
 ARRPILOT_PRODUCTION_RELEASE_GRAB=1 ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-grab.json"
+ARRPILOT_PRODUCTION_RELEASE_GRAB=1 ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE=1 ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_BULK_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-grab-bulk.json"
 ARRPILOT_PRODUCTION_NATIVE_MONITORING=1 ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE=1 ARRPILOT_PRODUCTION_MCP_MONITORING_BULK_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-monitor-group.json"
 ARRPILOT_PRODUCTION_NATIVE_ADDITIONS=1 ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE=1 ARRPILOT_PRODUCTION_MCP_ADDITION_BULK_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-add-group.json"
 ARRPILOT_PRODUCTION_NATIVE_MONITORING=1 ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY=1 ARRPILOT_PRODUCTION_MCP_POLICY_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-policy.json"
 ARRPILOT_PRODUCTION_NATIVE_MONITORING=1 ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE=1 ARRPILOT_PRODUCTION_MCP_MODE_WRITE=1 render "${mcp_overlay[@]}" > "$scratch/mcp-mode.json"
-python3 - "$scratch/source-off.json" "$scratch/mcp-off.json" "$scratch/mcp-write.json" "$scratch/mcp-monitoring.json" "$scratch/mcp-addition.json" "$scratch/mcp-targeted.json" "$scratch/mcp-targeted-bulk.json" "$scratch/mcp-grab.json" "$scratch/mcp-monitor-group.json" "$scratch/mcp-add-group.json" "$scratch/mcp-policy.json" "$scratch/mcp-mode.json" <<'PYTHON'
+python3 - "$scratch/source-off.json" "$scratch/mcp-off.json" "$scratch/mcp-write.json" "$scratch/mcp-monitoring.json" "$scratch/mcp-addition.json" "$scratch/mcp-targeted.json" "$scratch/mcp-targeted-bulk.json" "$scratch/mcp-grab.json" "$scratch/mcp-grab-bulk.json" "$scratch/mcp-monitor-group.json" "$scratch/mcp-add-group.json" "$scratch/mcp-policy.json" "$scratch/mcp-mode.json" <<'PYTHON'
 import json, sys
-base, off, on, monitoring, addition, targeted, targeted_bulk, grabbing, monitoring_group, addition_group, policy, mode = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:]]
-for model, enabled, monitor, add in ((off, "0", "0","0"), (on, "1", "0","0"), (monitoring, "0", "1","0"), (addition,"0","0","1"),(targeted,"0","0","0"),(targeted_bulk,"0","0","0"),(grabbing,"0","0","0"),(monitoring_group,"0","1","0"),(addition_group,"0","0","1"),(policy,"0","0","0"),(mode,"0","1","0")):
+base, off, on, monitoring, addition, targeted, targeted_bulk, grabbing, grabbing_bulk, monitoring_group, addition_group, policy, mode = [json.load(open(path, encoding="utf-8")) for path in sys.argv[1:]]
+for model, enabled, monitor, add in ((off, "0", "0","0"), (on, "1", "0","0"), (monitoring, "0", "1","0"), (addition,"0","0","1"),(targeted,"0","0","0"),(targeted_bulk,"0","0","0"),(grabbing,"0","0","0"),(grabbing_bulk,"0","0","0"),(monitoring_group,"0","1","0"),(addition_group,"0","0","1"),(policy,"0","0","0"),(mode,"0","1","0")):
     runtime=model["services"]["arrpilot"]
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP") == "1"
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE") == enabled
@@ -110,11 +112,12 @@ for model, enabled, monitor, add in ((off, "0", "0","0"), (on, "1", "0","0"), (m
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_ADDITION_BULK_WRITE") == ("1" if model is addition_group else "0")
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE") == ("1" if model is targeted or model is targeted_bulk else "0")
     assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_BULK_WRITE") == ("1" if model is targeted_bulk else "0")
-    assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE") == ("1" if model is grabbing else "0")
+    assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE") == ("1" if model is grabbing or model is grabbing_bulk else "0")
+    assert runtime["environment"].pop("ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_BULK_WRITE") == ("1" if model is grabbing_bulk else "0")
     if model is targeted or model is targeted_bulk:
         assert runtime["environment"]["ARRPILOT_PRODUCTION_TARGETED_SEARCH"] == "1"
         runtime["environment"]["ARRPILOT_PRODUCTION_TARGETED_SEARCH"] = "0"
-    if model is grabbing:
+    if model is grabbing or model is grabbing_bulk:
         assert runtime["environment"]["ARRPILOT_PRODUCTION_RELEASE_GRAB"] == "1"
         runtime["environment"]["ARRPILOT_PRODUCTION_RELEASE_GRAB"] = "0"
     if add == "1":

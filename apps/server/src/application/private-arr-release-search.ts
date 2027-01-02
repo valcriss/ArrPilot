@@ -1,4 +1,10 @@
 import {
+  productionNativeReleaseGroupBinding,
+  productionNativeReleaseGroupContext,
+  productionNativeReleaseGroupReviewStamp,
+  type ProductionNativeReleaseGroupAuthority,
+} from "@arrpilot/database";
+import {
   completeEmptyNativeDuplicateEvidence,
   withTransientNativeReleaseGrab,
   type NativeReleaseGrabIdentity,
@@ -477,6 +483,7 @@ function stableEvidence(r: Row) {
 }
 
 export type PrivateReleaseRow = Row;
+export const privateReleaseReviewRow = row;
 export function compareCurrentFile(
   candidate: Row,
   file: PrivateCurrentFile,
@@ -1154,6 +1161,7 @@ export function acquirePrivateReleaseSearch(actor: string, source: string) {
 export function createPrivateReleasePages(
   clock: () => number = () => performance.now(),
   collisions: NativeReleaseCollisionRegistry = nativeReleaseCollisionRegistry,
+  releaseGroupOnly = false,
 ) {
   const entries = new Map<string, Entry>();
   function noteNativeObservation(
@@ -1236,8 +1244,133 @@ export function createPrivateReleasePages(
       ? e
       : null;
   }
+  function groupContext(
+    credential: ProductionNativeReleaseGroupAuthority,
+    actor: string,
+    scope: string,
+    revision: string,
+    source: string,
+  ) {
+    const binding = productionNativeReleaseGroupBinding(credential),
+      context = productionNativeReleaseGroupContext(credential),
+      stamp = productionNativeReleaseGroupReviewStamp(credential);
+    return releaseGroupOnly &&
+      binding?.actor === actor &&
+      binding.source === source &&
+      binding.revision === revision &&
+      stamp &&
+      scope === "production-native-release-group:" + stamp
+      ? context
+      : null;
+  }
+  const exactGroupTarget = (
+    a: IsolatedReleaseTarget,
+    b: IsolatedReleaseTarget,
+  ) =>
+    a.kind === "film"
+      ? b.kind === "film" && a.movieId === b.movieId && a.tmdbId === b.tmdbId
+      : b.kind === "episode" &&
+        a.seriesId === b.seriesId &&
+        a.episodeId === b.episodeId &&
+        a.seasonNumber === b.seasonNumber &&
+        a.episodeNumber === b.episodeNumber;
   return {
     noteNativeObservation,
+    /** Cached, opaque group review proof. It is not a native payload or
+     * submission, and it is never available to a singleton/consultative cache. */
+    readGroupSelection(
+      input: PrivateReleaseSearchInput,
+      actor: string,
+      scope: string,
+      revision: string,
+      credential: ProductionNativeReleaseGroupAuthority,
+      selection: {
+        target: IsolatedReleaseTarget;
+        sessionId: string;
+        preparationRef: string;
+        rank: number;
+      },
+    ) {
+      const c = groupContext(credential, actor, scope, revision, input.source);
+      if (
+        !c ||
+        c.stage === "receipt" ||
+        input.sessionId !== selection.sessionId ||
+        input.confirmPreparationRef !== selection.preparationRef ||
+        (c.stage === "child" &&
+          (c.selection.sessionId !== selection.sessionId ||
+            c.selection.preparationRef !== selection.preparationRef ||
+            c.selection.rank !== selection.rank ||
+            !exactGroupTarget(c.selection.target, selection.target)))
+      )
+        return null;
+      const e = find(input, actor, scope, revision),
+        p = e
+          ? [...e.preparations.values()].find(
+              (x) => x.ref === selection.preparationRef,
+            )
+          : undefined;
+      if (
+        !e ||
+        !p ||
+        p.rank !== selection.rank ||
+        !exactGroupTarget(e.target, selection.target) ||
+        p.running ||
+        p.grabOperationId ||
+        p.receipt?.status !== "selection-recorded" ||
+        !selectionEligible(p.candidate) ||
+        !allowsRecordedPair(e, p.rank)
+      )
+        return null;
+      const native = identityFor(e.observation, p.rank),
+        pair = observationIdentities.get(e.observation)?.cachePairs.get(p.rank);
+      if (
+        native.status !== "ready" ||
+        native.key !== p.identity ||
+        !pair ||
+        e.observation.rows.find((r) => r.rank === p.rank) !== p.candidate
+      )
+        return null;
+      const duplicate = p.receipt.duplicateEvidence;
+      const after =
+        duplicate.queue.state === "observed" &&
+        duplicate.history.state === "observed"
+          ? Math.min(
+              Date.parse(duplicate.queue.observedAt),
+              Date.parse(duplicate.history.observedAt),
+            )
+          : NaN;
+      if (
+        (e.target.kind === "episode" &&
+          duplicate.historyFilter !== "episode") ||
+        !completeEmptyNativeDuplicateEvidence(
+          duplicate,
+          e.target,
+          after,
+          Date.parse(p.receipt.confirmedAt),
+        )
+      )
+        return null;
+      return Object.freeze({
+        selection: Object.freeze({
+          ...selection,
+          target: Object.freeze({ ...selection.target }),
+        }),
+        expiresAt: p.expiresAt,
+        evidenceDigest: createHmac("sha256", identitySecret)
+          .update(
+            JSON.stringify([
+              "arrpilot-release-group-evidence-v1",
+              p.identity,
+              stableEvidence(p.candidate),
+              p.receipt,
+            ]),
+          )
+          .digest("hex"),
+        releaseIdentityDigest: pair,
+        candidate: p.candidate,
+      });
+    },
     permitsGrabSelection(
       input: PrivateReleaseSearchInput,
       actor: string,
@@ -1444,6 +1577,7 @@ export function createPrivateReleasePages(
         lease: Readonly<{ actor: string; source: string }>;
         freshObservedAt: number;
         duplicate: unknown;
+        groupAuthority?: ProductionNativeReleaseGroupAuthority;
       },
       execute: (
         cap: Readonly<NativeReleaseGrabIdentity>,
@@ -1473,11 +1607,35 @@ export function createPrivateReleasePages(
         prepared.receipt?.status !== "selection-recorded"
       )
         return { state: "not-qualified" };
+      const grouped =
+        evidence.groupAuthority === undefined
+          ? null
+          : groupContext(
+              evidence.groupAuthority,
+              actor,
+              scope,
+              revision,
+              e.source,
+            );
+      if (
+        releaseGroupOnly !== (grouped !== null) ||
+        (evidence.groupAuthority !== undefined &&
+          (!grouped || grouped.stage !== "child")) ||
+        (grouped?.stage === "child" &&
+          (grouped.selection.sessionId !== input.sessionId ||
+            grouped.selection.preparationRef !== ref ||
+            grouped.selection.rank !== prepared.rank ||
+            !exactGroupTarget(grouped.selection.target, e.target)))
+      )
+        return { state: "not-qualified" };
       if (prepared.grabOperationId)
-        return {
-          state: "already-staged",
-          operationId: prepared.grabOperationId,
-        };
+        return grouped?.stage === "child" &&
+          prepared.grabOperationId !== grouped.childId
+          ? { state: "not-qualified" }
+          : {
+              state: "already-staged",
+              operationId: prepared.grabOperationId,
+            };
       const currentRank = prepared.rank;
       const original = identityFor(e.observation, currentRank);
       if (
@@ -1532,7 +1690,8 @@ export function createPrivateReleasePages(
           })
         : null;
       if (!payload?.success) return { state: "not-qualified" };
-      const operationId = randomUUID();
+      const operationId =
+        grouped?.stage === "child" ? grouped.childId : randomUUID();
       prepared.grabOperationId = operationId;
       // Do not retain native material on the prepared entry. No retry through
       // this reference even if the durable submission later becomes unknown.
@@ -1617,7 +1776,8 @@ export function createPrivateReleasePages(
       sweep();
       noteNativeObservation(input.source, revision, target, result);
       const owned = [...entries].filter(([, e]) => e.actor === actor);
-      if (owned.length >= 6 && owned[0]) entries.delete(owned[0][0]);
+      if (owned.length >= (releaseGroupOnly ? 10 : 6) && owned[0])
+        entries.delete(owned[0][0]);
       if (entries.size >= 64) {
         const oldest = entries.keys().next().value;
         if (oldest !== undefined) entries.delete(oldest);

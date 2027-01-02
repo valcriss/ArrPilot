@@ -30,6 +30,7 @@ const supported = new Set([
   "ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE",
   "ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_BULK_WRITE",
   "ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE",
+  "ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_BULK_WRITE",
   "ARRPILOT_PRODUCTION_OBSERVATIONS",
   "ARRPILOT_PRODUCTION_NATIVE_ADDITIONS",
   "ARRPILOT_PRODUCTION_NATIVE_MONITORING",
@@ -70,6 +71,8 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const mcpTargetedSearchBulk =
     env.ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_BULK_WRITE;
   const mcpReleaseGrabWrite = env.ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE;
+  const mcpReleaseGrabBulk =
+    env.ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_BULK_WRITE;
   const mcpMonitoringWrite = env.ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE;
   const mcpPolicyWrite = env.ARRPILOT_PRODUCTION_MCP_POLICY_WRITE;
   const mcpModeWrite = env.ARRPILOT_PRODUCTION_MCP_MODE_WRITE;
@@ -105,6 +108,10 @@ export function readProductionWebRuntimeConfig(env: Env) {
       mcpReleaseGrabWrite !== "1") ||
     (mcpReleaseGrabWrite === "1" &&
       (mcp !== "1" || nativeReleaseGrab !== "1" || !approvalPath)) ||
+    (mcpReleaseGrabBulk !== undefined &&
+      mcpReleaseGrabBulk !== "0" &&
+      mcpReleaseGrabBulk !== "1") ||
+    (mcpReleaseGrabBulk === "1" && mcpReleaseGrabWrite !== "1") ||
     (mcpAdditionWrite !== undefined &&
       mcpAdditionWrite !== "0" &&
       mcpAdditionWrite !== "1") ||
@@ -228,6 +235,9 @@ export function readProductionWebRuntimeConfig(env: Env) {
       : {}),
     ...(mcpReleaseGrabWrite === "1"
       ? { mcpReleaseGrabWriteEnabled: true as const }
+      : {}),
+    ...(mcpReleaseGrabBulk === "1"
+      ? { mcpReleaseGrabBulkEnabled: true as const }
       : {}),
     ...(mcpAdditionWrite === "1"
       ? { mcpAdditionWriteEnabled: true as const }

@@ -1,6 +1,10 @@
 import {
   isProductionNativeCommandAuthority,
   isProductionNativeTargetedBatchAuthority,
+  isProductionNativeReleaseGroupAuthority,
+  productionNativeReleaseGroupBinding,
+  productionNativeReleaseGroupContext,
+  type ProductionNativeReleaseGroupAuthority,
   productionNativeCommandBinding,
   productionNativeTargetedBatchBinding,
   productionNativeTargetedBatchContext,
@@ -14,7 +18,9 @@ type Lease = Extract<
   { status: "verified" }
 >;
 export type NativeCommandAuthority =
-  ProductionNativeCommandAuthority | ProductionNativeTargetedBatchAuthority;
+  | ProductionNativeCommandAuthority
+  | ProductionNativeTargetedBatchAuthority
+  | ProductionNativeReleaseGroupAuthority;
 export type NativeCommandStore = Partial<
   Pick<
     Lease,
@@ -24,13 +30,18 @@ export type NativeCommandStore = Partial<
     | "readProductionNativeTargetedBatchBinding"
     | "readProductionNativeTargetedBatchKey"
     | "runProductionNativeTargetedBatchLedger"
+    | "readProductionNativeReleaseGroupBinding"
+    | "readProductionNativeReleaseGroupKey"
+    | "runProductionNativeReleaseGroupLedger"
   >
 >;
 type Open = Parameters<Lease["readProductionNativeCommandBinding"]>[7];
 export function nativeCommandBinding(authority: unknown) {
   return isProductionNativeTargetedBatchAuthority(authority)
     ? productionNativeTargetedBatchBinding(authority)
-    : productionNativeCommandBinding(authority);
+    : isProductionNativeReleaseGroupAuthority(authority)
+      ? productionNativeReleaseGroupBinding(authority)
+      : productionNativeCommandBinding(authority);
 }
 export function nativeCommandAccess(
   store: NativeCommandStore,
@@ -44,6 +55,7 @@ export function nativeCommandAccess(
     return {
       identity,
       context,
+      releaseGroupContext: null,
       hasBinding: !!store.readProductionNativeTargetedBatchBinding,
       hasKey: !!store.readProductionNativeTargetedBatchKey,
       hasLedger: !!store.runProductionNativeTargetedBatchLedger,
@@ -106,10 +118,80 @@ export function nativeCommandAccess(
         ) ?? Promise.resolve({ state: "unavailable" } as const),
     };
   }
+  if (isProductionNativeReleaseGroupAuthority(authority)) {
+    const context = productionNativeReleaseGroupContext(authority);
+    if (!context || identity.operation !== "release-grab") return null;
+    return {
+      identity,
+      context: null,
+      releaseGroupContext: context,
+      hasBinding: !!store.readProductionNativeReleaseGroupBinding,
+      hasKey: !!store.readProductionNativeReleaseGroupKey,
+      hasLedger: !!store.runProductionNativeReleaseGroupLedger,
+      binding: (
+        actor: string,
+        id: string,
+        url: string,
+        address: string,
+        key: Uint8Array,
+        op: NativeCommandOperation,
+        open: Open,
+      ) =>
+        op === "release-grab"
+          ? (store.readProductionNativeReleaseGroupBinding?.(
+              actor,
+              id,
+              url,
+              address,
+              key,
+              authority,
+              open,
+            ) ?? Promise.resolve(null))
+          : Promise.resolve(null),
+      key: (
+        actor: string,
+        id: string,
+        url: string,
+        address: string,
+        key: Uint8Array,
+        op: NativeCommandOperation,
+        open: Open,
+        revision: string,
+        activationId: string,
+        epoch: string,
+      ) =>
+        op === "release-grab"
+          ? (store.readProductionNativeReleaseGroupKey?.(
+              actor,
+              id,
+              url,
+              address,
+              key,
+              authority,
+              open,
+              revision,
+              activationId,
+              epoch,
+            ) ?? Promise.resolve(null))
+          : Promise.resolve(null),
+      ledger: (
+        actor: string,
+        action: Parameters<Lease["runArrCommandLedger"]>[1],
+        candidate: unknown,
+      ) =>
+        store.runProductionNativeReleaseGroupLedger?.(
+          actor,
+          action,
+          candidate,
+          authority,
+        ) ?? Promise.resolve({ state: "unavailable" } as const),
+    };
+  }
   if (!isProductionNativeCommandAuthority(authority)) return null;
   return {
     identity,
     context: null,
+    releaseGroupContext: null,
     hasBinding: !!store.readProductionNativeCommandBinding,
     hasKey: !!store.readProductionNativeCommandKey,
     hasLedger: !!store.runProductionNativeCommandLedger,
@@ -188,6 +270,32 @@ export function matchesNativeBatchIntent(
   )
     return false;
   const a = context.target,
+    b = value.target;
+  return a.kind === "film"
+    ? b.kind === "film" && a.movieId === b.movieId && a.tmdbId === b.tmdbId
+    : b.kind === "episode" &&
+        a.seriesId === b.seriesId &&
+        a.episodeId === b.episodeId &&
+        a.seasonNumber === b.seasonNumber &&
+        a.episodeNumber === b.episodeNumber;
+}
+
+export function matchesNativeReleaseGroupIntent(
+  context: ReturnType<typeof productionNativeReleaseGroupContext>,
+  value: {
+    operationId: string;
+    target: import("@arrpilot/database").CommandTarget;
+    batch?: import("@arrpilot/database").CommandBatchLink | undefined;
+  },
+) {
+  if (!context) return true;
+  if (
+    context.stage !== "child" ||
+    value.operationId !== context.childId ||
+    value.batch !== undefined
+  )
+    return false;
+  const a = context.selection.target,
     b = value.target;
   return a.kind === "film"
     ? b.kind === "film" && a.movieId === b.movieId && a.tmdbId === b.tmdbId

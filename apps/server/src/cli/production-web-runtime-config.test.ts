@@ -595,3 +595,36 @@ test("native targeted batch requires independent opt-in and an admitted singleto
       readProductionWebRuntimeConfig({ ...both, [key!]: value }),
     ).toBeNull();
 });
+
+test("native release group is independently opt-in and requires qualified singleton release grab", () => {
+  const base = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/approval.json",
+    ARRPILOT_PRODUCTION_MCP: "1",
+    ARRPILOT_PRODUCTION_RELEASE_GRAB: "1",
+    ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE: "1",
+  };
+  expect(readProductionWebRuntimeConfig(base)).not.toHaveProperty(
+    "mcpReleaseGrabBulkEnabled",
+  );
+  const grouped = {
+    ...base,
+    ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_BULK_WRITE: "1",
+  };
+  expect(readProductionWebRuntimeConfig(grouped)).toHaveProperty(
+    "mcpReleaseGrabBulkEnabled",
+    true,
+  );
+  expect(readProductionWebRuntimeConfig(grouped)).not.toHaveProperty(
+    "mcpTargetedSearchBulkEnabled",
+  );
+  for (const [key, value] of [
+    ["ARRPILOT_PRODUCTION_MCP", "0"],
+    ["ARRPILOT_PRODUCTION_RELEASE_GRAB", "0"],
+    ["ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE", "0"],
+    ["ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_BULK_WRITE", "yes"],
+  ])
+    expect(
+      readProductionWebRuntimeConfig({ ...grouped, [key!]: value }),
+    ).toBeNull();
+});

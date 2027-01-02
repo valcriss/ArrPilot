@@ -461,6 +461,156 @@ export const checkProductionNativeTargetedBatchAuthority = (
 ) => nativeTargetedBatchCredential(value)?.check(db, exact, now) === true;
 export const nativeTargetedBatchLedgerAttribution = (value, exact, entry) =>
   nativeTargetedBatchCredential(value)?.attribution(exact, entry) ?? null;
+// Release-group credentials are not targeted-batch or singleton credentials.
+// Their exact child ID binds the opaque reviewed session and preparation,
+// not a raw native release identifier.
+function captureReleaseGroupSelection(value) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(value)) ||
+    Object.keys(value).length !== 4 ||
+    !["target", "sessionId", "preparationRef", "rank"].every((k) =>
+      Object.hasOwn(value, k),
+    ) ||
+    !nativeEpoch(value.sessionId) ||
+    !nativeEpoch(value.preparationRef) ||
+    !Number.isInteger(value.rank) ||
+    value.rank < 1 ||
+    value.rank > 120
+  )
+    return null;
+  const target = targetedBatchTarget(value.target);
+  return target
+    ? Object.freeze({
+        target,
+        sessionId: value.sessionId,
+        preparationRef: value.preparationRef,
+        rank: value.rank,
+      })
+    : null;
+}
+const releaseSelectionKey = (value) =>
+  JSON.stringify([
+    JSON.parse(targetedBatchTargetKey(value.target)),
+    value.sessionId,
+    value.preparationRef,
+    value.rank,
+  ]);
+function releaseGroupChild(source, ref, position, selection) {
+  const b = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "arrpilot-native-release-group-child-v1",
+        ref,
+        source,
+        position,
+        releaseSelectionKey(selection),
+      ]),
+    )
+    .digest()
+    .subarray(0, 16);
+  b[6] = (b[6] & 15) | 64;
+  b[8] = (b[8] & 63) | 128;
+  const h = b.toString("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+function captureReleaseGroupContext(source, value) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    ![Object.prototype, null].includes(Object.getPrototypeOf(value))
+  )
+    return null;
+  if (
+    value.stage === "review" &&
+    Object.keys(value).length === 1 &&
+    Object.hasOwn(value, "stage")
+  )
+    return Object.freeze({ stage: "review" });
+  if (
+    !["child", "receipt"].includes(value.stage) ||
+    Object.keys(value).length !== 7 ||
+    ![
+      "stage",
+      "groupRef",
+      "planDigest",
+      "childId",
+      "position",
+      "size",
+      "selection",
+    ].every((k) => Object.hasOwn(value, k)) ||
+    !nativeEpoch(value.groupRef) ||
+    !reference(value.planDigest) ||
+    !nativeEpoch(value.childId) ||
+    !Number.isInteger(value.position) ||
+    !Number.isInteger(value.size) ||
+    value.size < 2 ||
+    value.size > 10 ||
+    value.position < 1 ||
+    value.position > value.size
+  )
+    return null;
+  const selection = captureReleaseGroupSelection(value.selection);
+  if (
+    !selection ||
+    releaseGroupChild(source, value.groupRef, value.position, selection) !==
+      value.childId
+  )
+    return null;
+  return Object.freeze({
+    stage: value.stage,
+    groupRef: value.groupRef,
+    planDigest: value.planDigest,
+    childId: value.childId,
+    position: value.position,
+    size: value.size,
+    selection,
+  });
+}
+function captureReleaseFingerprint(value) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    value.version !== 1 ||
+    !reference(value.generation) ||
+    !reference(value.scope) ||
+    (value.reference !== undefined && !reference(value.reference)) ||
+    (value.torrent !== undefined && !reference(value.torrent)) ||
+    (value.reference === undefined && value.torrent === undefined)
+  )
+    return null;
+  return JSON.stringify([
+    value.version,
+    value.generation,
+    value.scope,
+    value.reference ?? null,
+    value.torrent ?? null,
+  ]);
+}
+const nativeReleaseGroupCredentials = new WeakMap();
+const nativeReleaseGroupCredential = (value) =>
+  value && typeof value === "object"
+    ? (nativeReleaseGroupCredentials.get(value) ?? null)
+    : null;
+export const isProductionNativeReleaseGroupAuthority = (value) =>
+  nativeReleaseGroupCredential(value) !== null;
+export const productionNativeReleaseGroupContext = (value) =>
+  nativeReleaseGroupCredential(value)?.context ?? null;
+export const productionNativeReleaseGroupStamp = (value) =>
+  nativeReleaseGroupCredential(value)?.stamp ?? null;
+export const productionNativeReleaseGroupReviewStamp = (value) =>
+  nativeReleaseGroupCredential(value)?.reviewStamp ?? null;
+export const productionNativeReleaseGroupBinding = (value) =>
+  nativeReleaseGroupCredential(value)?.binding ?? null;
+export const checkProductionNativeReleaseGroupAuthority = (
+  value,
+  db,
+  exact,
+  now,
+) => nativeReleaseGroupCredential(value)?.check(db, exact, now) === true;
+export const nativeReleaseGroupLedgerAttribution = (value, exact, entry) =>
+  nativeReleaseGroupCredential(value)?.attribution(exact, entry) ?? null;
 function clientKind(clientId) {
   if (clientId === "https://chatgpt.com/oauth/client.json")
     return "chatgpt-metadata";
@@ -550,6 +700,7 @@ export function createProductionOAuthReadGrantStore(
     enablePolicyWrite = false,
     enableModeWrite = false,
     enableTargetedSearchBulk = false,
+    enableReleaseGrabBulk = false,
   },
 ) {
   let url;
@@ -683,6 +834,7 @@ export function createProductionOAuthReadGrantStore(
       enablePolicyWrite,
       enableModeWrite,
       enableTargetedSearchBulk,
+      enableReleaseGrabBulk,
     );
     if (
       !scopes ||
@@ -1372,6 +1524,7 @@ export function createProductionOAuthReadGrantStore(
           enablePolicyWrite,
           enableModeWrite,
           enableTargetedSearchBulk,
+          enableReleaseGrabBulk,
         );
       if (
         !kind ||
@@ -2872,6 +3025,234 @@ export function createProductionOAuthReadGrantStore(
       });
       nativeTargetedBatchCredentials.set(authority, {
         stamp,
+        groupStamp,
+        check,
+        attribution,
+        context,
+        binding: Object.freeze({
+          actor: accountId,
+          source,
+          ...admitted.binding,
+        }),
+      });
+      return authority;
+    },
+    nativeReleaseGroupAuthority(
+      clientId,
+      grantId,
+      accountId,
+      source,
+      expiresAtSeconds,
+      signal,
+      rawContext,
+    ) {
+      const operation = "release-grab",
+        context = captureReleaseGroupContext(source, rawContext);
+      if (
+        !context ||
+        !enableReleaseGrabWrite ||
+        !enableReleaseGrabBulk ||
+        closed ||
+        !clientKind(clientId) ||
+        !identifier(grantId) ||
+        !identifier(accountId) ||
+        !sourceId(source) ||
+        !commandOperation(operation) ||
+        !Number.isSafeInteger(expiresAtSeconds) ||
+        expiresAtSeconds <= 0 ||
+        !(signal instanceof globalThis.AbortSignal) ||
+        signal.aborted
+      )
+        return null;
+      const id = grantDigest(clientId, grantId);
+      let admitted;
+      try {
+        admitted = operate((db, now) => {
+          const row = exact(db, clientId, grantId);
+          if (
+            !row ||
+            row.user_id !== accountId ||
+            row.revoked !== 0 ||
+            row.expires_at_ms <= now ||
+            Math.floor(now / 1000) >= expiresAtSeconds ||
+            readLiveGrantAssurance(db, id, accountId, now) !== "mfa"
+          )
+            return null;
+          const scopes = readScopeSet(db, row);
+          if (
+            !scopes?.includes("release:grab") ||
+            !scopes?.includes("releases:search") ||
+            !scopes?.includes("release:bulk") ||
+            liveRoleScope(db, accountId, ["library:read", ...scopes])?.kind !==
+              "builtin" ||
+            !db
+              .prepare(
+                "SELECT 1 FROM oauth_production_read_sources WHERE grant_digest=? AND user_id=? AND source_id=?",
+              )
+              .get(id, accountId, source)
+          )
+            return null;
+          const binding = readCommandBinding(db, accountId, source, operation);
+          return binding &&
+            binding.operation === operation &&
+            checkedCommandBinding(db, row, source, binding)
+            ? {
+                binding,
+                created: row.created_at_ms,
+                session: row.approval_session_id,
+                mac: commandBindingMac(row, source, binding),
+              }
+            : null;
+        });
+      } catch {
+        return null;
+      }
+      if (!admitted || signal.aborted) return null;
+      const principal = digest(
+        "native-release-group-principal",
+        id,
+        accountId,
+        source,
+        operation,
+        admitted.created,
+        admitted.session,
+        admitted.mac,
+      );
+      const groupStamp =
+        context.stage === "review"
+          ? null
+          : digest(
+              "native-release-group-plan",
+              principal,
+              context.groupRef,
+              context.planDigest,
+              context.size,
+            );
+      const reviewStamp = digest("native-release-group-review", principal);
+      const stamp =
+        context.stage === "review"
+          ? reviewStamp
+          : digest(
+              "native-release-group-child",
+              groupStamp,
+              context.position,
+              context.childId,
+              releaseSelectionKey(context.selection),
+            );
+      const exactIdentity = (binding) =>
+        !!binding &&
+        binding.actor === accountId &&
+        binding.source === source &&
+        binding.operation === operation &&
+        reference(binding.revision) &&
+        binding.revision === admitted.binding.revision &&
+        binding.activationId === admitted.binding.activationId &&
+        binding.writeEpoch === admitted.binding.writeEpoch;
+      const check = (db, binding, now) => {
+        if (
+          closed ||
+          signal.aborted ||
+          !exactIdentity(binding) ||
+          !Number.isSafeInteger(now) ||
+          now <= 0 ||
+          Math.floor(now / 1000) >= expiresAtSeconds
+        )
+          return false;
+        try {
+          const high = db
+            .prepare(
+              "SELECT high_water_ms AS t FROM oauth_production_read_clock WHERE singleton=1",
+            )
+            .get()?.t;
+          if (
+            !Number.isSafeInteger(high) ||
+            high < 0 ||
+            Math.floor(Math.max(now, high) / 1000) >= expiresAtSeconds
+          )
+            return false;
+          const time = Math.max(now, high),
+            row = exact(db, clientId, grantId);
+          if (
+            !row ||
+            row.grant_digest !== id ||
+            row.user_id !== accountId ||
+            row.revoked !== 0 ||
+            row.expires_at_ms <= time ||
+            row.created_at_ms > time ||
+            row.created_at_ms !== admitted.created ||
+            row.approval_session_id !== admitted.session ||
+            readLiveGrantAssurance(db, id, accountId, time) !== "mfa"
+          )
+            return false;
+          const scopes = readScopeSet(db, row);
+          if (
+            !scopes?.includes("release:grab") ||
+            !scopes?.includes("releases:search") ||
+            !scopes?.includes("release:bulk") ||
+            liveRoleScope(db, accountId, ["library:read", ...scopes])?.kind !==
+              "builtin" ||
+            !db
+              .prepare(
+                "SELECT 1 FROM oauth_production_read_sources WHERE grant_digest=? AND user_id=? AND source_id=?",
+              )
+              .get(id, accountId, source)
+          )
+            return false;
+          const live = readCommandBinding(db, accountId, source, operation);
+          return (
+            !!live &&
+            live.operation === operation &&
+            live.revision === binding.revision &&
+            live.activationId === binding.activationId &&
+            live.writeEpoch === binding.writeEpoch &&
+            checkedCommandBinding(db, row, source, live) &&
+            !signal.aborted
+          );
+        } catch {
+          return false;
+        }
+      };
+      // Private identity permits a conservative unknown/refused settlement after
+      // revocation, never a new write. The ledger must match this stored MAC
+      // and the already reserved intent/claim; only check() authorizes dispatch.
+      const attribution = (binding, entry) => {
+        const target = targetedBatchTarget(entry?.target);
+        const fingerprint = captureReleaseFingerprint(entry?.fingerprint);
+        if (
+          !exactIdentity(binding) ||
+          context.stage === "review" ||
+          !entry ||
+          !target ||
+          !fingerprint ||
+          entry.intentId !== context.childId ||
+          entry.groupRef !== context.groupRef ||
+          entry.planDigest !== context.planDigest ||
+          entry.position !== context.position ||
+          entry.size !== context.size ||
+          targetedBatchTargetKey(target) !==
+            targetedBatchTargetKey(context.selection.target)
+        )
+          return null;
+        return Object.freeze({
+          stamp: principal,
+          groupStamp,
+          mac: digest(
+            "native-release-group-intent",
+            stamp,
+            entry.intentId,
+            binding.revision,
+            binding.activationId,
+            binding.writeEpoch,
+            fingerprint,
+          ),
+        });
+      };
+      const authority = Object.freeze({
+        kind: "production-native-release-group",
+      });
+      nativeReleaseGroupCredentials.set(authority, {
+        stamp,
+        reviewStamp,
         groupStamp,
         check,
         attribution,

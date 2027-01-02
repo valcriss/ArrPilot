@@ -1,14 +1,21 @@
 import { expect, test, vi } from "vitest";
-import type { NativeTargetedBatchContext } from "@arrpilot/database";
+import type {
+  NativeTargetedBatchContext,
+  NativeReleaseGroupContext,
+} from "@arrpilot/database";
 import {
   nativeCommandAccess,
   matchesNativeBatchIntent,
+  matchesNativeReleaseGroupIntent,
   type NativeCommandStore,
 } from "./native-command-access.js";
 
 const mock = vi.hoisted(() => ({
   singleton: {},
   batch: {},
+  group: {},
+  groupBinding: vi.fn(),
+  groupContext: vi.fn(),
   unbranded: {},
   singletonBinding: vi.fn(),
   batchBinding: vi.fn(),
@@ -21,6 +28,9 @@ vi.mock("@arrpilot/database", async (original) => ({
   productionNativeCommandBinding: mock.singletonBinding,
   productionNativeTargetedBatchBinding: mock.batchBinding,
   productionNativeTargetedBatchContext: mock.context,
+  isProductionNativeReleaseGroupAuthority: (x: unknown) => x === mock.group,
+  productionNativeReleaseGroupBinding: mock.groupBinding,
+  productionNativeReleaseGroupContext: mock.groupContext,
 }));
 const source = "arr-11111111-1111-4111-8111-111111111111",
   ref = "aaaaaaaa-bbbb-4ccc-8ddd-000000000001",
@@ -305,4 +315,159 @@ test("only an exact child can dispatch, with every coordinate and ordered batch 
     { ...episode, episodeNumber: 2 },
   ])
     expect(matchesNativeBatchIntent(ec, { ...ev, target: t })).toBe(false);
+});
+
+test("release group material and ledger are independent from singleton and targeted batch credentials", async () => {
+  const f = fixture(),
+    groupIdentity = { ...identity, operation: "release-grab" };
+  const selection = {
+    target: film,
+    sessionId: ref,
+    preparationRef: child,
+    rank: 1,
+  };
+  const grouped: NativeReleaseGroupContext = {
+    stage: "child",
+    groupRef: ref,
+    childId: child,
+    planDigest: "b".repeat(64),
+    position: 1,
+    size: 2,
+    selection,
+  };
+  mock.groupBinding.mockReturnValue(groupIdentity);
+  mock.groupContext.mockReturnValue(grouped);
+  mock.groupContext.mockReturnValueOnce(null);
+  expect(nativeCommandAccess(f.store, mock.group)).toBeNull();
+  mock.groupBinding.mockReturnValueOnce(identity);
+  expect(nativeCommandAccess(f.store, mock.group)).toBeNull();
+  const gb = vi.fn().mockResolvedValue(groupIdentity),
+    gk = vi.fn().mockResolvedValue(Buffer.from("fixture")),
+    gl = vi.fn().mockResolvedValue({ state: "visible" });
+  const store = {
+    ...f.store,
+    readProductionNativeReleaseGroupBinding: gb,
+    readProductionNativeReleaseGroupKey: gk,
+    runProductionNativeReleaseGroupLedger: gl,
+  } as unknown as NativeCommandStore;
+  const g = nativeCommandAccess(store, mock.group)!;
+  expect(g.context).toBeNull();
+  expect(g.releaseGroupContext).toEqual(grouped);
+  expect([g.hasBinding, g.hasKey, g.hasLedger]).toEqual([true, true, true]);
+  expect(
+    await g.binding(actor, source, url, address, digest, "release-grab", open),
+  ).toEqual(groupIdentity);
+  expect(
+    await g.binding(
+      actor,
+      source,
+      url,
+      address,
+      digest,
+      "targeted-search",
+      open,
+    ),
+  ).toBeNull();
+  expect(
+    await g.key(
+      actor,
+      source,
+      url,
+      address,
+      digest,
+      "release-grab",
+      open,
+      identity.revision,
+      ref,
+      ref,
+    ),
+  ).toEqual(Buffer.from("fixture"));
+  expect(
+    await g.key(
+      actor,
+      source,
+      url,
+      address,
+      digest,
+      "targeted-search",
+      open,
+      identity.revision,
+      ref,
+      ref,
+    ),
+  ).toBeNull();
+  expect(await g.ledger(actor, "read", { operationId: child })).toEqual({
+    state: "visible",
+  });
+  expect([gb, gk, gl].every((fn) => fn.mock.calls.length === 1)).toBe(true);
+  for (const fn of [f.mb, f.mk, f.ml, f.sb, f.sk, f.sl])
+    expect(fn).not.toHaveBeenCalled();
+  const missing = nativeCommandAccess({}, mock.group)!;
+  expect([missing.hasBinding, missing.hasKey, missing.hasLedger]).toEqual([
+    false,
+    false,
+    false,
+  ]);
+  expect(
+    await missing.binding(
+      actor,
+      source,
+      url,
+      address,
+      digest,
+      "release-grab",
+      open,
+    ),
+  ).toBeNull();
+  expect(
+    await missing.key(
+      actor,
+      source,
+      url,
+      address,
+      digest,
+      "release-grab",
+      open,
+      identity.revision,
+      ref,
+      ref,
+    ),
+  ).toBeNull();
+  expect(await missing.ledger(actor, "read", {})).toEqual({
+    state: "unavailable",
+  });
+  const exact = { operationId: child, target: film };
+  expect(matchesNativeReleaseGroupIntent(null, exact)).toBe(true);
+  expect(matchesNativeReleaseGroupIntent(grouped, exact)).toBe(true);
+  for (const wrong of [
+    { ...exact, operationId: ref },
+    { ...exact, batch: { reference: ref, position: 1, size: 2 } },
+    { ...exact, target: { ...film, movieId: 9 } },
+    { ...exact, target: { ...film, tmdbId: 9 } },
+    { ...exact, target: episode },
+  ])
+    expect(matchesNativeReleaseGroupIntent(grouped, wrong)).toBe(false);
+  expect(
+    matchesNativeReleaseGroupIntent({ ...grouped, stage: "receipt" }, exact),
+  ).toBe(false);
+  expect(matchesNativeReleaseGroupIntent({ stage: "review" }, exact)).toBe(
+    false,
+  );
+  const eg = { ...grouped, selection: { ...selection, target: episode } };
+  expect(
+    matchesNativeReleaseGroupIntent(eg, {
+      operationId: child,
+      target: episode,
+    }),
+  ).toBe(true);
+  for (const t of [
+    film,
+    { ...episode, seriesId: 9 },
+    { ...episode, episodeId: 9 },
+    { ...episode, seasonNumber: 9 },
+    { ...episode, episodeNumber: 9 },
+  ])
+    expect(
+      matchesNativeReleaseGroupIntent(eg, { operationId: child, target: t }),
+    ).toBe(false);
 });

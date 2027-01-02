@@ -1,4 +1,8 @@
 import {
+  registerProductionReleaseGroupTools,
+  type ProductionReleaseGroup,
+} from "./production-release-group-tools.js";
+import {
   registerProductionTargetedBatchTools,
   type ProductionTargetedBatch,
 } from "./production-targeted-batch-tools.js";
@@ -728,6 +732,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   productionNativePolicy?: ProductionNativePolicy;
   productionEpisodeMode?: ProductionEpisodeMode;
   productionTargetedBatch?: ProductionTargetedBatch;
+  productionReleaseGroup?: ProductionReleaseGroup;
   productionNativeAddition?: ProductionNativeAddition;
   productionNativeCommands?: ProductionNativeCommands;
   productionNativeGroup?: ProductionNativeGroup;
@@ -892,6 +897,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       options.productionNativePolicy ||
       options.productionEpisodeMode ||
       options.productionTargetedBatch ||
+      options.productionReleaseGroup ||
       options.productionNativeAddition ||
       options.productionNativeCommands ||
       options.productionNativeGroup) &&
@@ -903,6 +909,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
     (options.productionEpisodeMode && !options.productionNativeMonitoring) ||
     (options.productionTargetedBatch &&
       !options.productionNativeCommands?.targeted) ||
+    (options.productionReleaseGroup &&
+      !options.productionNativeCommands?.releaseGrab) ||
     (options.productionNativeGroup?.monitoring &&
       !options.productionNativeMonitoring) ||
     (options.productionNativeGroup?.addition &&
@@ -1035,6 +1043,16 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           server,
           authInfo,
           options.productionTargetedBatch,
+        );
+      if (
+        authInfo &&
+        options.productionScopeGating &&
+        options.productionReleaseGroup
+      )
+        registerProductionReleaseGroupTools(
+          server,
+          authInfo,
+          options.productionReleaseGroup,
         );
       if (
         authInfo &&
@@ -7982,6 +8000,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       enablePolicyWrite: options.productionNativePolicy !== undefined,
       enableModeWrite: options.productionEpisodeMode !== undefined,
       enableTargetedSearchBulk: options.productionTargetedBatch !== undefined,
+      enableReleaseGrabBulk: options.productionReleaseGroup !== undefined,
       enableAdditionWrite: options.productionNativeAddition !== undefined,
       enableTargetedSearchWrite:
         options.productionNativeCommands?.targeted === true,

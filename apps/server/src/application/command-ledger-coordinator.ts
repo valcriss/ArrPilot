@@ -1,6 +1,7 @@
 import {
   nativeCommandAccess,
   matchesNativeBatchIntent,
+  matchesNativeReleaseGroupIntent,
   type NativeCommandAuthority,
   type NativeCommandStore,
 } from "./native-command-access.js";
@@ -140,6 +141,10 @@ export function createCommandLedgerCoordinator(
           !access.hasLedger ||
           requested.channel !== "mcp" ||
           !matchesNativeBatchIntent(access.context, requested) ||
+          !matchesNativeReleaseGroupIntent(
+            access.releaseGroupContext,
+            requested,
+          ) ||
           nativeBinding.actor !== actor ||
           nativeBinding.source !== requested.sourceId ||
           nativeBinding.operation !== requested.operation)) ||

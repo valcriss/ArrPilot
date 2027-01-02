@@ -70,6 +70,11 @@ on:
       - "apps/server/src/cli/local-preview-serve.ts"
       - "apps/server/test/native-release-feed-fixture.mjs"
       - "apps/server/test/native-release-grab-workflow-proof.mjs"
+      - "apps/server/test/native-release-group-workflow-proof.mjs"
+      - "apps/server/test/native-release-group-feed.test.mjs"
+      - "apps/server/src/application/production-release-group-*.ts"
+      - "apps/server/src/http/production-release-group-tools.ts"
+      - "packages/database/src/native-release-group-ledger-credential.mjs"
       - "apps/server/src/application/active-release-grab-*.ts"
       - "apps/server/src/application/private-arr-release-search.ts"
       - "apps/server/src/application/private-release-grab-material.ts"
@@ -135,6 +140,15 @@ jobs:
             peer_version: 7.0.3.10918
             peer_url: https://github.com/Radarr/Radarr/releases/download/v7.0.3.10918/Radarr.master.7.0.3.10918.linux-core-x64.tar.gz
             peer_sha256: 1737e72150ea991c8f224fcf529c419b7e6c567ba672cbf27a61f11c9a51fe8e
+          - name: Sonarr + Radarr release group
+            binary: Sonarr
+            kind: release-group
+            version: 4.0.20.3014
+            url: https://github.com/Sonarr/Sonarr/releases/download/v4.0.20.3014/Sonarr.main.4.0.20.3014.linux-x64.tar.gz
+            sha256: 1fc48544b5a3401b2fc3df8d0642c1e6a73a28e41a351169edd9cd8f54770db5
+            peer_version: 7.0.3.10918
+            peer_url: https://github.com/Radarr/Radarr/releases/download/v7.0.3.10918/Radarr.master.7.0.3.10918.linux-core-x64.tar.gz
+            peer_sha256: 1737e72150ea991c8f224fcf529c419b7e6c567ba672cbf27a61f11c9a51fe8e
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.kind == 'mixed' && 15 || 10 }}
     steps:
@@ -151,7 +165,7 @@ jobs:
       - id: build
         run: pnpm exec turbo run build --filter=@arrpilot/server...
       - name: Build the packaged Web bundle for the mixed compatibility run
-        if: matrix.kind == 'mixed'
+        if: matrix.kind == 'mixed' || matrix.kind == 'release-group'
         run: pnpm exec turbo run build --filter=@arrpilot/web...
       - name: Fetch and verify the pinned official binary
         id: verify_binary
@@ -185,7 +199,7 @@ jobs:
         run: |
           set -euo pipefail
           args=("$PWD/apps/server/test/sonarr-binary-compat.mjs" "$RUNNER_TEMP/arr-compat/$ARR_BINARY/$ARR_BINARY" "$ARR_VERSION" "$ARR_KIND")
-          if [[ "$ARR_KIND" == mixed ]]; then
+          if [[ "$ARR_KIND" == mixed || "$ARR_KIND" == release-group ]]; then
             args+=("$RUNNER_TEMP/arr-peer/Radarr/Radarr" "$ARR_PEER_VERSION")
           fi
           sudo unshare --net -- /bin/bash -euc '
@@ -196,7 +210,7 @@ jobs:
             kind="$3"
             shift 3
             packaged=0
-            if [[ "$kind" == mixed ]]; then
+            if [[ "$kind" == mixed || "$kind" == release-group ]]; then
               # This address exists on loopback only in the isolated namespace.
               ip addr add 192.168.249.17/32 dev lo
               packaged=1

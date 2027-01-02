@@ -100,7 +100,13 @@ const targetedBatchLostResponse =
 const targetedQualification =
   targetedBatchQualification ||
   process.env.ARRPILOT_PRODUCTION_TARGETED_MCP_QUALIFICATION === "1";
+const releaseGroupQualification =
+  process.env.ARRPILOT_PRODUCTION_RELEASE_GROUP_MCP_QUALIFICATION === "1";
+const releaseGroupLostResponse =
+  releaseGroupQualification &&
+  process.env.ARRPILOT_PRODUCTION_RELEASE_GROUP_LOST_RESPONSE === "1";
 const releaseGrabQualification =
+  releaseGroupQualification ||
   process.env.ARRPILOT_PRODUCTION_RELEASE_GRAB_MCP_QUALIFICATION === "1";
 const nativeCommandQualification =
   targetedQualification || releaseGrabQualification;
@@ -159,6 +165,7 @@ const requestedScope = [
       ? ["releases:search", "release:grab"]
       : []),
   ...(targetedBatchQualification ? ["downloads:bulk"] : []),
+  ...(releaseGroupQualification ? ["release:bulk"] : []),
   "library:read",
   ...(extraScope
     ? extraScopes
@@ -178,6 +185,7 @@ const requestedScope = [
 ].join(" ");
 const advertisedScopes = [
   ...(targetedBatchQualification ? ["downloads:bulk"] : []),
+  ...(releaseGroupQualification ? ["release:bulk"] : []),
   ...(targetedQualification ? ["downloads:write"] : []),
   ...(releaseGrabQualification ? ["release:grab"] : []),
   "library:read",
@@ -380,12 +388,21 @@ test(
             releaseGrabQualification &&
             req.url === "/private/api/v3/release"
           ) {
+            const index = nativeCommandWrites.length;
+            if (releaseGroupQualification) assert.ok(index < 2);
+            else assert.equal(index, 0);
             assert.deepEqual(command, {
-              guid: "fixture-hidden-guid",
+              guid:
+                index === 1
+                  ? "fixture-hidden-guid-second"
+                  : "fixture-hidden-guid",
               indexerId: 21,
             });
-            assert.equal(nativeCommandWrites.length, 0);
             nativeCommandWrites.push(command);
+            if (releaseGroupLostResponse && index === 0) {
+              req.socket.destroy();
+              return;
+            }
             return res.end(JSON.stringify(command));
           }
         }
@@ -594,15 +611,22 @@ test(
               queued: new Date(acceptedAt - 1).toISOString(),
             }),
           );
-        if (req.url === "/private/api/v3/release?movieId=42") {
+        if (
+          req.url === "/private/api/v3/release?movieId=42" ||
+          (releaseGroupQualification &&
+            req.url === "/private/api/v3/release?movieId=43")
+        ) {
+          const second = req.url.endsWith("=43");
           const release = {
             approved: true,
             rejected: false,
             temporarilyRejected: false,
             downloadAllowed: true,
-            mappedMovieId: 42,
-            tmdbId: 12345,
-            title: "Synthetic approved release",
+            mappedMovieId: second ? 43 : 42,
+            tmdbId: second ? 12348 : 12345,
+            title: second
+              ? "Synthetic second approved release"
+              : "Synthetic approved release",
             quality: { quality: { id: 5, name: "HDTV", resolution: 1080 } },
             size: 1024,
             protocol: "torrent",
@@ -611,7 +635,7 @@ test(
             customFormats: [{ name: "Example" }],
             indexer: "Synthetic indexer",
             indexerId: 21,
-            guid: "fixture-hidden-guid",
+            guid: second ? "fixture-hidden-guid-second" : "fixture-hidden-guid",
             downloadUrl: "https://fixture.invalid/private-release",
             rejections: [],
           };
@@ -621,7 +645,9 @@ test(
               {
                 ...release,
                 title: "Synthetic rejected release",
-                guid: "fixture-hidden-other-guid",
+                guid: second
+                  ? "fixture-hidden-other-guid-second"
+                  : "fixture-hidden-other-guid",
                 approved: false,
                 rejected: true,
                 size: 2048,
@@ -631,6 +657,18 @@ test(
             ]),
           );
         }
+        if (releaseGroupQualification && req.url === "/private/api/v3/movie/43")
+          return res.end(
+            JSON.stringify({
+              id: 43,
+              title: "Second synthetic title",
+              tmdbId: 12348,
+              hasFile: false,
+              movieFileId: 0,
+              monitored: true,
+              qualityProfileId: 11,
+            }),
+          );
         if (req.url === "/private/api/v3/movie/42")
           return res.end(
             JSON.stringify({
@@ -681,6 +719,11 @@ test(
           );
         if (
           req.url === "/private/api/v3/queue?page=1&pageSize=25&movieIds=42" ||
+          (releaseGroupQualification &&
+            (req.url ===
+              "/private/api/v3/queue?page=1&pageSize=25&movieIds=43" ||
+              req.url ===
+                "/private/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true&movieIds=43")) ||
           req.url ===
             "/private/api/v3/history?page=1&pageSize=25&sortKey=date&sortDirection=descending&includeMovie=true&movieIds=42" ||
           req.url === "/private/api/v3/queue?page=1&pageSize=25" ||
@@ -1109,6 +1152,9 @@ test(
         ? {
             ARRPILOT_PRODUCTION_RELEASE_GRAB: "1",
             ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE: "1",
+            ...(releaseGroupQualification
+              ? { ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_BULK_WRITE: "1" }
+              : {}),
           }
         : {}),
       ...(preferenceWriteQualification
@@ -1531,6 +1577,10 @@ test(
             tools.body.includes('"name":"grab_exact_release"'),
             releaseGrabQualification,
           );
+          assert.equal(
+            tools.body.includes('"name":"grab_release_group"'),
+            releaseGroupQualification,
+          );
           const finishGrant = async (afterRefresh) => {
             const grantsView = await send("/api/v1/session/oauth-grants");
             assert.equal(grantsView.status, 200, grantsView.body);
@@ -1616,9 +1666,9 @@ test(
             );
           };
           if (nativeCommandQualification) {
-            const call = async (name, args) => {
+            const call = async (name, args, token = access.access_token) => {
               const response = await send("/mcp", {
-                authorization: access.access_token,
+                authorization: token,
                 body: {
                   jsonrpc: "2.0",
                   id: 99,
@@ -1638,6 +1688,136 @@ test(
             };
             const target = { kind: "film", movieId: 42, tmdbId: 12345 };
             assert.equal(nativeCommandWrites.length, 0);
+            if (releaseGroupQualification) {
+              const targets = [
+                  target,
+                  { kind: "film", movieId: 43, tmdbId: 12348 },
+                ],
+                items = [];
+              for (const t of targets) {
+                const first = await call("review_group_release_item", {
+                  source,
+                  target: t,
+                });
+                const sessionId = first.result?.structuredContent?.sessionId;
+                assert.ok(sessionId, JSON.stringify(first));
+                const rank = first.result.structuredContent.rows.find(
+                  (r) => r.decision === "approved",
+                )?.rank;
+                assert.ok(rank);
+                const prep = await call("review_group_release_item", {
+                  source,
+                  target: t,
+                  sessionId,
+                  prepareRank: rank,
+                });
+                const p = prep.result?.structuredContent?.preparation;
+                assert.equal(p?.status, "revalidated", JSON.stringify(prep));
+                const confirmed = await call("review_group_release_item", {
+                  source,
+                  target: t,
+                  sessionId,
+                  confirmPreparationRef: p.preparationRef,
+                });
+                assert.equal(
+                  confirmed.result?.structuredContent?.confirmation?.status,
+                  "selection-recorded",
+                  JSON.stringify(confirmed),
+                );
+                items.push({
+                  target: t,
+                  sessionId,
+                  preparationRef: p.preparationRef,
+                  rank,
+                });
+              }
+              const preview = await call("prepare_release_grab_group", {
+                source,
+                items,
+              });
+              const plan = preview.result?.structuredContent?.plan;
+              assert.ok(plan, JSON.stringify(preview));
+              assert.equal(plan.childIds.length, 2);
+              assert.doesNotMatch(
+                JSON.stringify(preview),
+                /fixture-hidden-guid|fixture-only-key/,
+              );
+              const request = {
+                source,
+                items,
+                groupRef: plan.groupRef,
+                planDigest: plan.planDigest,
+                confirmedByUser: true,
+              };
+              await call("grab_release_group", {
+                ...request,
+                confirmedByUser: false,
+              });
+              await call("grab_release_group", {
+                ...request,
+                planDigest: "f".repeat(64),
+              });
+              await call("grab_exact_release", {
+                source,
+                ...items[0],
+                confirmedByUser: true,
+              });
+              assert.equal(nativeCommandWrites.length, 0);
+              const execution = await call("grab_release_group", request);
+              const result = execution.result?.structuredContent;
+              assert.ok(result, JSON.stringify(execution));
+              const outcomes = releaseGroupLostResponse
+                ? ["needs-reconciliation", "not-attempted"]
+                : ["accepted", "accepted"];
+              assert.deepEqual(
+                result.children.map((x) => x.status),
+                outcomes,
+                JSON.stringify(result),
+              );
+              await call("grab_release_group", request);
+              assert.equal(
+                nativeCommandWrites.length,
+                releaseGroupLostResponse ? 1 : 2,
+              );
+              const receiptQuery = (i) => ({
+                source,
+                groupRef: plan.groupRef,
+                planDigest: plan.planDigest,
+                position: i + 1,
+                size: 2,
+                selection: items[i],
+                operationId: plan.childIds[i],
+              });
+              const checkReceipts = async (token) => {
+                for (let i = 0; i < 2; i++) {
+                  const receipt = await call(
+                    "get_release_group_receipt",
+                    receiptQuery(i),
+                    token,
+                  );
+                  if (releaseGroupLostResponse && i === 1)
+                    assert.ok(receipt.result?.isError, JSON.stringify(receipt));
+                  else
+                    assert.equal(
+                      receipt.result?.structuredContent?.receipt?.state,
+                      releaseGroupLostResponse ? "outcome-unknown" : "accepted",
+                      JSON.stringify(receipt),
+                    );
+                  const singleton = await call(
+                    "get_release_grab_receipt",
+                    { source, operationId: plan.childIds[i] },
+                    token,
+                  );
+                  assert.ok(
+                    singleton.result?.isError,
+                    JSON.stringify(singleton),
+                  );
+                }
+              };
+              await checkReceipts(access.access_token);
+              await finishGrant(checkReceipts);
+              return;
+            }
             if (targetedBatchQualification) {
               const targets = [
                   target,

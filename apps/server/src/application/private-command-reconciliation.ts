@@ -60,7 +60,9 @@ export function createPrivateCommandReconciliation({
         proof.operation !== "targeted-search" ||
         !access.hasLedger ||
         !access.hasBinding ||
-        (access.context !== null && access.context.stage !== "receipt"))
+        (access.context !== null && access.context.stage !== "receipt") ||
+        (access.releaseGroupContext !== null &&
+          access.releaseGroupContext.stage !== "receipt"))
     )
       return denied;
     const call = (action: "read" | "reconcile-targeted", candidate: unknown) =>

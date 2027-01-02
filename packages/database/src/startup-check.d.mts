@@ -7,6 +7,7 @@ import type {
   ProductionNativeAdditionAuthority,
   ProductionNativeCommandAuthority,
   ProductionNativeTargetedBatchAuthority,
+  ProductionNativeReleaseGroupAuthority,
   NativeCommandOperation,
 } from "./production-oauth-read-grant.mjs";
 import type {
@@ -553,6 +554,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
           | "nativeAdditionAuthority"
           | "nativeCommandAuthority"
           | "nativeTargetedBatchAuthority"
+          | "nativeReleaseGroupAuthority"
         > & {
           nativeMonitoringAuthority: (
             ...args: Parameters<
@@ -574,6 +576,11 @@ export function acquireStartupDatabase(databasePath: string): Promise<
               ProductionOAuthReadGrantStore["nativeTargetedBatchAuthority"]
             >
           ) => Promise<ProductionNativeTargetedBatchAuthority | null>;
+          nativeReleaseGroupAuthority: (
+            ...args: Parameters<
+              ProductionOAuthReadGrantStore["nativeReleaseGroupAuthority"]
+            >
+          ) => Promise<ProductionNativeReleaseGroupAuthority | null>;
           nativeCommandAuthority: (
             ...args: Parameters<
               ProductionOAuthReadGrantStore["nativeCommandAuthority"]
@@ -1130,6 +1137,33 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         address: string,
         keyDigest: Uint8Array,
         credential: ProductionNativeTargetedBatchAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readProductionNativeReleaseGroupBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativeReleaseGroupAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ProductionNativeCommandMaterial | null>;
+      readonly readProductionNativeReleaseGroupKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativeReleaseGroupAuthority,
         open: (
           encoded: string,
           context: SecretEnvelopeContext,
@@ -2049,6 +2083,12 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         action: CommandLedgerAction,
         candidate: unknown,
         credential: ProductionNativeTargetedBatchAuthority,
+      ) => Promise<CommandLedgerResult>;
+      readonly runProductionNativeReleaseGroupLedger: (
+        actor: unknown,
+        action: CommandLedgerAction,
+        candidate: unknown,
+        credential: ProductionNativeReleaseGroupAuthority,
       ) => Promise<CommandLedgerResult>;
       /** Internal TMDB addition journal. Separate source grant and exact confirmed review required upstream; no transport is accepted. */
       readonly runArrMovieAdditionLedger: (
