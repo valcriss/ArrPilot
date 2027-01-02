@@ -654,3 +654,65 @@ test("Sonarr global, future and exact season policies require the independent op
   ])
     expect(admits(invalid)).toBe(false);
 });
+
+test("production scheduling is independently opt-in and does not widen native search or review", () => {
+  const request = {
+    action: "scheduled-rule-confirm",
+    draftId: "arr-00000000-0000-4000-8000-000000000001",
+  };
+  expect(admitsProductionSourceAction(request, false, false, false, true)).toBe(
+    false,
+  );
+  expect(
+    admitsProductionSourceAction(
+      request,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toBe(false);
+  expect(
+    admitsProductionSourceAction(
+      request,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toBe(false);
+  expect(
+    admitsProductionSourceAction(
+      request,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toBe(true);
+  expect(
+    admitsProductionSourceAction(
+      { ...request, action: "scheduled-arbitrary-command" },
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toBe(false);
+});

@@ -843,7 +843,31 @@ async function openMetadataRelay(
               ]
             : [];
     } else if (u.pathname === "/api/v3/qualityprofile" && !u.search)
-      body = [{ id: 11, name: profileLabel }];
+      body = [
+        {
+          id: 11,
+          name: profileLabel,
+          ...(allowTargeted
+            ? {
+                cutoff: 3,
+                upgradeAllowed: true,
+                items: [
+                  {
+                    id: 0,
+                    name: null,
+                    quality: { id: 3, name: "HDTV-1080p" },
+                    allowed: true,
+                    items: [],
+                  },
+                ],
+                minFormatScore: 0,
+                cutoffFormatScore: 0,
+                minUpgradeFormatScore: 0,
+                formatItems: [],
+              }
+            : {}),
+        },
+      ];
     else if (u.pathname === "/api/v3/rootfolder" && !u.search)
       body = [{ id: 12, path: "/fixture/private/path" }];
     else if (u.pathname === "/api/v3/tag" && !u.search)
@@ -1336,7 +1360,9 @@ async function startFixture(
     customRoleMode === "source-context-native-monitoring" ||
     groupMonitoringMode ||
     policyMonitoringMode;
-  const targetedMode = customRoleMode === "source-context-targeted-search";
+  const schedulerMode = customRoleMode === "source-context-scheduler";
+  const targetedMode =
+    customRoleMode === "source-context-targeted-search" || schedulerMode;
   const grabMode = customRoleMode === "source-context-native-release-grab";
   const wantedPreferenceMode =
     customRoleMode === "source-context-wanted-preferences";
@@ -1975,6 +2001,7 @@ async function startFixture(
             ? { ARRPILOT_PRODUCTION_SERIES_SEASON_POLICY: "1" }
             : {}),
           ...(targetedMode ? { ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1" } : {}),
+          ...(schedulerMode ? { ARRPILOT_PRODUCTION_SCHEDULER: "1" } : {}),
           ...(grabMode ? { ARRPILOT_PRODUCTION_RELEASE_GRAB: "1" } : {}),
           ...(customRoleMode === "source-context" || catalogueMode
             ? { ARRPILOT_SOURCE_APPROVAL_FILE: contextApproval }
@@ -9734,6 +9761,150 @@ test("production policy API exact review and receipt with isolated native TLS", 
       }),
     ).toEqual({ state: "not-submitted" });
     expect(f.seriesMetadataRelay.policyWrites).toHaveLength(2);
+  } finally {
+    await f.close();
+  }
+});
+
+test("production scheduled search Web draft and separate rule confirmation desktop and mobile", async ({
+  page,
+}) => {
+  test.setTimeout(180000);
+  const f = await startFixture(
+    true,
+    false,
+    false,
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+    false,
+    false,
+    "source-context-scheduler",
+  );
+  try {
+    const source = "arr-11111111-1111-4111-8111-111111111111",
+      path = "/api/v1/local/active-arr-connections";
+    const begin = await f.send("/api/v1/demo/login/password", {
+      email: f.adminEmail,
+      password: f.adminPassword,
+    });
+    const signed = await f.send(
+      "/api/v1/demo/login/recovery",
+      { code: f.adminBackupCode },
+      begin.cookies[0].split(";")[0],
+    );
+    expect(signed.status).toBe(204);
+    const cookie = signed.cookies
+        .find((c) => c.startsWith("__Host-arrpilot-session="))
+        .split(";")[0],
+      i = cookie.indexOf("=");
+    const context = JSON.parse((await f.send(path, undefined, cookie)).body);
+    expect(context.capabilities).toMatchObject({
+      administrator: true,
+      scheduler: true,
+      nativeTargetedSearch: true,
+    });
+    const action = (body) =>
+      f.send(path, { draftId: source, ...body }, cookie, {
+        "X-ArrPilot-Csrf": context.csrf,
+      });
+    const prepare = JSON.parse(
+      (await action({ action: "targeted-access-prepare", enable: true })).body,
+    );
+    expect(prepare.state).toBe("targeted-access-preview");
+    const grant = JSON.parse(
+      (
+        await action({
+          action: "targeted-access-confirm",
+          enable: true,
+          proof: prepare.proof,
+        })
+      ).body,
+    );
+    expect(grant.state).toBe("targeted-access-changed");
+    await page.context().addCookies([
+      {
+        name: cookie.slice(0, i),
+        value: cookie.slice(i + 1),
+        url: f.origin,
+        httpOnly: true,
+        secure: true,
+        sameSite: "Lax",
+      },
+    ]);
+    await bridgeProductionBrowser(page, f);
+    await page.goto(f.origin + "/");
+    await page.getByRole("button", { name: "Films", exact: true }).click();
+    const wanted = page.locator("section.business-wanted");
+    await wanted
+      .getByRole("button", { name: "Consulter les contenus" })
+      .click();
+    await expect(
+      wanted.getByText("Fictional missing film", { exact: true }),
+    ).toBeVisible({ timeout: 30000 });
+    // Panel's heading identifies the scheduler; use its own form controls.
+    const select = wanted.getByRole("checkbox", {
+      name: /Fictional missing film/,
+    });
+    await select.check();
+    const preparedResponse = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        response.url().endsWith(path) &&
+        response.request().postDataJSON()?.action === "scheduled-draft-prepare",
+    );
+    await wanted
+      .getByRole("button", { name: "Préparer un brouillon désactivé" })
+      .click();
+    const prepared = await preparedResponse;
+    expect(prepared.status()).toBe(200);
+    expect(await prepared.json()).toMatchObject({
+      state: "scheduled-draft-preview",
+    });
+    await expect(
+      wanted.getByRole("button", {
+        name: "Enregistrer le brouillon (aucun lancement)",
+      }),
+    ).toBeVisible({ timeout: 30000 });
+    expect(f.catalogueRelay.searchWrites).toEqual([]);
+    await wanted
+      .getByRole("button", {
+        name: "Enregistrer le brouillon (aucun lancement)",
+      })
+      .click();
+    await expect(
+      wanted.getByText("Brouillon enregistré, aucune recherche lancée."),
+    ).toBeVisible({ timeout: 30000 });
+    await wanted.getByRole("button", { name: "Préparer l’activation" }).click();
+    await expect(
+      wanted.getByRole("button", {
+        name: "Autoriser les recherches planifiées",
+      }),
+    ).toBeVisible({ timeout: 30000 });
+    expect(f.catalogueRelay.searchWrites).toEqual([]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(
+      await page.evaluate(
+        () => globalThis.document.documentElement.scrollWidth,
+      ),
+    ).toBeLessThanOrEqual(390);
+    await wanted
+      .getByRole("button", { name: "Autoriser les recherches planifiées" })
+      .click();
+    await expect(
+      wanted.getByText(
+        "Règle autorisée. Aucune commande immédiate n’a été demandée.",
+      ),
+    ).toBeVisible({ timeout: 30000 });
+    expect(f.catalogueRelay.searchWrites).toEqual([]);
+    await wanted.getByRole("button", { name: "Arrêter la règle" }).click();
+    await expect(wanted.getByText("Règle arrêtée.")).toBeVisible({
+      timeout: 30000,
+    });
+    expect(f.catalogueRelay.searchWrites).toEqual([]);
   } finally {
     await f.close();
   }

@@ -119,3 +119,7 @@ When the operator enables sealed daily backups, the health panel
 separates historical success from current archive evidence, today's
 attempt count and overdue status (>48 hours). The view cannot initiate
 or restore a backup.
+
+### Scheduled searches (production, separate opt-in)
+
+In missing or cutoff-unmet wanted media, an MFA administrator selects exact targets, interval, limits and cooldown, then reviews and saves a disabled draft. Enabling requires a separate explicit confirmation, distinct from the draft and native search approval. Commands may initiate downloads. Historical local rules are never implicitly enabled in production. Revocation, maintenance and uncertain outcomes block subsequent effects; view and stop rules in the wanted view. MCP scheduling remains read-only.

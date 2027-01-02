@@ -702,3 +702,38 @@ test("production live backup requires explicit complete declaration and returns 
   ])
     expect(readProductionWebRuntimeConfig(invalid)).toBeNull();
 });
+
+test("production scheduler requires its own opt-in, native targeted search and source approval", () => {
+  expect(readProductionWebRuntimeConfig(env)).not.toHaveProperty(
+    "schedulerEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_PRODUCTION_SCHEDULER: "1",
+    }),
+  ).toBeNull();
+  const values = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/arrpilot-approval/sources.json",
+    ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1",
+  };
+  expect(readProductionWebRuntimeConfig(values)).not.toHaveProperty(
+    "schedulerEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...values,
+      ARRPILOT_PRODUCTION_SCHEDULER: "yes",
+    }),
+  ).toBeNull();
+  expect(
+    readProductionWebRuntimeConfig({
+      ...values,
+      ARRPILOT_PRODUCTION_SCHEDULER: "1",
+    }),
+  ).toMatchObject({
+    schedulerEnabled: true,
+    nativeTargetedSearchEnabled: true,
+  });
+});

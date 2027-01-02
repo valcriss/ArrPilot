@@ -97,7 +97,13 @@ const targetedBatchQualification =
 const targetedBatchLostResponse =
   targetedBatchQualification &&
   process.env.ARRPILOT_PRODUCTION_TARGETED_BATCH_LOST_RESPONSE === "1";
+const schedulerQualification =
+  process.env.ARRPILOT_PRODUCTION_SCHEDULER_QUALIFICATION === "1";
+const schedulerLostResponse =
+  schedulerQualification &&
+  process.env.ARRPILOT_PRODUCTION_SCHEDULER_LOST_RESPONSE === "1";
 const targetedQualification =
+  schedulerQualification ||
   targetedBatchQualification ||
   process.env.ARRPILOT_PRODUCTION_TARGETED_MCP_QUALIFICATION === "1";
 const releaseGroupQualification =
@@ -384,6 +390,10 @@ test(
             assert.equal(nativeCommandWrites.length, 0);
             nativeCommandWrites.push(command);
             commandAt = Date.now();
+            if (schedulerLostResponse) {
+              req.socket.destroy();
+              return;
+            }
             return res.writeHead(201).end(
               JSON.stringify({
                 id: 102,
@@ -1149,6 +1159,7 @@ test(
       ARRPILOT_SESSION_SECRET: "cd".repeat(32),
       ARRPILOT_SOURCE_APPROVAL_FILE: approval,
       ARRPILOT_PRODUCTION_MCP: "1",
+      ...(schedulerQualification ? { ARRPILOT_PRODUCTION_SCHEDULER: "1" } : {}),
       ...(targetedQualification
         ? {
             ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1",
@@ -1217,7 +1228,19 @@ test(
           },
         };
       };
+      let scheduledCycle;
       runtime = await assembleProductionWebRuntime(env, undefined, {
+        scheduleSearches(cycle, interval) {
+          assert.equal(schedulerQualification, true);
+          assert.equal(interval, 60000);
+          scheduledCycle = () => cycle(globalThis.AbortSignal.timeout(90000));
+          return {
+            async close() {},
+            available: () => true,
+            snapshot: () => ({}),
+          };
+        },
+
         ...(nativeMonitoringLoopback ||
         nativeAdditionLoopback ||
         nativeCommandLoopback
@@ -1338,6 +1361,168 @@ test(
         ).status,
         204,
       );
+      if (schedulerQualification) {
+        const path = "/api/v1/local/active-arr-connections";
+        const context = await send(path);
+        assert.equal(context.status, 200, context.body);
+        const info = JSON.parse(context.body);
+        assert.equal(info.capabilities.scheduler, true);
+        const web = async (body) => {
+          const response = await send(path, {
+            body,
+            headers: { "X-ArrPilot-Csrf": info.csrf },
+          });
+          assert.equal(response.status, 200, response.body);
+          return JSON.parse(response.body);
+        };
+        assert.equal(typeof scheduledCycle, "function");
+        assert.equal(nativeCommandWrites.length, 0);
+        const prepared = await web({
+          action: "scheduled-draft-prepare",
+          draftId: source,
+          mode: "missing",
+          selection: [
+            {
+              target: { kind: "film", movieId: 42, tmdbId: 12345 },
+              priority: 50,
+            },
+          ],
+          intervalDays: 1,
+          perRun: 1,
+          perDay: 1,
+          cooldownDays: 1,
+        });
+        assert.equal(
+          prepared.state,
+          "scheduled-draft-preview",
+          JSON.stringify(prepared),
+        );
+        assert.equal(prepared.effect, "save-disabled-draft-only");
+        const saved = await web({
+          action: "scheduled-draft-save",
+          draftId: source,
+          proof: prepared.proof,
+        });
+        assert.equal(
+          saved.state,
+          "scheduled-draft-saved",
+          JSON.stringify(saved),
+        );
+        await scheduledCycle();
+        assert.equal(
+          nativeCommandWrites.length,
+          0,
+          "saving a disabled draft must not launch a search",
+        );
+        const review = await web({
+          action: "scheduled-rule-prepare",
+          draftId: source,
+          ruleId: saved.ruleId,
+        });
+        assert.equal(
+          review.state,
+          "scheduled-rule-preview",
+          JSON.stringify(review),
+        );
+        assert.equal(review.effect, "separate-durable-scheduler-consent");
+        const enabled = await web({
+          action: "scheduled-rule-confirm",
+          draftId: source,
+          ruleId: saved.ruleId,
+          proof: review.proof,
+        });
+        assert.equal(
+          enabled.state,
+          "scheduled-rule-enabled",
+          JSON.stringify(enabled),
+        );
+        assert.equal(
+          nativeCommandWrites.length,
+          0,
+          "enabling must not immediately launch a search",
+        );
+        const replay = await web({
+          action: "scheduled-rule-confirm",
+          draftId: source,
+          ruleId: saved.ruleId,
+          proof: review.proof,
+        });
+        assert.equal(replay.state, "scheduled-rule-stale");
+        const RealDate = globalThis.Date;
+        let fixtureNow = review.nextRunMs + 1;
+        try {
+          // Advance wall-clock timestamps and scheduler checks together while
+          // preserving explicit Date parsing and the monotonic deadline clock.
+          globalThis.Date = class extends RealDate {
+            constructor(...args) {
+              super(...(args.length ? args : [fixtureNow]));
+            }
+            static now() {
+              return fixtureNow;
+            }
+          };
+          await scheduledCycle();
+          assert.deepEqual(nativeCommandWrites, [
+            { name: "MoviesSearch", movieIds: [42] },
+          ]);
+          const inspect = () => {
+            const db = new DatabaseSync(file, {
+              readOnly: true,
+              allowExtension: false,
+            });
+            try {
+              return {
+                rule: db
+                  .prepare(
+                    "SELECT status,reason FROM arr_scheduled_search_rules WHERE id=?",
+                  )
+                  .get(enabled.rule.ruleId),
+                command: db
+                  .prepare(
+                    "SELECT state,native_command_id,reconciled_at_ms FROM arr_command_intents WHERE channel='scheduler'",
+                  )
+                  .get(),
+                consent: Number(
+                  db
+                    .prepare(
+                      "SELECT count(*) AS n FROM arr_production_scheduler_consents",
+                    )
+                    .get().n,
+                ),
+              };
+            } finally {
+              db.close();
+            }
+          };
+          const first = inspect();
+          assert.equal(first.consent, 1);
+          if (schedulerLostResponse) {
+            assert.equal(first.rule.status, "suspended");
+            assert.equal(first.command.state, "outcome-unknown");
+          } else {
+            assert.equal(first.command.state, "accepted");
+            assert.equal(first.command.native_command_id, 102);
+          }
+          fixtureNow += 1000;
+          await scheduledCycle();
+          assert.equal(
+            nativeCommandWrites.length,
+            1,
+            "follow-up must not repeat native dispatch",
+          );
+          if (!schedulerLostResponse)
+            assert.ok(inspect().command.reconciled_at_ms !== null);
+          assert.ok(
+            nativeHits.some((hit) => hit.path === "/private/api/v3/health"),
+          );
+          assert.ok(
+            nativeHits.some((hit) => hit.path === "/private/api/v3/diskspace"),
+          );
+        } finally {
+          globalThis.Date = RealDate;
+        }
+        return;
+      }
       if (nativeHttp) {
         const drafts = await send("/api/v1/demo/instance-drafts");
         assert.equal(drafts.status, 200);

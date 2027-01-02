@@ -120,3 +120,7 @@ Lorsque la sauvegarde scellée quotidienne est activée par l'opérateur, le
 panneau distingue le dernier succès historique et la preuve actuelle de
 l'archive, les tentatives du jour et le retard de plus de 48 heures.
 Il ne peut ni déclencher ni restaurer une sauvegarde.
+
+### Recherches planifiées (production, option distincte)
+
+Dans les contenus manquants ou la qualité cible non atteinte, un administrateur MFA peut sélectionner les cibles de la page, choisir l'intervalle, les plafonds et le délai minimal, puis vérifier et enregistrer un brouillon désactivé. L'activation est une seconde confirmation explicite, distincte du brouillon et du droit de recherche native. Les commandes peuvent déclencher des téléchargements. Les règles historiques locales ne sont pas activées en production ; les révocations, fenêtres de maintenance et résultats incertains bloquent les effets. Le statut et l'arrêt des règles sont accessibles dans cette vue ; le MCP reste consultatif pour la planification.

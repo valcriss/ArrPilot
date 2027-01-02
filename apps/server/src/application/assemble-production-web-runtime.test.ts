@@ -957,3 +957,153 @@ test("production daily backup validates durable storage before a single independ
     await runtime.close();
   }
 });
+
+test("production scheduler is a separate lifecycle and admits only builtin admin and exact HTTPS source", async () => {
+  const values = {
+    ...env,
+    ARRPILOT_DATA_PATH: "/app/data",
+    ARRPILOT_BACKUP_PATH: "/app/backups",
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/private/approvals.json",
+    ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1",
+  };
+  const source = "arr-11111111-1111-4111-8111-111111111111",
+    plain = "arr-22222222-2222-4222-8222-222222222222";
+  mock.approval.mockResolvedValue({
+    find: (id: string) =>
+      id === source
+        ? { baseUrl: "https://fixture.invalid/" }
+        : id === plain
+          ? { baseUrl: "http://fixture.invalid/", allowPlainHttp: true }
+          : null,
+    admit: vi.fn(),
+  });
+  const action = vi.fn(async () => ({
+    state: "scheduled-rules",
+    rules: [],
+    available: true,
+  }));
+  mock.active.mockReturnValue(action);
+  const close = vi.fn(async () => {});
+  const schedule = vi.fn(() => ({
+    available: () => true,
+    close,
+    snapshot: () => ({
+      installed: true,
+      running: false,
+      lastStartedAtMs: null,
+      lastFinishedAtMs: null,
+      lastDurationMs: null,
+      lastOutcome: null,
+      nextDueAtMs: null,
+    }),
+  }));
+  const disabled = await assembleProductionWebRuntime(values, undefined, {
+    scheduleSearches: schedule,
+  });
+  expect(schedule).not.toHaveBeenCalled();
+  await disabled.close();
+  mock.routes.mockClear();
+  const runtime = await assembleProductionWebRuntime(
+    { ...values, ARRPILOT_PRODUCTION_SCHEDULER: "1" },
+    undefined,
+    { scheduleSearches: schedule },
+  );
+  try {
+    expect(mock.acquire).toHaveBeenLastCalledWith(
+      "/fixture/database",
+      "production",
+    );
+    expect(schedule).toHaveBeenCalledWith(expect.any(Function), 60000);
+    const options = mock.routes.mock.calls[0]![0] as Parameters<
+      typeof createLocalWebLoginRoutes
+    >[0];
+    const permit = {
+      signal: new AbortController().signal,
+      stillSignedIn: async () => true,
+      selectionScope: "scope",
+    };
+    expect(options.productionScheduler).toBe(true);
+    expect(
+      await options.activeConnections!(
+        "admin",
+        token,
+        "scope",
+        { action: "scheduled-rule-list", draftId: plain },
+        permit,
+      ),
+    ).toEqual({ state: "denied" });
+    expect(
+      await options.activeConnections!(
+        "admin",
+        token,
+        "scope",
+        { action: "scheduled-rule-list", draftId: source },
+        permit,
+      ),
+    ).toMatchObject({ state: "scheduled-rules" });
+    const creation = BigInt(Date.now());
+    const session = {
+      userId: "admin",
+      accountActive: true,
+      createdAtMs: creation - 400000n,
+      lastActivityAtMs: creation - 1000n,
+      absoluteExpiresAtMs: creation + 600000n,
+      revokedAtMs: null,
+    };
+    const prepare = {
+      action: "scheduled-rule-prepare" as const,
+      draftId: source,
+      ruleId: "00000000-0000-4000-8000-000000000001",
+    };
+    lease.readWebSession.mockResolvedValue(session);
+    expect(
+      await options.activeConnections!(
+        "admin",
+        token,
+        "scope",
+        prepare,
+        permit,
+      ),
+    ).toEqual({ state: "denied" });
+    lease.readWebSession.mockImplementation(async (digest: Uint8Array) =>
+      digest.some((byte) => byte !== 0)
+        ? { ...session, createdAtMs: creation - 1000n }
+        : null,
+    );
+    action.mockImplementationOnce(async (...args: unknown[]) => {
+      await Promise.resolve();
+      const p = args[4] as { stillSignedIn: () => Promise<boolean> };
+      expect(await p.stillSignedIn()).toBe(true);
+      return { state: "scheduled-rules", rules: [], available: true };
+    });
+    expect(
+      await options.activeConnections!(
+        "admin",
+        token,
+        "scope",
+        prepare,
+        permit,
+      ),
+    ).toMatchObject({ state: "scheduled-rules" });
+    lease.readWebBusinessRoleProof.mockResolvedValue({
+      kind: "builtin",
+      roleKey: "observer",
+    });
+    expect(
+      await options.activeConnections!(
+        "admin",
+        token,
+        "scope",
+        { action: "scheduled-rule-list", draftId: source },
+        permit,
+      ),
+    ).toEqual({ state: "denied" });
+    expect(action).toHaveBeenCalledTimes(2);
+  } finally {
+    await runtime.close();
+  }
+  expect(close).toHaveBeenCalledOnce();
+  expect(close.mock.invocationCallOrder[0]).toBeLessThan(
+    lease.release.mock.invocationCallOrder.at(-1)!,
+  );
+});
