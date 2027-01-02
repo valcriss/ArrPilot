@@ -41,6 +41,29 @@ const nativeEpoch = (value) =>
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(
     value,
   );
+/** Internal exact child descriptor. The trusted group engine supplies this
+ * after checking its full ordered plan. It is not a user-provided grant. */
+function captureNativeGroupChild(value) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.keys(value).length !== 3 ||
+    !["batchRef", "planDigest", "childId"].every((key) =>
+      Object.hasOwn(value, key),
+    ) ||
+    !nativeEpoch(value.batchRef) ||
+    !reference(value.planDigest) ||
+    !nativeEpoch(value.childId) ||
+    value.batchRef === value.childId
+  )
+    return null;
+  return Object.freeze({
+    batchRef: value.batchRef,
+    planDigest: value.planDigest,
+    childId: value.childId,
+  });
+}
 const monitoringOperation = (value) =>
   value === "movie-monitoring" || value === "episode-monitoring";
 const nativeMonitoringCredentials = new WeakMap();
@@ -51,6 +74,12 @@ function nativeMonitoringCredential(value) {
 }
 export function isProductionNativeMonitoringAuthority(value) {
   return nativeMonitoringCredential(value) !== null;
+}
+export function productionNativeMonitoringGroupBinding(value) {
+  return nativeMonitoringCredential(value)?.group ?? null;
+}
+export function isProductionNativeMonitoringGroupAuthority(value) {
+  return productionNativeMonitoringGroupBinding(value) !== null;
 }
 export function productionNativeMonitoringStamp(value) {
   return nativeMonitoringCredential(value)?.stamp ?? null;
@@ -76,6 +105,12 @@ const additionScope = (operation) =>
     : operation === "series-addition"
       ? "series:add"
       : null;
+const additionBulkScope = (operation) =>
+  operation === "movie-addition"
+    ? "media:bulk"
+    : operation === "series-addition"
+      ? "series:bulk"
+      : null;
 const includesAddition = (scopes) =>
   scopes.includes("media:add") || scopes.includes("series:add");
 const nativeAdditionCredentials = new WeakMap();
@@ -86,6 +121,12 @@ function nativeAdditionCredential(value) {
 }
 export function isProductionNativeAdditionAuthority(value) {
   return nativeAdditionCredential(value) !== null;
+}
+export function productionNativeAdditionGroupBinding(value) {
+  return nativeAdditionCredential(value)?.group ?? null;
+}
+export function isProductionNativeAdditionGroupAuthority(value) {
+  return productionNativeAdditionGroupBinding(value) !== null;
 }
 export function productionNativeAdditionStamp(value) {
   return nativeAdditionCredential(value)?.stamp ?? null;
@@ -212,6 +253,8 @@ export function createProductionOAuthReadGrantStore(
     enableAdditionWrite = false,
     enableTargetedSearchWrite = false,
     enableReleaseGrabWrite = false,
+    enableMonitoringBulk = false,
+    enableAdditionBulk = false,
   },
 ) {
   let url;
@@ -340,6 +383,8 @@ export function createProductionOAuthReadGrantStore(
       enableAdditionWrite,
       enableTargetedSearchWrite,
       enableReleaseGrabWrite,
+      enableMonitoringBulk,
+      enableAdditionBulk,
     );
     if (
       !scopes ||
@@ -892,6 +937,8 @@ export function createProductionOAuthReadGrantStore(
           enableAdditionWrite,
           enableTargetedSearchWrite,
           enableReleaseGrabWrite,
+          enableMonitoringBulk,
+          enableAdditionBulk,
         );
       if (
         !kind ||
@@ -1355,8 +1402,12 @@ export function createProductionOAuthReadGrantStore(
       operation,
       expiresAtSeconds,
       signal,
+      groupChild,
     ) {
+      const group =
+        groupChild === undefined ? null : captureNativeGroupChild(groupChild);
       if (
+        (groupChild !== undefined && (!group || !enableMonitoringBulk)) ||
         !enableMonitoringWrite ||
         closed ||
         !clientKind(clientId) ||
@@ -1387,6 +1438,7 @@ export function createProductionOAuthReadGrantStore(
           const scopes = readScopeSet(db, row);
           if (
             !scopes?.includes("monitoring:write") ||
+            (group && !scopes?.includes("monitoring:bulk")) ||
             liveRoleScope(db, accountId, ["library:read", ...scopes])?.kind !==
               "builtin" ||
             !db
@@ -1413,7 +1465,9 @@ export function createProductionOAuthReadGrantStore(
       }
       if (!admitted || signal.aborted) return null;
       const stamp = digest(
-        "native-monitoring-credential",
+        group
+          ? "native-monitoring-group-credential"
+          : "native-monitoring-credential",
         id,
         accountId,
         source,
@@ -1421,6 +1475,7 @@ export function createProductionOAuthReadGrantStore(
         admitted.created,
         admitted.session,
         admitted.mac,
+        ...(group ? [group.batchRef, group.planDigest, group.childId] : []),
       );
       const exactIdentity = (binding) =>
         !!binding &&
@@ -1470,6 +1525,7 @@ export function createProductionOAuthReadGrantStore(
           const scopes = readScopeSet(db, row);
           if (
             !scopes?.includes("monitoring:write") ||
+            (group && !scopes?.includes("monitoring:bulk")) ||
             liveRoleScope(db, accountId, ["library:read", ...scopes])?.kind !==
               "builtin" ||
             !db
@@ -1497,7 +1553,9 @@ export function createProductionOAuthReadGrantStore(
       // revocation, never a new write. The ledger must match this stored MAC
       // and the already reserved intent/claim; only check() authorizes dispatch.
       const attribution = (binding, intentId) =>
-        exactIdentity(binding) && nativeEpoch(intentId)
+        exactIdentity(binding) &&
+        nativeEpoch(intentId) &&
+        (!group || group.childId === intentId)
           ? Object.freeze({
               stamp,
               mac: digest(
@@ -1514,7 +1572,12 @@ export function createProductionOAuthReadGrantStore(
             })
           : null;
       const authority = Object.freeze({ kind: "production-native-monitoring" });
-      nativeMonitoringCredentials.set(authority, { stamp, check, attribution });
+      nativeMonitoringCredentials.set(authority, {
+        stamp,
+        check,
+        attribution,
+        group,
+      });
       return authority;
     },
     nativeAdditionAuthority(
@@ -1525,8 +1588,12 @@ export function createProductionOAuthReadGrantStore(
       operation,
       expiresAtSeconds,
       signal,
+      groupChild,
     ) {
+      const group =
+        groupChild === undefined ? null : captureNativeGroupChild(groupChild);
       if (
+        (groupChild !== undefined && (!group || !enableAdditionBulk)) ||
         !enableAdditionWrite ||
         closed ||
         !clientKind(clientId) ||
@@ -1557,6 +1624,7 @@ export function createProductionOAuthReadGrantStore(
           const scopes = readScopeSet(db, row);
           if (
             !scopes?.includes(additionScope(operation)) ||
+            (group && !scopes?.includes(additionBulkScope(operation))) ||
             liveRoleScope(db, accountId, ["library:read", ...scopes])?.kind !==
               "builtin" ||
             !db
@@ -1583,7 +1651,9 @@ export function createProductionOAuthReadGrantStore(
       }
       if (!admitted || signal.aborted) return null;
       const stamp = digest(
-        "native-addition-credential",
+        group
+          ? "native-addition-group-credential"
+          : "native-addition-credential",
         id,
         accountId,
         source,
@@ -1591,6 +1661,7 @@ export function createProductionOAuthReadGrantStore(
         admitted.created,
         admitted.session,
         admitted.mac,
+        ...(group ? [group.batchRef, group.planDigest, group.childId] : []),
       );
       const exactIdentity = (binding) =>
         !!binding &&
@@ -1640,6 +1711,7 @@ export function createProductionOAuthReadGrantStore(
           const scopes = readScopeSet(db, row);
           if (
             !scopes?.includes(additionScope(operation)) ||
+            (group && !scopes?.includes(additionBulkScope(operation))) ||
             liveRoleScope(db, accountId, ["library:read", ...scopes])?.kind !==
               "builtin" ||
             !db
@@ -1667,7 +1739,9 @@ export function createProductionOAuthReadGrantStore(
       // revocation, never a new write. The ledger must match this stored MAC
       // and the already reserved intent/claim; only check() authorizes dispatch.
       const attribution = (binding, intentId) =>
-        exactIdentity(binding) && nativeEpoch(intentId)
+        exactIdentity(binding) &&
+        nativeEpoch(intentId) &&
+        (!group || group.childId === intentId)
           ? Object.freeze({
               stamp,
               mac: digest(
@@ -1684,7 +1758,12 @@ export function createProductionOAuthReadGrantStore(
             })
           : null;
       const authority = Object.freeze({ kind: "production-native-addition" });
-      nativeAdditionCredentials.set(authority, { stamp, check, attribution });
+      nativeAdditionCredentials.set(authority, {
+        stamp,
+        check,
+        attribution,
+        group,
+      });
       return authority;
     },
     nativeCommandAuthority(

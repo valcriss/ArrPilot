@@ -75,6 +75,8 @@ const nativeMonitoringLoopback =
 const nativeMonitoringTls =
   nativeMonitoringLoopback ||
   process.env.ARRPILOT_PRODUCTION_MONITORING_WRITE_QUALIFICATION === "1";
+const nativeMonitoringGroupQualification =
+  process.env.ARRPILOT_PRODUCTION_MONITORING_GROUP_QUALIFICATION === "1";
 const nativeMonitoringQualification =
   nativeMonitoringTls ||
   process.env.ARRPILOT_PRODUCTION_MONITORING_CONSENT_QUALIFICATION === "1";
@@ -83,6 +85,8 @@ const nativeAdditionLoopback =
 const nativeAdditionTls =
   nativeAdditionLoopback ||
   process.env.ARRPILOT_PRODUCTION_ADDITION_WRITE_QUALIFICATION === "1";
+const nativeAdditionGroupQualification =
+  process.env.ARRPILOT_PRODUCTION_ADDITION_GROUP_QUALIFICATION === "1";
 const nativeAdditionQualification =
   nativeAdditionTls ||
   process.env.ARRPILOT_PRODUCTION_ADDITION_CONSENT_QUALIFICATION === "1";
@@ -161,7 +165,9 @@ const requestedScope = [
       ]),
   ...(preferenceWriteQualification ? ["preferences:write"] : []),
   ...(nativeMonitoringQualification ? ["monitoring:write"] : []),
+  ...(nativeMonitoringGroupQualification ? ["monitoring:bulk"] : []),
   ...(nativeAdditionQualification ? ["media:add"] : []),
+  ...(nativeAdditionGroupQualification ? ["media:bulk"] : []),
 ].join(" ");
 const advertisedScopes = [
   ...(targetedQualification ? ["downloads:write"] : []),
@@ -170,7 +176,9 @@ const advertisedScopes = [
   ...extraScopes,
   ...(preferenceWriteQualification ? ["preferences:write"] : []),
   ...(nativeMonitoringQualification ? ["monitoring:write"] : []),
+  ...(nativeMonitoringGroupQualification ? ["monitoring:bulk"] : []),
   ...(nativeAdditionQualification ? ["media:add", "series:add"] : []),
+  ...(nativeAdditionGroupQualification ? ["media:bulk", "series:bulk"] : []),
 ];
 
 test(
@@ -221,6 +229,7 @@ test(
     const nativeCommandWrites = [];
     let commandAt = 0;
     const addedMovies = new Map();
+    let secondMovieMonitored = true;
     let movieMonitored = true,
       loseMonitoringResponse = false;
     if (nativeHttp || nativeTls) {
@@ -289,11 +298,18 @@ test(
             Object.keys(command).sort(),
             ["monitored", "moveFiles", "movieIds"].sort(),
           );
-          assert.deepEqual(command.movieIds, [42]);
+          if (nativeMonitoringGroupQualification)
+            assert.ok(
+              command.movieIds.length === 1 &&
+                [42, 43].includes(command.movieIds[0]),
+            );
+          else assert.deepEqual(command.movieIds, [42]);
           assert.equal(command.moveFiles, false);
           assert.equal(typeof command.monitored, "boolean");
           nativeMonitorWrites.push(command.monitored);
-          movieMonitored = command.monitored;
+          if (command.movieIds[0] === 43)
+            secondMovieMonitored = command.monitored;
+          else movieMonitored = command.monitored;
           if (loseMonitoringResponse) {
             loseMonitoringResponse = false;
             req.socket.destroy();
@@ -301,7 +317,9 @@ test(
           }
           return res.end(
             JSON.stringify([
-              { id: 42, tmdbId: 12345, monitored: movieMonitored },
+              command.movieIds[0] === 43
+                ? { id: 43, tmdbId: 12348, monitored: secondMovieMonitored }
+                : { id: 42, tmdbId: 12345, monitored: movieMonitored },
             ]),
           );
         }
@@ -444,6 +462,27 @@ test(
           req.url === "/private/api/v3/tag"
         )
           return res.end(JSON.stringify([]));
+        if (
+          nativeMonitoringGroupQualification &&
+          req.url === "/private/api/v3/movie?tmdbId=12348"
+        )
+          return res.end(
+            JSON.stringify([
+              {
+                id: 43,
+                tmdbId: 12348,
+                title: "Second synthetic title",
+                year: 2025,
+                monitored: secondMovieMonitored,
+                qualityProfileId: 11,
+                minimumAvailability: "released",
+                path: "/fictional/movie2",
+                rootFolderPath: "/fictional",
+                tags: [],
+                hasFile: false,
+              },
+            ]),
+          );
         if (req.url === "/private/api/v3/movie?tmdbId=12345")
           return res.end(
             JSON.stringify([
@@ -1016,11 +1055,17 @@ test(
       ...(preferenceWriteQualification
         ? { ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE: "1" }
         : {}),
+      ...(nativeMonitoringGroupQualification
+        ? { ARRPILOT_PRODUCTION_MCP_MONITORING_BULK_WRITE: "1" }
+        : {}),
       ...(nativeMonitoringQualification
         ? {
             ARRPILOT_PRODUCTION_NATIVE_MONITORING: "1",
             ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE: "1",
           }
+        : {}),
+      ...(nativeAdditionGroupQualification
+        ? { ARRPILOT_PRODUCTION_MCP_ADDITION_BULK_WRITE: "1" }
         : {}),
       ...(nativeAdditionQualification
         ? {
@@ -1397,7 +1442,28 @@ test(
             "read_local_radarr_collections",
           ])
             assert.ok(tools.body.includes(name), name);
-          assert.doesNotMatch(tools.body, /"name":"execute_/);
+          if (
+            !nativeAdditionGroupQualification &&
+            !nativeMonitoringGroupQualification
+          )
+            assert.doesNotMatch(tools.body, /"name":"execute_/);
+          else if (nativeMonitoringGroupQualification)
+            assert.deepEqual(
+              [...tools.body.matchAll(/"name":"(execute_[^"]+)"/gu)]
+                .map((m) => m[1])
+                .sort(),
+              [
+                "execute_episode_monitoring_group",
+                "execute_movie_monitoring_group",
+              ],
+            );
+          else
+            assert.deepEqual(
+              [...tools.body.matchAll(/"name":"(execute_[^"]+)"/gu)].map(
+                (m) => m[1],
+              ),
+              ["execute_movie_addition_group"],
+            );
           assert.equal(
             tools.body.includes('"name":"launch_targeted_search"'),
             targetedQualification,
@@ -1406,7 +1472,7 @@ test(
             tools.body.includes('"name":"grab_exact_release"'),
             releaseGrabQualification,
           );
-          const finishGrant = async () => {
+          const finishGrant = async (afterRefresh) => {
             const grantsView = await send("/api/v1/session/oauth-grants");
             assert.equal(grantsView.status, 200, grantsView.body);
             const grants = JSON.parse(grantsView.body);
@@ -1451,6 +1517,7 @@ test(
               new Set(requestedScope.split(" ")),
             );
             assert.notEqual(rotated.refresh_token, access.refresh_token);
+            if (afterRefresh) await afterRefresh(rotated.access_token);
             const replay = await send("/token", {
               form: {
                 grant_type: "refresh_token",
@@ -1696,9 +1763,9 @@ test(
           ])
             assert.ok(!tools.body.includes(`"name":"${name}"`), name);
           if (nativeMonitoringTls) {
-            const call = async (name, args) => {
+            const call = async (name, args, token = access.access_token) => {
               const response = await send("/mcp", {
-                authorization: access.access_token,
+                authorization: token,
                 body: {
                   jsonrpc: "2.0",
                   id: 99,
@@ -1719,6 +1786,111 @@ test(
                 : JSON.parse(response.body);
             };
             const exact = { source, tmdbId: 12345, nativeMovieId: 42 };
+            if (nativeMonitoringGroupQualification) {
+              assert.ok(
+                tools.body.includes('"name":"review_movie_monitoring_group"'),
+              );
+              const plan = {
+                items: [
+                  { ...exact, monitored: false },
+                  {
+                    source,
+                    tmdbId: 12348,
+                    nativeMovieId: 43,
+                    monitored: false,
+                  },
+                ],
+              };
+              const review = (await call("review_movie_monitoring_group", plan))
+                .result?.structuredContent;
+              assert.equal(
+                review?.state,
+                "batch-review",
+                JSON.stringify(review),
+              );
+              assert.equal(review.confirmable, true);
+              assert.deepEqual(
+                review.entries.map((e) => e.outcome),
+                ["ready", "ready"],
+              );
+              assert.equal(nativeMonitorWrites.length, 0);
+              const proof = {
+                batchRef: review.batchRef,
+                planDigest: review.planDigest,
+              };
+              const noConfirmation = await call(
+                "execute_movie_monitoring_group",
+                proof,
+              );
+              assert.ok(noConfirmation.error || noConfirmation.result?.isError);
+              const wrong = await call("execute_movie_monitoring_group", {
+                ...proof,
+                planDigest: "0".repeat(64),
+                confirmedByUser: true,
+              });
+              assert.ok(
+                wrong.result?.structuredContent?.state === "not-submitted" ||
+                  wrong.result?.isError,
+              );
+              assert.equal(nativeMonitorWrites.length, 0);
+              const result = (
+                await call("execute_movie_monitoring_group", {
+                  ...proof,
+                  confirmedByUser: true,
+                })
+              ).result?.structuredContent;
+              assert.equal(
+                result?.state,
+                "batch-result",
+                JSON.stringify(result),
+              );
+              assert.deepEqual(
+                result.entries.map((e) => e.outcome),
+                ["change-observed", "change-observed"],
+              );
+              assert.deepEqual(nativeMonitorWrites, [false, false]);
+              await call("execute_movie_monitoring_group", {
+                ...proof,
+                confirmedByUser: true,
+              });
+              assert.equal(nativeMonitorWrites.length, 2);
+              const receipts = (
+                await call("get_movie_monitoring_group_receipts", {
+                  batchRef: review.batchRef,
+                  plan,
+                })
+              ).result?.structuredContent;
+              assert.equal(
+                receipts?.state,
+                "batch-receipts",
+                JSON.stringify(receipts),
+              );
+              assert.deepEqual(
+                receipts.entries.map((e) => e.state),
+                ["visible", "visible"],
+              );
+              const singleton = await call("get_movie_monitoring_receipt", {
+                source,
+                operationId: receipts.entries[0].operationId,
+              });
+              assert.ok(
+                singleton.result?.structuredContent?.state ===
+                  "not-submitted" || singleton.result?.isError,
+              );
+              assert.equal(nativeMonitorWrites.length, 2);
+              await finishGrant(async (token) => {
+                const refreshed = (
+                  await call(
+                    "get_movie_monitoring_group_receipts",
+                    { batchRef: review.batchRef, plan },
+                    token,
+                  )
+                ).result?.structuredContent;
+                assert.deepEqual(refreshed, receipts);
+              });
+              return;
+            }
+
             const inspect = await call("inspect_movie_monitoring", exact);
             assert.equal(
               inspect.result?.structuredContent?.monitored,
@@ -2146,9 +2318,9 @@ test(
             /"name":"(add_series|add_movies|review_movie_addition_batch|execute_movie_addition|execute_series_addition)"/,
           );
           if (nativeAdditionTls) {
-            const call = async (name, args) => {
+            const call = async (name, args, token = access.access_token) => {
               const response = await send("/mcp", {
-                authorization: access.access_token,
+                authorization: token,
                 body: {
                   jsonrpc: "2.0",
                   id: 199,
@@ -2176,6 +2348,111 @@ test(
               mode: "unmonitored",
             };
             const exact = { source, tmdbId: 12346, selection };
+            if (nativeAdditionGroupQualification) {
+              assert.ok(
+                tools.body.includes('"name":"review_movie_addition_group"'),
+              );
+              assert.ok(
+                !tools.body.includes('"name":"review_series_addition_group"'),
+              );
+              const plan = { items: [exact, { ...exact, tmdbId: 12347 }] };
+              const review = (await call("review_movie_addition_group", plan))
+                .result?.structuredContent;
+              assert.equal(
+                review?.state,
+                "batch-review",
+                JSON.stringify(review),
+              );
+              assert.equal(review.confirmable, true);
+              assert.deepEqual(
+                review.entries.map((e) => e.outcome),
+                ["ready", "ready"],
+              );
+              assert.equal(nativeAdditionWrites.length, 0);
+              const proof = {
+                batchRef: review.batchRef,
+                planDigest: review.planDigest,
+              };
+              const noConfirmation = await call(
+                "execute_movie_addition_group",
+                proof,
+              );
+              assert.ok(noConfirmation.error || noConfirmation.result?.isError);
+              const wrong = await call("execute_movie_addition_group", {
+                ...proof,
+                planDigest: "0".repeat(64),
+                confirmedByUser: true,
+              });
+              assert.ok(
+                wrong.result?.structuredContent?.state === "not-submitted" ||
+                  wrong.result?.isError,
+              );
+              assert.equal(nativeAdditionWrites.length, 0);
+              const result = (
+                await call("execute_movie_addition_group", {
+                  ...proof,
+                  confirmedByUser: true,
+                })
+              ).result?.structuredContent;
+              assert.equal(
+                result?.state,
+                "batch-result",
+                JSON.stringify(result),
+              );
+              assert.deepEqual(
+                result.entries.map((e) => e.outcome),
+                ["accepted", "outcome-unknown"],
+              );
+              assert.deepEqual(
+                nativeAdditionWrites.map((e) => e.tmdbId),
+                [12346, 12347],
+              );
+              await call("execute_movie_addition_group", {
+                ...proof,
+                confirmedByUser: true,
+              });
+              assert.equal(nativeAdditionWrites.length, 2);
+              const receipts = (
+                await call("get_movie_addition_group_receipts", {
+                  batchRef: review.batchRef,
+                  plan,
+                })
+              ).result?.structuredContent;
+              assert.equal(
+                receipts?.state,
+                "batch-receipts",
+                JSON.stringify(receipts),
+              );
+              assert.deepEqual(
+                receipts.entries.map((e) => e.state),
+                ["visible", "visible"],
+              );
+              assert.deepEqual(
+                receipts.entries.map((e) => e.receipt.state),
+                ["accepted", "outcome-unknown"],
+              );
+              const singleton = await call("get_movie_addition_receipt", {
+                source,
+                operationId: receipts.entries[0].operationId,
+              });
+              assert.ok(
+                singleton.result?.structuredContent?.state ===
+                  "not-submitted" || singleton.result?.isError,
+              );
+              assert.equal(nativeAdditionWrites.length, 2);
+              await finishGrant(async (token) => {
+                const refreshed = (
+                  await call(
+                    "get_movie_addition_group_receipts",
+                    { batchRef: review.batchRef, plan },
+                    token,
+                  )
+                ).result?.structuredContent;
+                assert.deepEqual(refreshed, receipts);
+              });
+              return;
+            }
+
             const before = nativeHits.length;
             const foreignReview = await call("review_movie_addition", {
               ...exact,

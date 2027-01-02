@@ -398,3 +398,68 @@ test("production targeted search and release grab require separate opt-ins and r
     false,
   );
 });
+
+test("bulk qualifiers require explicit separately enabled scope and its exact singleton prerequisite", () => {
+  const full = [
+    ...productionOAuthReadScopes,
+    "preferences:write",
+    "monitoring:write",
+    "media:add",
+    "series:add",
+    "downloads:write",
+    "release:grab",
+    "monitoring:bulk",
+    "media:bulk",
+    "series:bulk",
+  ];
+  const enabled = [true, true, true, true, true, true, true],
+    wire = full.join(" "),
+    old = full.slice(0, -3).join(" ");
+  assert.equal(wire.length, 299);
+  assert.equal(old.length, 260);
+  assert.deepEqual(parseProductionOAuthGrantScopes(wire, ...enabled), full);
+  assert.deepEqual(
+    parseProductionOAuthGrantScopes([...full].reverse().join(" "), ...enabled),
+    full,
+  );
+  assert.deepEqual(
+    parseProductionOAuthGrantScopes(old, ...enabled.slice(0, 5)),
+    full.slice(0, -3),
+  );
+  assert.equal(productionOAuthGrantScopeSubset(wire, old, ...enabled), false);
+  assert.equal(productionOAuthGrantScopeSubset(old, wire, ...enabled), true);
+  assert.equal(parseProductionOAuthReadScopes(wire), null);
+  for (let i = 0; i < enabled.length; i++) {
+    const flags = [...enabled];
+    flags[i] = false;
+    assert.equal(parseProductionOAuthGrantScopes(wire, ...flags), null);
+  }
+  for (const [bulk, singleton] of [
+    ["monitoring:bulk", "monitoring:write"],
+    ["media:bulk", "media:add"],
+    ["series:bulk", "series:add"],
+  ]) {
+    assert.equal(
+      parseProductionOAuthGrantScopes(
+        full.filter((s) => s !== singleton).join(" "),
+        ...enabled,
+      ),
+      null,
+    );
+    assert.equal(
+      parseProductionOAuthGrantScopes("library:read " + bulk, ...enabled),
+      null,
+    );
+    assert.equal(
+      parseProductionOAuthGrantScopes(wire + " " + bulk, ...enabled),
+      null,
+    );
+  }
+  assert.equal(
+    parseProductionOAuthGrantScopes(
+      wire.replace("media:bulk", "media:fake"),
+      ...enabled,
+    ),
+    null,
+  );
+});

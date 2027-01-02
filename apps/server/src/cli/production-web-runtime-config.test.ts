@@ -453,3 +453,53 @@ test("native MCP command scopes are separately opt-in and require the correspond
   ])
     expect(readProductionWebRuntimeConfig(candidate)).toBeNull();
 });
+
+test("production MCP groups are independent default-off extensions to admitted singleton capabilities", () => {
+  const withApproval = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/approval.json",
+    ARRPILOT_PRODUCTION_MCP: "1",
+    ARRPILOT_PRODUCTION_NATIVE_MONITORING: "1",
+    ARRPILOT_PRODUCTION_NATIVE_ADDITIONS: "1",
+    ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE: "1",
+    ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE: "1",
+  };
+  expect(readProductionWebRuntimeConfig(withApproval)).not.toHaveProperty(
+    "mcpMonitoringBulkEnabled",
+  );
+  expect(readProductionWebRuntimeConfig(withApproval)).not.toHaveProperty(
+    "mcpAdditionBulkEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...withApproval,
+      ARRPILOT_PRODUCTION_MCP_MONITORING_BULK_WRITE: "1",
+    }),
+  ).toHaveProperty("mcpMonitoringBulkEnabled", true);
+  expect(
+    readProductionWebRuntimeConfig({
+      ...withApproval,
+      ARRPILOT_PRODUCTION_MCP_ADDITION_BULK_WRITE: "1",
+    }),
+  ).toHaveProperty("mcpAdditionBulkEnabled", true);
+  expect(
+    readProductionWebRuntimeConfig({
+      ...withApproval,
+      ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE: "0",
+      ARRPILOT_PRODUCTION_MCP_MONITORING_BULK_WRITE: "1",
+    }),
+  ).toBeNull();
+  expect(
+    readProductionWebRuntimeConfig({
+      ...withApproval,
+      ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE: "0",
+      ARRPILOT_PRODUCTION_MCP_ADDITION_BULK_WRITE: "1",
+    }),
+  ).toBeNull();
+  expect(
+    readProductionWebRuntimeConfig({
+      ...withApproval,
+      ARRPILOT_PRODUCTION_MCP_ADDITION_BULK_WRITE: "yes",
+    }),
+  ).toBeNull();
+});

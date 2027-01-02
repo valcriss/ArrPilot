@@ -1002,7 +1002,7 @@ async function startNativeEpisodeBatchAdapter({
       p.data.episodeIds.length !== 1 ||
       p.data.episodeIds[0] !== expectedIds[writes.length] ||
       p.data.monitored !== true ||
-      writes.length >= 2
+      writes.length >= expectedIds.length
     ) {
       res.writeHead(403).end();
       return;
@@ -1079,7 +1079,7 @@ export async function assertNativeEpisodeMonitoringBatch({
     cert,
     apiKey,
     series,
-    expectedIds,
+    expectedIds: [...expectedIds, selected[0].id, selected[3].id],
   });
   const actor = "native-episode-batch-owner",
     token = randomBytes(32),
@@ -1302,6 +1302,180 @@ export async function assertNativeEpisodeMonitoringBatch({
     process.stdout.write(
       "Pinned Sonarr native monitoring group proof: real TLS exact episode PUT, unchanged selected episode excluded, lost native 202, untouched tail, durable receipts and GET-only recovery after reopening. No search or transfer.\n",
     );
+    const grants = await lease.openProductionOAuthReadGrants({
+      issuer: "https://arrpilot.example.com",
+      grantKey: createSecretKey(randomBytes(32)),
+      enableMonitoringWrite: true,
+      enableMonitoringBulk: true,
+    });
+    try {
+      const client = "arrpilot-manual-native-episode-group",
+        otherClient = "arrpilot-manual-native-episode-group-foreign";
+      const revision = await grants.monitoringConsentRevision(
+        actor,
+        sourceId,
+        token,
+      );
+      assert.ok(revision);
+      for (const [clientId, grantId] of [
+        [client, "episode-group"],
+        [otherClient, "episode-group-foreign"],
+      ])
+        assert.equal(
+          await grants.activate({
+            clientId,
+            grantId,
+            accountId: actor,
+            sessionDigest: token,
+            sources: [sourceId],
+            revisions: { [sourceId]: access.revision },
+            monitoringRevisions: { [sourceId]: revision },
+            scope: "library:read monitoring:write monitoring:bulk",
+          }),
+          true,
+        );
+      const signal = globalThis.AbortSignal.timeout(240000),
+        expiry = Math.floor(Date.now() / 1000) + 240;
+      const nativePrincipal = {
+        actor,
+        scope: "fixture-exact-native-group",
+        channel: "mcp",
+      };
+      const otherPrincipal = {
+        ...nativePrincipal,
+        scope: "fixture-other-native-group",
+      };
+      const makeAccess =
+        (clientId, grantId, principal) => async (source, work, child) => {
+          if (source !== sourceId) return null;
+          const credential = await grants.nativeMonitoringAuthority(
+            clientId,
+            grantId,
+            actor,
+            source,
+            "episode-monitoring",
+            expiry,
+            signal,
+            child,
+          );
+          if (!credential) return null;
+          return work({
+            ...principal,
+            productionAuthority: credential,
+            permission: {
+              signal,
+              stillSignedIn: async () =>
+                !!(await grants.read(clientId, grantId)),
+            },
+          });
+        };
+      const nativeAccess = makeAccess(client, "episode-group", nativePrincipal),
+        foreignAccess = makeAccess(
+          otherClient,
+          "episode-group-foreign",
+          otherPrincipal,
+        );
+      const nativePlan = {
+        items: [0, 3].map((i) => ({
+          source: sourceId,
+          ...series[i],
+          operation: "add-only",
+          includeSpecials: i === 3,
+          positions: [
+            {
+              seasonNumber: selected[i].seasonNumber,
+              episodeNumber: selected[i].episodeNumber,
+            },
+          ],
+        })),
+      };
+      const nativeReview = await batch.prepare(
+        nativePrincipal,
+        nativePlan,
+        nativeAccess,
+      );
+      assert.equal(nativeReview.state, "batch-review");
+      assert.deepEqual(
+        nativeReview.entries.map((e) => e.outcome),
+        ["ready", "ready"],
+      );
+      const exactProof = {
+        batchRef: nativeReview.batchRef,
+        planDigest: nativeReview.planDigest,
+      };
+      assert.deepEqual(
+        await batch.execute(otherPrincipal, exactProof, foreignAccess),
+        { state: "not-submitted" },
+      );
+      const nativeResult = await batch.execute(
+        nativePrincipal,
+        exactProof,
+        nativeAccess,
+      );
+      assert.equal(
+        nativeResult.state,
+        "batch-result",
+        JSON.stringify(nativeResult),
+      );
+      assert.deepEqual(
+        nativeResult.entries.map((e) => e.outcome),
+        ["change-observed", "change-observed"],
+      );
+      const receiptQuery = {
+        batchRef: nativeReview.batchRef,
+        plan: nativePlan,
+      };
+      const recovered = await createActiveEpisodeMonitoringBatch(
+        makeExecution(),
+      ).readReceipts(nativePrincipal, receiptQuery, nativeAccess);
+      assert.deepEqual(
+        recovered.entries.map((e) => e.state),
+        ["visible", "visible"],
+      );
+      const foreign = await batch.readReceipts(
+        otherPrincipal,
+        receiptQuery,
+        foreignAccess,
+      );
+      assert.deepEqual(
+        foreign.entries.map((e) => e.state),
+        ["not-visible", "not-visible"],
+      );
+      assert.deepEqual(
+        await batch.execute(nativePrincipal, exactProof, nativeAccess),
+        { state: "not-submitted" },
+      );
+      assert.deepEqual(
+        adapter.writes(),
+        [...expectedIds, selected[0].id, selected[3].id].map((id) => ({
+          id,
+          monitored: true,
+        })),
+      );
+      assert.equal(
+        await grants.revokeGrant(client, "episode-group", actor),
+        true,
+      );
+      const revoked = await batch.readReceipts(
+        nativePrincipal,
+        receiptQuery,
+        nativeAccess,
+      );
+      assert.deepEqual(
+        revoked.entries.map((e) => e.state),
+        ["not-visible", "not-visible"],
+      );
+      const ownerReceipt = await exec.readReceipt(cap, {
+        source: sourceId,
+        operationId: recovered.entries[0].operationId,
+      });
+      assert.equal(ownerReceipt.receipt.state, "change-observed");
+      process.stdout.write(
+        "Pinned Sonarr production group authority: exact singleton child PUTs, durable scoped receipts and foreign/revoked grant denial.\n",
+      );
+    } finally {
+      grants.close();
+    }
   } finally {
     token.fill(0);
     await lease?.release();

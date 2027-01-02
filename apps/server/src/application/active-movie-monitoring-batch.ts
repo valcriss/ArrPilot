@@ -1,3 +1,5 @@
+import type { ProductionNativeMonitoringCapability } from "./native-monitoring-credential.js";
+import type { NativeGroupChildBinding } from "@arrpilot/database";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
@@ -137,7 +139,10 @@ type Principal = Readonly<
 >;
 export type MovieMonitoringBatchAccess = <T>(
   source: string,
-  work: (cap: MovieMonitoringCapability) => Promise<T>,
+  work: (
+    cap: MovieMonitoringCapability | ProductionNativeMonitoringCapability,
+  ) => Promise<T>,
+  groupChild: NativeGroupChildBinding,
 ) => Promise<T | null>;
 type Execution = Pick<
   ReturnType<typeof createActiveMovieMonitoringExecution>,
@@ -263,34 +268,43 @@ export function createActiveMovieMonitoringBatch(
     item: Item,
     deadline: number,
     withCap: MovieMonitoringBatchAccess,
-    work: (cap: MovieMonitoringCapability) => Promise<T>,
+    groupChild: NativeGroupChildBinding,
+    work: (
+      cap: MovieMonitoringCapability | ProductionNativeMonitoringCapability,
+    ) => Promise<T>,
   ) {
     if (clock() >= deadline)
       return { invoked: false, failed: false, value: null };
     let invoked = false;
     try {
-      const value = await withCap(item.source, async (cap) => {
-        if (
-          !samePrincipal(principal, cap) ||
-          cap.permission.signal.aborted ||
-          clock() >= deadline
-        )
-          return null as T | null;
-        const signal = AbortSignal.any([
-          cap.permission.signal,
-          AbortSignal.timeout(Math.max(1, Math.floor(deadline - clock()))),
-        ]);
-        const stillSignedIn = async () =>
-          !signal.aborted &&
-          clock() < deadline &&
-          (await cap.permission.stillSignedIn());
-        if (!(await stillSignedIn())) return null as T | null;
-        invoked = true;
-        return work({
-          ...cap,
-          permission: { ...cap.permission, signal, stillSignedIn },
-        });
-      });
+      const value = await withCap(
+        item.source,
+        async (cap) => {
+          if (
+            !samePrincipal(principal, cap) ||
+            cap.permission.signal.aborted ||
+            clock() >= deadline
+          )
+            return null as T | null;
+          const signal = AbortSignal.any([
+            cap.permission.signal,
+            AbortSignal.timeout(Math.max(1, Math.floor(deadline - clock()))),
+          ]);
+          const stillSignedIn = async () =>
+            !signal.aborted &&
+            clock() < deadline &&
+            (await cap.permission.stillSignedIn());
+          if (!(await stillSignedIn())) return null as T | null;
+          invoked = true;
+          return "productionAuthority" in cap
+            ? work({ ...cap, permission: { signal, stillSignedIn } })
+            : work({
+                ...cap,
+                permission: { ...cap.permission, signal, stillSignedIn },
+              });
+        },
+        groupChild,
+      );
       return { invoked, failed: false, value };
     } catch {
       return { invoked, failed: true, value: null };
@@ -335,6 +349,7 @@ export function createActiveMovieMonitoringBatch(
           item,
           deadline,
           withCap,
+          { batchRef, planDigest, childId: ids[i]! },
           (cap) => execution.prepareBatchChild(cap, item, ids[i]!),
         );
         const checked = movieMonitoringReviewOutput.safeParse(
@@ -451,18 +466,37 @@ export function createActiveMovieMonitoringBatch(
           continue;
         }
         if (p.outcome === "already-configured") {
-          const r = await access(principal, item, deadline, withCap, (cap) =>
-            execution.observeBatchConfigured(cap, item),
+          const r = await access(
+            principal,
+            item,
+            deadline,
+            withCap,
+            {
+              batchRef: q.data.batchRef,
+              planDigest: q.data.planDigest,
+              childId: ids[i]!,
+            },
+            (cap) => execution.observeBatchConfigured(cap, item, ids[i]!),
           );
           out.outcome =
             r.invoked && r.value === true ? "already-configured" : "refused";
           continue;
         }
-        const r = await access(principal, item, deadline, withCap, (cap) =>
-          execution.executeBatchChild(cap, {
-            source: item.source,
-            proof: ids[i]!,
-          }),
+        const r = await access(
+          principal,
+          item,
+          deadline,
+          withCap,
+          {
+            batchRef: q.data.batchRef,
+            planDigest: q.data.planDigest,
+            childId: ids[i]!,
+          },
+          (cap) =>
+            execution.executeBatchChild(cap, {
+              source: item.source,
+              proof: ids[i]!,
+            }),
         );
         if (!r.invoked) {
           out.outcome = r.failed ? "error-before-dispatch" : "refused";
@@ -553,11 +587,25 @@ export function createActiveMovieMonitoringBatch(
         const rows = [];
         for (const [i, item] of plan.items.entries()) {
           const base = { ...pickIdentity(item), operationId: ids[i]! };
-          const r = await access(principal, item, deadline, withCap, (cap) =>
-            execution.readReceipt(cap, {
-              source: item.source,
-              operationId: ids[i]!,
-            }),
+          const r = await access(
+            principal,
+            item,
+            deadline,
+            withCap,
+            {
+              batchRef,
+              planDigest: movieMonitoringBatchDigest(plan)!,
+              childId: ids[i]!,
+            },
+            (cap) =>
+              execution.readReceipt(
+                cap,
+                {
+                  source: item.source,
+                  operationId: ids[i]!,
+                },
+                ids[i]!,
+              ),
           );
           const result = movieMonitoringReceiptOutput.safeParse(
             r.invoked ? r.value : null,

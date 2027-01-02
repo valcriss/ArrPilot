@@ -272,8 +272,9 @@ export function createActiveMovieAdditionExecution(
       >;
       token: NativeAdditionCredential;
     }) => Promise<T>,
+    childId?: string,
   ): Promise<T | typeof denied> {
-    const credential = nativeAdditionCredential(cap);
+    const credential = nativeAdditionCredential(cap, childId);
     if (
       !cap.actor ||
       !cap.scope ||
@@ -452,12 +453,11 @@ export function createActiveMovieAdditionExecution(
     sweep();
     if (
       childId !== undefined &&
-      (batchPrepared.has(childId) ||
-        !(nativeAdditionCredential(cap) instanceof Uint8Array))
+      (batchPrepared.has(childId) || !nativeAdditionCredential(cap, childId))
     )
       return denied;
     const proofStamp = nativeAdditionCredentialStamp(
-      nativeAdditionCredential(cap),
+      nativeAdditionCredential(cap, childId),
     );
     if (!proofStamp) return denied;
     const { source, tmdbId, selection } = request.data;
@@ -536,6 +536,7 @@ export function createActiveMovieAdditionExecution(
           authorization: "confirmation-required" as const,
         };
       },
+      childId,
     );
   }
   async function prepare(cap: AnyMovieAdditionCapability, raw: unknown) {
@@ -557,9 +558,9 @@ export function createActiveMovieAdditionExecution(
     const q = movieAdditionConfirmQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
-    const credential = nativeAdditionCredential(cap);
-    if (!credential || (batch && !(credential instanceof Uint8Array)))
-      return denied;
+    const childId = batch ? q.data.proof : undefined;
+    const credential = nativeAdditionCredential(cap, childId);
+    if (!credential) return denied;
     const proofStamp = nativeAdditionCredentialStamp(credential);
     const map = batch ? batchPrepared : prepared;
     const proof = map.get(q.data.proof);
@@ -600,13 +601,20 @@ export function createActiveMovieAdditionExecution(
         );
         return coordinator(cap.actor, token, proof.intent);
       },
+      childId,
     );
   }
   async function observeBatchExisting(
     cap: AnyMovieAdditionCapability,
     raw: unknown,
+    childId?: string,
   ) {
-    if (!(nativeAdditionCredential(cap) instanceof Uint8Array)) return null;
+    const credential = nativeAdditionCredential(cap, childId);
+    if (
+      !credential ||
+      (childId === undefined && !(credential instanceof Uint8Array))
+    )
+      return null;
     const query = movieAdditionPrepareQuery.safeParse(raw);
     if (!query.success) return null;
     const result = await withLive(
@@ -618,6 +626,7 @@ export function createActiveMovieAdditionExecution(
           ? current.nativeMovieId
           : null;
       },
+      childId,
     );
     return typeof result === "number" ? result : null;
   }
@@ -628,11 +637,16 @@ export function createActiveMovieAdditionExecution(
   function discardBatchChildren(ids: readonly string[]) {
     for (const id of ids) batchPrepared.delete(id);
   }
-  async function readReceipt(cap: AnyMovieAdditionCapability, raw: unknown) {
+  async function readReceipt(
+    cap: AnyMovieAdditionCapability,
+    raw: unknown,
+    childId?: string,
+  ) {
     const q = movieAdditionReceiptQuery.safeParse(raw);
-    const credential = nativeAdditionCredential(cap);
+    const credential = nativeAdditionCredential(cap, childId);
     if (
       !q.success ||
+      (childId !== undefined && childId !== q.data.operationId) ||
       !cap.actor ||
       !cap.scope ||
       !credential ||

@@ -13,7 +13,8 @@ SHA = re.compile(r"[a-f0-9]{40}", re.ASCII)
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", re.ASCII)
 REQUIRED = frozenset({
     "Foundation quality", "Foundation OAuth fixture", "Dependency audit",
-    "Chromium smoke", "Performance and accessibility evidence",
+    "Chromium smoke (chromium)", "Chromium smoke (chromium-mobile)",
+    "Performance and accessibility evidence",
     "Windows private Desktop preflight contract",
     "Local Docker smoke (amd64)", "Local Docker smoke (arm64)",
     "Recovery fixture (AMD64 producer)", "Recovery fixture (ARM64 receiver)",

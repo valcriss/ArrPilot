@@ -198,6 +198,8 @@ export function createProductionOAuthInteraction({
   enableAdditionWrite = false,
   enableTargetedSearchWrite = false,
   enableReleaseGrabWrite = false,
+  enableMonitoringBulk = false,
+  enableAdditionBulk = false,
   now = Date.now,
 }: Readonly<{
   provider: Provider;
@@ -218,6 +220,8 @@ export function createProductionOAuthInteraction({
   enableAdditionWrite?: boolean;
   enableTargetedSearchWrite?: boolean;
   enableReleaseGrabWrite?: boolean;
+  enableMonitoringBulk?: boolean;
+  enableAdditionBulk?: boolean;
   now?: () => number;
 }>) {
   if (
@@ -319,6 +323,8 @@ export function createProductionOAuthInteraction({
       enableAdditionWrite,
       enableTargetedSearchWrite,
       enableReleaseGrabWrite,
+      enableMonitoringBulk,
+      enableAdditionBulk,
     );
     const scope = requestedScopes?.join(" ");
     const commands: NativeCommandOperation[] = [
@@ -453,7 +459,15 @@ export function createProductionOAuthInteraction({
               : writing
                 ? "Choisissez au plus deux sources HTTPS. Vous autorisez ce client à lire et à modifier vos préférences locales d’un titre ou épisode précis après votre confirmation explicite. Vous pouvez révoquer cet accès. Aucune clé API ni commande d’écriture Arr ne sera transmise."
                 : "Choisissez au plus deux sources. Aucune clé API ni action d’écriture ne sera transmise.";
-        const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Autoriser un client · ArrPilot</title><h1>Autoriser un client MCP</h1><p>${escape(clientName)} (${escape(client)}). Autorisations demandées (${addition || monitoring || commands.length ? "lecture et écritures natives explicitement limitées" : writing ? "lecture et écriture locale limitée" : "lecture seule"}) :</p><ul>${scopeRows}</ul><p>${explanation}</p><form method="post" action="${localPrivateInteractionPath + uid}"><input type="hidden" name="csrf" value="${csrf}">${rows || "<p>Aucune source approuvée disponible.</p>"}<button name="decision" value="approve">Autoriser</button> <button name="decision" value="deny">Refuser</button></form></html>`;
+        const groupExplanation = requestedScopes.some(
+          (value) =>
+            value === "monitoring:bulk" ||
+            value === "media:bulk" ||
+            value === "series:bulk",
+        )
+          ? " Les groupes autorisés nécessitent une confirmation explicite du plan exact et chaque élément est contrôlé séparément. Un résultat ambigu arrête la suite ; aucun élément n’est relancé automatiquement."
+          : "";
+        const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Autoriser un client · ArrPilot</title><h1>Autoriser un client MCP</h1><p>${escape(clientName)} (${escape(client)}). Autorisations demandées (${addition || monitoring || commands.length ? "lecture et écritures natives explicitement limitées" : writing ? "lecture et écriture locale limitée" : "lecture seule"}) :</p><ul>${scopeRows}</ul><p>${explanation}${groupExplanation}</p><form method="post" action="${localPrivateInteractionPath + uid}"><input type="hidden" name="csrf" value="${csrf}">${rows || "<p>Aucune source approuvée disponible.</p>"}<button name="decision" value="approve">Autoriser</button> <button name="decision" value="deny">Refuser</button></form></html>`;
         response
           .writeHead(200, {
             ...headers,

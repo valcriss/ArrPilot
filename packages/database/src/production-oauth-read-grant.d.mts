@@ -11,6 +11,8 @@ export type ProductionOAuthReadGrantOptions = Readonly<{
   enableAdditionWrite?: boolean;
   enableTargetedSearchWrite?: boolean;
   enableReleaseGrabWrite?: boolean;
+  enableMonitoringBulk?: boolean;
+  enableAdditionBulk?: boolean;
 }>;
 export type ProductionReadGrant = Readonly<{
   id: string;
@@ -25,6 +27,9 @@ export type ProductionReadGrant = Readonly<{
     | "series:add"
     | "downloads:write"
     | "release:grab"
+    | "monitoring:bulk"
+    | "media:bulk"
+    | "series:bulk"
   )[];
   sources: readonly string[];
   expiresAtMs: number;
@@ -49,6 +54,9 @@ export type ProductionReadGrantList = Readonly<{
       | "series:add"
       | "downloads:write"
       | "release:grab"
+      | "monitoring:bulk"
+      | "media:bulk"
+      | "series:bulk"
     )[];
     createdAtMs: number;
     refreshedAtMs: number;
@@ -64,6 +72,11 @@ export type ProductionPreferenceWriteAuthority = (
   revision: string,
   now: number,
 ) => boolean;
+export type NativeGroupChildBinding = Readonly<{
+  batchRef: string;
+  planDigest: string;
+  childId: string;
+}>;
 export type NativeMonitoringOperation =
   "movie-monitoring" | "episode-monitoring";
 export type NativeMonitoringExactBinding = Readonly<{
@@ -80,6 +93,12 @@ export type ProductionNativeMonitoringAuthority = Readonly<{
   [nativeMonitoringAuthorityMarker]: true;
 }>;
 export function isProductionNativeMonitoringAuthority(
+  value: unknown,
+): value is ProductionNativeMonitoringAuthority;
+export function productionNativeMonitoringGroupBinding(
+  value: unknown,
+): NativeGroupChildBinding | null;
+export function isProductionNativeMonitoringGroupAuthority(
   value: unknown,
 ): value is ProductionNativeMonitoringAuthority;
 export function productionNativeMonitoringStamp(value: unknown): string | null;
@@ -109,6 +128,12 @@ export type ProductionNativeAdditionAuthority = Readonly<{
   [nativeAdditionAuthorityMarker]: true;
 }>;
 export function isProductionNativeAdditionAuthority(
+  value: unknown,
+): value is ProductionNativeAdditionAuthority;
+export function productionNativeAdditionGroupBinding(
+  value: unknown,
+): NativeGroupChildBinding | null;
+export function isProductionNativeAdditionGroupAuthority(
   value: unknown,
 ): value is ProductionNativeAdditionAuthority;
 export function productionNativeAdditionStamp(value: unknown): string | null;
@@ -169,6 +194,7 @@ export interface ProductionOAuthReadGrantStore {
     operation: NativeMonitoringOperation,
     expiresAtSeconds: number,
     signal: AbortSignal,
+    groupChild?: NativeGroupChildBinding,
   ): ProductionNativeMonitoringAuthority | null;
   additionConsentRevision(
     actor: string,
@@ -184,6 +210,7 @@ export interface ProductionOAuthReadGrantStore {
     operation: NativeAdditionOperation,
     expiresAtSeconds: number,
     signal: AbortSignal,
+    groupChild?: NativeGroupChildBinding,
   ): ProductionNativeAdditionAuthority | null;
   commandConsentRevision(
     actor: string,

@@ -1,3 +1,7 @@
+import {
+  productionGroupScopes,
+  productionGroupTools,
+} from "../application/production-native-group-contract.js";
 import { createTrustedProxyTransportPolicy } from "./web-auth-origin.js";
 import { Buffer } from "node:buffer";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -166,6 +170,20 @@ export async function serveLocalMcpResource(
           const message = JSON.parse(Buffer.from(payload).toString("utf8"));
           if (message?.method !== "tools/call") return;
           const name = message.params?.name;
+          if (typeof transport === "object") {
+            const group = productionGroupTools.find((d) => d.name === name);
+            if (
+              group &&
+              group.action !== "cancel" &&
+              productionGroupScopes(group.operation).every((scope) =>
+                auth.scopes.includes(scope),
+              )
+            ) {
+              response.setTimeout(75000);
+              return;
+            }
+          }
+
           if (productionMovieAdd || productionSeriesAdd) {
             if (
               (productionMovieAdd && name === "add_movie") ||

@@ -32,6 +32,11 @@ const mock = vi.hoisted(() => ({
   nativeAdditionStamp: vi.fn(),
   nativeCommandStamp: vi.fn(),
   nativeCommandService: vi.fn(),
+  nativeMonitoringStamp: vi.fn(),
+  movieMonitoringBatch: vi.fn(),
+  episodeMonitoringBatch: vi.fn(),
+  movieAdditionBatch: vi.fn(),
+  seriesAdditionBatch: vi.fn(),
 }));
 vi.mock("../http/web-auth-origin.js", () => ({
   createTrustedProxyTransportPolicy: () => mock.transport,
@@ -104,9 +109,26 @@ vi.mock("./active-series-addition-execution.js", async (original) => ({
 vi.mock("./production-native-command-service.js", () => ({
   createProductionNativeCommandService: mock.nativeCommandService,
 }));
+vi.mock("./active-movie-monitoring-batch.js", async (original) => ({
+  ...(await original<typeof import("./active-movie-monitoring-batch.js")>()),
+  createActiveMovieMonitoringBatch: mock.movieMonitoringBatch,
+}));
+vi.mock("./active-episode-monitoring-batch.js", async (original) => ({
+  ...(await original<typeof import("./active-episode-monitoring-batch.js")>()),
+  createActiveEpisodeMonitoringBatch: mock.episodeMonitoringBatch,
+}));
+vi.mock("./active-movie-addition-batch.js", async (original) => ({
+  ...(await original<typeof import("./active-movie-addition-batch.js")>()),
+  createActiveMovieAdditionBatch: mock.movieAdditionBatch,
+}));
+vi.mock("./active-series-addition-batch.js", async (original) => ({
+  ...(await original<typeof import("./active-series-addition-batch.js")>()),
+  createActiveSeriesAdditionBatch: mock.seriesAdditionBatch,
+}));
 vi.mock("@arrpilot/database", async (original) => ({
   ...(await original<typeof import("@arrpilot/database")>()),
   productionNativeAdditionStamp: mock.nativeAdditionStamp,
+  productionNativeMonitoringStamp: mock.nativeMonitoringStamp,
   productionNativeCommandStamp: mock.nativeCommandStamp,
 }));
 const origin = "https://arrpilot.example.com",
@@ -115,6 +137,7 @@ async function exerciseProductionOAuth(
   enablePreferenceWrite: boolean,
   enableAdditionWrite = false,
   enableCommands = false,
+  enableGroups = false,
 ) {
   vi.clearAllMocks();
   const key = createSecretKey(Buffer.alloc(32, 8));
@@ -127,6 +150,8 @@ async function exerciseProductionOAuth(
       preferenceWriteAuthority: vi.fn(),
       preferenceWriteAllowed: vi.fn(async () => true),
       nativeAdditionAuthority: vi.fn(),
+      nativeMonitoringAuthority: vi.fn(),
+      monitoringConsentRevision: vi.fn(),
       additionConsentRevision: vi.fn(),
       nativeCommandAuthority: vi.fn(),
       commandConsentRevision: vi.fn(),
@@ -258,11 +283,60 @@ async function exerciseProductionOAuth(
   );
   mock.nativeCommandService.mockReturnValue(commandRun);
   mock.nativeCommandStamp.mockImplementation((a) => a?.stamp ?? null);
+  const child = {
+    batchRef: "aaaaaaaa-bbbb-4ccc-8ddd-000000000001",
+    planDigest: "a".repeat(64),
+    childId: "aaaaaaaa-bbbb-4ccc-8ddd-000000000002",
+  };
+  const groupSource = "arr-11111111-1111-4111-8111-111111111111";
+  type GroupCap = {
+    actor: string;
+    scope: string;
+    channel: string;
+    productionAuthority: unknown;
+    permission: { stillSignedIn: () => Promise<boolean> };
+  };
+  type GroupAccess = (
+    source: string,
+    work: (cap: GroupCap) => Promise<unknown>,
+    groupChild: typeof child,
+  ) => Promise<unknown>;
+  const observed = vi.fn(async (cap: GroupCap) => ({
+    actor: cap.actor,
+    scope: cap.scope,
+    channel: cap.channel,
+    authorized: await cap.permission.stillSignedIn(),
+  }));
+  const childCall = async (
+    _principal: unknown,
+    _input: unknown,
+    access: GroupAccess,
+  ) => access(groupSource, observed, child);
+  const batch = {
+    prepare: vi.fn(childCall),
+    execute: vi.fn(childCall),
+    readReceipts: vi.fn(childCall),
+    cancel: vi.fn(() => ({
+      state: "batch-cancelled",
+      batchRef: child.batchRef,
+    })),
+  };
+  for (const constructor of [
+    mock.movieMonitoringBatch,
+    mock.episodeMonitoringBatch,
+    mock.movieAdditionBatch,
+    mock.seriesAdditionBatch,
+  ])
+    constructor.mockReturnValue(batch);
+  mock.nativeMonitoringStamp.mockImplementation((a) => a?.stamp ?? null);
   const options = {
     enableTargetedSearchWrite: enableCommands,
     enableReleaseGrabWrite: enableCommands,
     enablePreferenceWrite,
     enableAdditionWrite,
+    enableMonitoringWrite: enableGroups,
+    enableMonitoringBulk: enableGroups,
+    enableAdditionBulk: enableGroups,
     admission: {
       origin,
       proxyAddresses: ["127.0.0.1"],
@@ -320,6 +394,248 @@ async function exerciseProductionOAuth(
       scopes: ["library:read"],
       extra: { accountId: "owner", consentId: "grant" },
     };
+    if (enableGroups) {
+      const group = surface.productionNativeGroup;
+      expect(group).toMatchObject({
+        monitoring: true,
+        addition: true,
+        run: expect.any(Function),
+      });
+      const permit = AbortSignal.timeout(10000),
+        aborted = new AbortController();
+      aborted.abort();
+      const approval = {
+        baseUrl: "https://fixture.invalid/",
+        keySha256: "a".repeat(64),
+        address: "192.168.10.2",
+      };
+      const movieSelection = {
+        profileId: 2,
+        folderId: 3,
+        tagIds: [],
+        minimumAvailability: "released",
+        mode: "unmonitored",
+      };
+      const seriesSelection = {
+        profileId: 2,
+        folderId: 3,
+        tagIds: [],
+        seriesType: "standard",
+        seasonFolder: true,
+        mode: "unmonitored",
+        seasonSelection: { kind: "none" },
+        includeSpecials: false,
+        futureSeasons: false,
+      };
+      const plans = [
+        [
+          "movie-monitoring",
+          ["library:read", "monitoring:write", "monitoring:bulk"],
+          {
+            items: [1, 2].map((n) => ({
+              source: groupSource,
+              tmdbId: n,
+              nativeMovieId: n,
+              monitored: true,
+            })),
+          },
+        ],
+        [
+          "episode-monitoring",
+          ["library:read", "monitoring:write", "monitoring:bulk"],
+          {
+            items: [1, 2].map((n) => ({
+              source: groupSource,
+              tvdbId: n,
+              seriesId: n,
+              operation: "add-only",
+              includeSpecials: false,
+              positions: [{ seasonNumber: 1, episodeNumber: 1 }],
+            })),
+          },
+        ],
+        [
+          "movie-addition",
+          ["library:read", "media:search", "media:add", "media:bulk"],
+          {
+            items: [1, 2].map((n) => ({
+              source: groupSource,
+              tmdbId: n,
+              selection: movieSelection,
+            })),
+          },
+        ],
+        [
+          "series-addition",
+          ["library:read", "media:search", "series:add", "series:bulk"],
+          {
+            items: [1, 2].map((n) => ({
+              source: groupSource,
+              tvdbId: n,
+              selection: seriesSelection,
+            })),
+          },
+        ],
+      ] as const;
+      const full = (scopes: readonly string[]) => ({
+        ...actor,
+        scopes: [...scopes],
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+      });
+      const grantFor = (auth: ReturnType<typeof full>) => ({
+        accountId: "owner",
+        id: "grant",
+        clientId: actor.clientId,
+        sources: [groupSource],
+        scope: "library:read",
+        additionalScopes: auth.scopes.slice(1),
+      });
+      const authority = { stamp: "exact-group" };
+      consent.nativeAdditionAuthority.mockResolvedValue(authority);
+      consent.nativeMonitoringAuthority.mockResolvedValue(authority);
+      pin.mockReturnValue(approval);
+      let priorScope: string | undefined;
+      for (const [operation, scopes, plan] of plans) {
+        const auth = full(scopes);
+        readToken.mockResolvedValue(auth);
+        consent.read.mockResolvedValue(grantFor(auth));
+        const result = await group.run(
+          auth,
+          operation,
+          "prepare",
+          plan,
+          permit,
+        );
+        expect(result).toMatchObject({
+          actor: "owner",
+          channel: "mcp",
+          authorized: true,
+        });
+        expect(result.scope).toMatch(/^[a-f0-9]{64}$/u);
+        expect(result.scope).not.toEqual(priorScope);
+        priorScope = result.scope;
+        expect(
+          await group.run(
+            auth,
+            operation,
+            "execute",
+            { batchRef: child.batchRef, planDigest: child.planDigest },
+            permit,
+          ),
+        ).toBeNull();
+        expect(
+          await group.run(
+            auth,
+            operation,
+            "execute",
+            {
+              batchRef: child.batchRef,
+              planDigest: child.planDigest,
+              confirmedByUser: true,
+            },
+            permit,
+          ),
+        ).toEqual(result);
+        expect(
+          await group.run(
+            auth,
+            operation,
+            "receipt",
+            { batchRef: child.batchRef, plan },
+            permit,
+          ),
+        ).toEqual(result);
+        expect(
+          await group.run(
+            auth,
+            operation,
+            "cancel",
+            { batchRef: child.batchRef, planDigest: child.planDigest },
+            permit,
+          ),
+        ).toMatchObject({ state: "batch-cancelled" });
+        expect(
+          await group.run(auth, operation, "prepare", plan, aborted.signal),
+        ).toBeNull();
+        expect(
+          await group.run(
+            { ...auth, extra: { ...auth.extra, customRole: {} } },
+            operation,
+            "prepare",
+            plan,
+            permit,
+          ),
+        ).toBeNull();
+        expect(
+          await group.run(
+            { ...auth, scopes: scopes.slice(0, -1) },
+            operation,
+            "prepare",
+            plan,
+            permit,
+          ),
+        ).toBeNull();
+        readToken.mockResolvedValue({ ...auth, clientId: "wrong" });
+        expect(
+          await group.run(auth, operation, "prepare", plan, permit),
+        ).toBeNull();
+        readToken.mockResolvedValue(auth);
+        consent.read.mockResolvedValue({
+          ...grantFor(auth),
+          additionalScopes: scopes.slice(1, -1),
+        });
+        expect(
+          await group.run(auth, operation, "prepare", plan, permit),
+        ).toBeNull();
+        consent.read.mockResolvedValue(grantFor(auth));
+        pin.mockReturnValue({ ...approval, allowPlainHttp: true });
+        expect(
+          await group.run(auth, operation, "prepare", plan, permit),
+        ).toBeNull();
+        pin.mockReturnValue(approval);
+        const sourceAuthority = operation.endsWith("monitoring")
+          ? consent.nativeMonitoringAuthority
+          : consent.nativeAdditionAuthority;
+        sourceAuthority.mockResolvedValueOnce(null);
+        expect(
+          await group.run(auth, operation, "prepare", plan, permit),
+        ).toBeNull();
+        sourceAuthority
+          .mockResolvedValueOnce(authority)
+          .mockResolvedValueOnce({ stamp: "different" });
+        // An authorization change during the child causes the final result to be withheld.
+        const changed = await group.run(
+          auth,
+          operation,
+          "prepare",
+          plan,
+          permit,
+        );
+        expect(changed === null || changed.authorized === false).toBe(true);
+        sourceAuthority.mockResolvedValue(authority);
+      }
+      expect(consent.nativeMonitoringAuthority).toHaveBeenCalledWith(
+        actor.clientId,
+        "grant",
+        "owner",
+        groupSource,
+        "movie-monitoring",
+        expect.any(Number),
+        permit,
+        child,
+      );
+      expect(consent.nativeAdditionAuthority).toHaveBeenCalledWith(
+        actor.clientId,
+        "grant",
+        "owner",
+        groupSource,
+        "series-addition",
+        expect.any(Number),
+        permit,
+        child,
+      );
+      return;
+    }
     const expanded = {
       ...actor,
       scopes: [
@@ -1306,3 +1622,6 @@ test("native addition gate preserves exact approved scopes, source, grant, token
 
 test("native command gates preserve independent scopes, pinned source, original token and consent", () =>
   exerciseProductionOAuth(false, false, true));
+
+test("production native groups revalidate exact OAuth family, token, grant, source and per-child authority", () =>
+  exerciseProductionOAuth(false, true, false, true));

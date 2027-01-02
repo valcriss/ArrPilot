@@ -22,6 +22,8 @@ const supported = new Set([
   "ARRPILOT_PRODUCTION_MCP",
   "ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE",
   "ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE",
+  "ARRPILOT_PRODUCTION_MCP_MONITORING_BULK_WRITE",
+  "ARRPILOT_PRODUCTION_MCP_ADDITION_BULK_WRITE",
   "ARRPILOT_PRODUCTION_MCP_ADDITION_WRITE",
   "ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE",
   "ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE",
@@ -64,6 +66,8 @@ export function readProductionWebRuntimeConfig(env: Env) {
     env.ARRPILOT_PRODUCTION_MCP_TARGETED_SEARCH_WRITE;
   const mcpReleaseGrabWrite = env.ARRPILOT_PRODUCTION_MCP_RELEASE_GRAB_WRITE;
   const mcpMonitoringWrite = env.ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE;
+  const mcpMonitoringBulk = env.ARRPILOT_PRODUCTION_MCP_MONITORING_BULK_WRITE;
+  const mcpAdditionBulk = env.ARRPILOT_PRODUCTION_MCP_ADDITION_BULK_WRITE;
   const observations = env.ARRPILOT_PRODUCTION_OBSERVATIONS;
   const nativeAdditions = env.ARRPILOT_PRODUCTION_NATIVE_ADDITIONS;
   const nativeMonitoring = env.ARRPILOT_PRODUCTION_NATIVE_MONITORING;
@@ -100,6 +104,14 @@ export function readProductionWebRuntimeConfig(env: Env) {
       mcpMonitoringWrite !== "1") ||
     (mcpMonitoringWrite === "1" &&
       (mcp !== "1" || nativeMonitoring !== "1" || !approvalPath)) ||
+    (mcpMonitoringBulk !== undefined &&
+      mcpMonitoringBulk !== "0" &&
+      mcpMonitoringBulk !== "1") ||
+    (mcpMonitoringBulk === "1" && mcpMonitoringWrite !== "1") ||
+    (mcpAdditionBulk !== undefined &&
+      mcpAdditionBulk !== "0" &&
+      mcpAdditionBulk !== "1") ||
+    (mcpAdditionBulk === "1" && mcpAdditionWrite !== "1") ||
     (observations !== undefined &&
       observations !== "0" &&
       observations !== "1") ||
@@ -202,6 +214,12 @@ export function readProductionWebRuntimeConfig(env: Env) {
       : {}),
     ...(mcpMonitoringWrite === "1"
       ? { mcpMonitoringWriteEnabled: true as const }
+      : {}),
+    ...(mcpMonitoringBulk === "1"
+      ? { mcpMonitoringBulkEnabled: true as const }
+      : {}),
+    ...(mcpAdditionBulk === "1"
+      ? { mcpAdditionBulkEnabled: true as const }
       : {}),
     ...(observations === "1" ? { observationsEnabled: true as const } : {}),
     ...(nativeAdditions === "1"
