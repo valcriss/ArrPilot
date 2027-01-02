@@ -544,3 +544,71 @@ test("bounded parent groups isolate principals and source removal discards child
     ),
   ).toBe(true);
 });
+
+test("bounded group child retains exact custom role proof inside deadline; wrong source-bound principal cannot confirm", async () => {
+  const f = fixture();
+  const customRead = {
+    sessionDigest: f.cap.sessionDigest,
+    roleKey: "custom:monitor",
+    roleRevision: 2,
+    assignmentRevision: 3,
+    permissions: ["library:read", "movie:monitor"] as const,
+  };
+  const sourcePrincipal = {
+    ...principal,
+    scope: JSON.stringify([principal.scope, source, "movie-monitoring-group"]),
+  };
+  const selected = {
+    items: plan.items.filter((i) => i.source === source).slice(0, 2),
+  };
+  const access: MovieMonitoringBatchAccess = async (id, work) =>
+    id === source
+      ? work({
+          ...f.cap,
+          ...sourcePrincipal,
+          permission: { ...f.cap.permission, customRead },
+        })
+      : null;
+  const r = await f.batch.prepare(sourcePrincipal, selected, access);
+  if (r.state !== "batch-review") throw Error("review required");
+  expect(r.confirmable).toBe(true);
+  for (const [cap] of f.prepareBatchChild.mock.calls)
+    expect(cap.permission.customRead).toBe(customRead);
+  const ref = { batchRef: r.batchRef, planDigest: r.planDigest };
+  expect(
+    await f.batch.execute(
+      {
+        ...sourcePrincipal,
+        scope: JSON.stringify([
+          principal.scope,
+          other,
+          "movie-monitoring-group",
+        ]),
+      },
+      ref,
+      access,
+    ),
+  ).toEqual({ state: "not-submitted" });
+  expect(f.executeBatchChild).not.toHaveBeenCalled();
+  f.executeBatchChild.mockImplementation(async (cap, raw) => {
+    expect(cap.permission.customRead).toBe(customRead);
+    const q = raw as { proof: string };
+    const idx = selected.items.findIndex(
+      (_, n) =>
+        movieMonitoringBatchChildId(ref.batchRef, selected, n) === q.proof,
+    );
+    return {
+      state: "journal-result",
+      result: {
+        state: "recorded",
+        receipt: receipt(q.proof, selected.items[idx]!),
+      },
+    };
+  });
+  const result = await f.batch.execute(sourcePrincipal, ref, access);
+  expect(result).toMatchObject({
+    state: "batch-result",
+    entries: [{ outcome: "change-observed" }, { outcome: "change-observed" }],
+  });
+  expect(f.executeBatchChild).toHaveBeenCalledTimes(2);
+});

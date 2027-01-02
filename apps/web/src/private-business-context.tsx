@@ -1,3 +1,4 @@
+import { BusinessMovieMonitorGroup } from "./private-business-movie-monitor-group";
 import { BusinessWanted } from "./private-business-wanted";
 import { BusinessMonitor } from "./private-business-monitor";
 import { BusinessRelease } from "./private-business-release";
@@ -37,6 +38,7 @@ type Capabilities = {
   releaseSearch: boolean;
   nativeMovieMonitoring: boolean;
   nativeEpisodeMonitoring: boolean;
+  nativeGroupMonitoring: boolean;
   wantedReview: boolean;
   wantedPreferences: boolean;
   wantedPreferencesWrite: boolean;
@@ -98,6 +100,7 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       "releaseSearch",
       "nativeMovieMonitoring",
       "nativeEpisodeMonitoring",
+      "nativeGroupMonitoring",
       "wantedReview",
       "wantedPreferences",
       "wantedPreferencesWrite",
@@ -131,6 +134,11 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
     (capabilities.goalsWrite && !capabilities.goals) ||
     (capabilities.nativeTargetedSearch && !capabilities.wantedReview) ||
     (capabilities.nativeReleaseGrab && !capabilities.releaseSearch) ||
+    (capabilities.nativeGroupMonitoring &&
+      !(
+        capabilities.nativeMovieMonitoring ||
+        capabilities.nativeEpisodeMonitoring
+      )) ||
     (capabilities.wantedPreferences && !capabilities.wantedReview) ||
     (capabilities.wantedPreferencesWrite && !capabilities.wantedPreferences) ||
     ((capabilities.releaseSearch ||
@@ -144,6 +152,7 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.releaseSearch ||
         capabilities.nativeMovieMonitoring ||
         capabilities.nativeEpisodeMonitoring ||
+        capabilities.nativeGroupMonitoring ||
         capabilities.wantedPreferences ||
         capabilities.wantedPreferencesWrite ||
         capabilities.wantedReview ||
@@ -173,6 +182,7 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.releaseSearch ||
         capabilities.nativeMovieMonitoring ||
         capabilities.nativeEpisodeMonitoring ||
+        capabilities.nativeGroupMonitoring ||
         capabilities.wantedPreferences ||
         capabilities.wantedPreferencesWrite ||
         capabilities.wantedReview ||
@@ -571,6 +581,27 @@ function CataloguePanel({
             </p>
           )}
           <p role="status">{t("result", { count: result.value.total })}</p>
+          {kind === "film" &&
+            source &&
+            context.capabilities.nativeMovieMonitoring &&
+            context.capabilities.nativeGroupMonitoring && (
+              <BusinessMovieMonitorGroup
+                key={
+                  source.id +
+                  ":" +
+                  String(query?.nonce) +
+                  ":" +
+                  String(result.value.offset)
+                }
+                context={context}
+                source={source.id}
+                rows={result.value.rows}
+                locale={locale}
+                beginRead={beginRead}
+                onDenied={onDenied}
+              />
+            )}
+
           {result.value.rows.length === 0 ? (
             <p className="empty">{t("noMatch")}</p>
           ) : (

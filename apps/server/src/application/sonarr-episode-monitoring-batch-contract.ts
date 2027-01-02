@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { episodeMonitoringPrepareQuery } from "./active-episode-monitoring-execution.js";
+import { episodeMonitoringPrepareQuery } from "./monitoring-prepare-contract.js";
 
 export const maxEpisodeMonitoringBatchSize = 100;
 const uuid = z.uuidv4(),

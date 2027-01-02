@@ -1271,3 +1271,20 @@ select {
   overflow-wrap: anywhere;
   min-inline-size: 0;
 }
+
+.business-monitor-group-selection {
+  display: grid;
+  gap: var(--space-2, 0.5rem);
+  min-width: 0;
+  max-height: 24rem;
+  overflow: auto;
+}
+.business-monitor-group-selection label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2, 0.5rem);
+  overflow-wrap: anywhere;
+}
+.business-monitor-group-selection input[type="checkbox"] {
+  flex: 0 0 auto;
+}

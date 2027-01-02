@@ -242,3 +242,41 @@ test("explicit release grab opt-in is independent and requires mounted source ap
     }),
   ).not.toHaveProperty("nativeReleaseGrabEnabled");
 });
+
+test("group monitoring requires independent opt-in, singleton capability and source approval", () => {
+  const pinned = { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "/run/sources.json" };
+  expect(readProductionWebRuntimeConfig(pinned)).not.toHaveProperty(
+    "nativeGroupMonitoringEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...pinned,
+      ARRPILOT_PRODUCTION_GROUP_MONITORING: "1",
+    }),
+  ).toBeNull();
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_PRODUCTION_NATIVE_MONITORING: "1",
+      ARRPILOT_PRODUCTION_GROUP_MONITORING: "1",
+    }),
+  ).toBeNull();
+  expect(
+    readProductionWebRuntimeConfig({
+      ...pinned,
+      ARRPILOT_PRODUCTION_NATIVE_MONITORING: "1",
+      ARRPILOT_PRODUCTION_GROUP_MONITORING: "yes",
+    }),
+  ).toBeNull();
+  expect(
+    readProductionWebRuntimeConfig({
+      ...pinned,
+      ARRPILOT_PRODUCTION_NATIVE_MONITORING: "1",
+      ARRPILOT_PRODUCTION_GROUP_MONITORING: "1",
+    }),
+  ).toMatchObject({
+    nativeGroupMonitoringEnabled: true,
+    nativeMonitoringEnabled: true,
+    releaseReady: false,
+  });
+});

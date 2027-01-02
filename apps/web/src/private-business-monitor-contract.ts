@@ -19,6 +19,7 @@ export type MonitorReview = {
   after: boolean;
   position: Position | null;
   hasFile: boolean | null;
+  episodes?: readonly Episode[];
 };
 export type MonitorReceipt = {
   state:
@@ -156,6 +157,65 @@ export function parseMonitorReview(
       }
     : null;
 }
+/** Exact explicit group from the inspected series, no unlisted positions. */
+export function parseGroupEpisodeReview(
+  raw: unknown,
+  i: MonitorIdentity,
+  expected: readonly Episode[],
+  desired: boolean,
+): MonitorReview | null {
+  if (
+    !record(raw) ||
+    i.kind !== "series" ||
+    !matches(raw, i) ||
+    !uuid(raw.proof) ||
+    raw.expiresInMs !== 120000 ||
+    raw.authorization !== "confirmation-required" ||
+    raw.searchRequested !== false ||
+    raw.state !== "episode-monitoring-review" ||
+    raw.operation !== (desired ? "add-only" : "remove-only") ||
+    expected.length < 2 ||
+    expected.length > 10 ||
+    new Set(
+      expected.map(
+        (e) => e.position.seasonNumber + ":" + e.position.episodeNumber,
+      ),
+    ).size !== expected.length ||
+    !expected.some((e) => e.monitored !== desired) ||
+    raw.includeSpecials !==
+      expected.some((e) => e.position.seasonNumber === 0) ||
+    raw.seriesActivationRequested !== false ||
+    raw.seasonFlagsChanged !== false ||
+    raw.futurePolicyChanged !== false ||
+    !Array.isArray(raw.episodes) ||
+    raw.episodes.length !== expected.length
+  )
+    return null;
+  const rows = raw.episodes;
+  if (
+    !expected.every((e) => {
+      const matches = rows.filter(
+        (r) => record(r) && samePosition(r, e.position),
+      );
+      return (
+        matches.length === 1 &&
+        matches[0].before === e.monitored &&
+        matches[0].after === desired &&
+        matches[0].hasFile === e.hasFile
+      );
+    })
+  )
+    return null;
+  return {
+    proof: raw.proof,
+    before: !desired,
+    after: desired,
+    position: null,
+    hasFile: null,
+    episodes: expected,
+  };
+}
+
 export function parseMonitorReceipt(
   raw: unknown,
   i: MonitorIdentity,
@@ -195,7 +255,38 @@ export function parseMonitorReceipt(
       return null;
   } else {
     const p = review.position;
-    if (
+    if (review.episodes) {
+      const expected = review.episodes;
+      if (
+        p ||
+        expected.length < 2 ||
+        expected.length > 10 ||
+        r.seriesActivationRequested !== false ||
+        r.operation !== (review.after ? "add-only" : "remove-only") ||
+        !Array.isArray(r.targets) ||
+        r.targets.length !== expected.length ||
+        !Array.isArray(r.changedIds) ||
+        r.changedIds.length !==
+          expected.filter((e) => e.monitored !== review.after).length
+      )
+        return null;
+      const targets = r.targets,
+        changed = r.changedIds;
+      const ids = new Set<number>();
+      for (const e of expected) {
+        const match = targets.filter(
+          (t) => record(t) && samePosition(t, e.position),
+        );
+        if (
+          match.length !== 1 ||
+          !int(match[0].id, 1, 2147483647) ||
+          ids.has(match[0].id) ||
+          changed.includes(match[0].id) !== (e.monitored !== review.after)
+        )
+          return null;
+        ids.add(match[0].id);
+      }
+    } else if (
       !p ||
       r.seriesActivationRequested !== false ||
       r.operation !== (review.after ? "add-only" : "remove-only") ||

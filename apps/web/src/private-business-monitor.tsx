@@ -8,6 +8,7 @@ import type { Locale } from "./i18n";
 import {
   monitorQuery,
   parseMonitorInspection,
+  parseGroupEpisodeReview,
   parseMonitorReceipt,
   parseMonitorReview,
   type MonitorIdentity,
@@ -46,6 +47,12 @@ const copy = {
       "État de la saison non confirmé ; le drapeau configuré ne prouve pas une surveillance effective.",
     position: "Épisode exact",
     choose: "Sélectionner un épisode",
+    group: "Sélection groupée d’épisodes",
+    groupHint:
+      "Sélectionnez 2 à 10 épisodes exacts de cette série. Les autres épisodes, la série globale et les saisons ne changent pas.",
+    groupCount: "Épisodes sélectionnés",
+    groupStart: "Préparer l’activation groupée",
+    groupStop: "Préparer l’arrêt groupé",
     special: "Épisode spécial",
     start: "Préparer la mise sous surveillance",
     stop: "Préparer l’arrêt de la surveillance",
@@ -94,6 +101,12 @@ const copy = {
       "Season status is not confirmed; the configured flag is not proof of effective monitoring.",
     position: "Exact episode",
     choose: "Select an episode",
+    group: "Select multiple episodes",
+    groupHint:
+      "Select 2–10 exact episodes of this series. Other episodes, the series flag and seasons stay unchanged.",
+    groupCount: "Selected episodes",
+    groupStart: "Prepare group activation",
+    groupStop: "Prepare group removal",
     special: "Special episode",
     start: "Prepare monitoring activation",
     stop: "Prepare monitoring removal",
@@ -156,6 +169,8 @@ export function BusinessMonitor({
     ),
     [inspection, setInspection] = useState<Inspection | null>(null),
     [selected, setSelected] = useState(""),
+    [groupOpen, setGroupOpen] = useState(false),
+    [groupIds, setGroupIds] = useState<string[]>([]),
     [review, setReview] = useState<MonitorReview | null>(null),
     [operation, setOperation] = useState<MonitorReview | null>(null),
     [receipt, setReceipt] = useState<MonitorReceipt | null>(null),
@@ -280,6 +295,8 @@ export function BusinessMonitor({
   function inspect() {
     setInspection(null);
     setSelected("");
+    setGroupIds([]);
+    setGroupOpen(false);
     setReview(null);
     void request("inspect", { query: monitorQuery(i) }, (raw) => {
       const x = parseMonitorInspection(raw, i);
@@ -321,6 +338,44 @@ export function BusinessMonitor({
       setReview(parsed);
       return parsed !== null;
     });
+  }
+  const selectedGroup =
+    inspection?.kind === "series"
+      ? inspection.episodes.filter((e) => groupIds.includes(key(e.position)))
+      : [];
+  function prepareGroup(after: boolean) {
+    if (
+      !context.capabilities.nativeGroupMonitoring ||
+      operation ||
+      review ||
+      selectedGroup.length < 2 ||
+      selectedGroup.length > 10 ||
+      !selectedGroup.some((e) => e.monitored !== after)
+    )
+      return;
+    void request(
+      "prepare",
+      {
+        query: {
+          ...monitorQuery(i),
+          operation: after ? "add-only" : "remove-only",
+          includeSpecials: selectedGroup.some(
+            (e) => e.position.seasonNumber === 0,
+          ),
+          positions: selectedGroup.map((e) => e.position),
+        },
+      },
+      (raw) => {
+        if (record(raw) && raw.state === "already-configured") {
+          setUnchanged(true);
+          setInspection(null);
+          return true;
+        }
+        const parsed = parseGroupEpisodeReview(raw, i, selectedGroup, after);
+        setReview(parsed);
+        return parsed !== null;
+      },
+    );
   }
   function confirm() {
     if (!review || operation) return;
@@ -436,28 +491,97 @@ export function BusinessMonitor({
               ) : (
                 <p>{l.seasonUnknown}</p>
               )}
-              <label>
-                {l.position}
-                <select
-                  value={selected}
-                  disabled={busy || !!review}
-                  onChange={(e) => {
-                    setSelected(e.target.value);
-                    setReview(null);
+              {context.capabilities.nativeGroupMonitoring && (
+                <Button
+                  disabled={busy || !!review || !!operation}
+                  onClick={() => {
+                    setGroupOpen(!groupOpen);
+                    setSelected("");
+                    setGroupIds([]);
                   }}
                 >
-                  <option value="">{l.choose}</option>
-                  {inspection.episodes.map((e) => (
-                    <option key={key(e.position)} value={key(e.position)}>
-                      {e.position.seasonNumber === 0
-                        ? l.special + " "
-                        : "S" + e.position.seasonNumber + " E"}
-                      {e.position.episodeNumber}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {episode && (
+                  {l.group}
+                </Button>
+              )}
+              {groupOpen ? (
+                <fieldset
+                  className="business-monitor-group-selection"
+                  disabled={busy || !!review || !!operation}
+                >
+                  <legend>{l.group}</legend>
+                  <p>{l.groupHint}</p>
+                  <p role="status">
+                    {l.groupCount}: {groupIds.length}/10
+                  </p>
+                  {inspection.episodes.map((e) => {
+                    const id = key(e.position);
+                    return (
+                      <label key={id}>
+                        <input
+                          type="checkbox"
+                          checked={groupIds.includes(id)}
+                          disabled={
+                            !groupIds.includes(id) && groupIds.length >= 10
+                          }
+                          onChange={() =>
+                            setGroupIds((v) =>
+                              v.includes(id)
+                                ? v.filter((x) => x !== id)
+                                : [...v, id],
+                            )
+                          }
+                        />
+                        {e.position.seasonNumber === 0
+                          ? l.special
+                          : "S" + e.position.seasonNumber + " E"}
+                        {e.position.episodeNumber} · {l.configured}:{" "}
+                        {both(e.monitored)}
+                      </label>
+                    );
+                  })}
+                  <Button
+                    disabled={
+                      selectedGroup.length < 2 ||
+                      !selectedGroup.some((e) => !e.monitored)
+                    }
+                    onClick={() => prepareGroup(true)}
+                  >
+                    {l.groupStart}
+                  </Button>
+                  <Button
+                    disabled={
+                      selectedGroup.length < 2 ||
+                      !selectedGroup.some((e) => e.monitored)
+                    }
+                    onClick={() => prepareGroup(false)}
+                  >
+                    {l.groupStop}
+                  </Button>
+                </fieldset>
+              ) : (
+                <label>
+                  {l.position}
+                  <select
+                    value={selected}
+                    disabled={busy || !!review}
+                    onChange={(e) => {
+                      setSelected(e.target.value);
+                      setReview(null);
+                    }}
+                  >
+                    <option value="">{l.choose}</option>
+                    {inspection.episodes.map((e) => (
+                      <option key={key(e.position)} value={key(e.position)}>
+                        {e.position.seasonNumber === 0
+                          ? l.special + " "
+                          : "S" + e.position.seasonNumber + " E"}
+                        {e.position.episodeNumber}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {!groupOpen && episode && (
                 <p>
                   {l.configured}: {both(episode.monitored)} · {l.effective}:{" "}
                   {!episode.monitored || !inspection.seriesMonitored
@@ -467,7 +591,7 @@ export function BusinessMonitor({
               )}
             </>
           )}
-          {before !== undefined && !review && !operation && (
+          {!groupOpen && before !== undefined && !review && !operation && (
             <Button disabled={busy} onClick={() => prepare(!before)}>
               {before ? l.stop : l.start}
             </Button>
@@ -481,10 +605,22 @@ export function BusinessMonitor({
                   {review.position.episodeNumber}
                 </p>
               )}
-              <p>
-                {l.before}: {both(review.before)} · {l.after}:{" "}
-                {both(review.after)}
-              </p>
+              {review.episodes ? (
+                <ul>
+                  {review.episodes.map((e) => (
+                    <li key={key(e.position)}>
+                      S{e.position.seasonNumber} E{e.position.episodeNumber} ·{" "}
+                      {l.before}: {both(e.monitored)} · {l.after}:{" "}
+                      {both(review.after)}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>
+                  {l.before}: {both(review.before)} · {l.after}:{" "}
+                  {both(review.after)}
+                </p>
+              )}
               {review.after && <p>{l.future}</p>}
               <Button disabled={busy} onClick={confirm}>
                 {l.submit}

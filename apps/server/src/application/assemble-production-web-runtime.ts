@@ -19,7 +19,7 @@ import {
 import {
   classifyProductionNativeAddition,
   classifyProductionNativeMonitoring,
-  isSingletonProductionMonitoring,
+  admitsConfiguredProductionMonitoring,
   classifyProductionTargetedSearch,
   admitsSingletonProductionTargetedSearch,
   classifyProductionReleaseGrab,
@@ -314,6 +314,8 @@ export async function assembleProductionWebRuntime(
             productionReleaseReviews: true,
             productionNativeAdditions: config.nativeAdditionsEnabled === true,
             productionNativeMonitoring: config.nativeMonitoringEnabled === true,
+            productionNativeGroupMonitoring:
+              config.nativeGroupMonitoringEnabled === true,
             productionTargetedSearch:
               config.nativeTargetedSearchEnabled === true,
             productionNativeReleaseGrab:
@@ -417,7 +419,10 @@ export async function assembleProductionWebRuntime(
                           identity,
                           input,
                         ) ||
-                        !isSingletonProductionMonitoring(input)
+                        !admitsConfiguredProductionMonitoring(
+                          input,
+                          config.nativeGroupMonitoringEnabled === true,
+                        )
                       : nativeTargeted
                         ? !config.nativeTargetedSearchEnabled ||
                           !productionTargetedSearchRoleAllows(
@@ -897,6 +902,8 @@ export async function assembleProductionWebRuntime(
       privateSourceSetup: true,
       productionNativeAdditions: config.nativeAdditionsEnabled === true,
       productionNativeMonitoring: config.nativeMonitoringEnabled === true,
+      productionNativeGroupMonitoring:
+        config.nativeGroupMonitoringEnabled === true,
       productionTargetedSearch: config.nativeTargetedSearchEnabled === true,
       productionNativeReleaseGrab: config.nativeReleaseGrabEnabled === true,
       async readBusinessCapabilities(actor, digest) {
@@ -909,6 +916,7 @@ export async function assembleProductionWebRuntime(
               config.nativeMonitoringEnabled === true,
               config.nativeTargetedSearchEnabled === true,
               config.nativeReleaseGrabEnabled === true,
+              config.nativeGroupMonitoringEnabled === true,
             )
           : null;
       },
