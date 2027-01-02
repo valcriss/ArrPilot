@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   episodeModeReviewQuery,
   episodeModeConfirmQuery,
-} from "./active-episode-monitoring-execution.js";
+} from "./sonarr-episode-mode-queries.js";
 import { sonarrModeChildId } from "./sonarr-episode-mode-execution.js";
 const source = episodeModeReviewQuery.shape.source,
   ref = z.uuidv4(),

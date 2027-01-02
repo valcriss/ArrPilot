@@ -210,6 +210,9 @@ export type {
   NativeAdditionOperation,
   ProductionNativeCommandAuthority,
   ProductionNativePolicyAuthority,
+  ProductionNativeEpisodeModeAuthority,
+  NativeEpisodeModeContext,
+  NativeEpisodeModeEntry,
   NativePolicyOperation,
   NativePolicyExactBinding,
   NativeCommandOperation,
@@ -226,9 +229,17 @@ export {
   productionNativeAdditionStamp,
   isProductionNativeCommandAuthority,
   isProductionNativePolicyAuthority,
+  isProductionNativeEpisodeModeAuthority,
+  productionNativeEpisodeModeContext,
+  productionNativeEpisodeModeStamp,
+  productionNativeEpisodeModePlanStamp,
+  checkProductionNativeEpisodeModeAuthority,
+  nativeEpisodeModeLedgerAttribution,
   productionNativePolicyStamp,
   checkProductionNativePolicyAuthority,
   nativePolicyLedgerAttribution,
   productionNativeCommandStamp,
   productionNativeCommandBinding,
 } from "./production-oauth-read-grant.mjs";
+
+export function nativeEpisodeModePlanHash(plan: unknown): string | null;

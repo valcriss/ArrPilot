@@ -2,6 +2,7 @@ import type {
   ProductionOAuthReadGrantOptions,
   ProductionOAuthReadGrantStore,
   ProductionNativeMonitoringAuthority,
+  ProductionNativeEpisodeModeAuthority,
   ProductionNativePolicyAuthority,
   ProductionNativeAdditionAuthority,
   ProductionNativeCommandAuthority,
@@ -546,6 +547,7 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         Omit<
           ProductionOAuthReadGrantStore,
           | "nativeMonitoringAuthority"
+          | "nativeEpisodeModeAuthority"
           | "nativePolicyAuthority"
           | "nativeAdditionAuthority"
           | "nativeCommandAuthority"
@@ -555,6 +557,11 @@ export function acquireStartupDatabase(databasePath: string): Promise<
               ProductionOAuthReadGrantStore["nativeMonitoringAuthority"]
             >
           ) => Promise<ProductionNativeMonitoringAuthority | null>;
+          nativeEpisodeModeAuthority: (
+            ...args: Parameters<
+              ProductionOAuthReadGrantStore["nativeEpisodeModeAuthority"]
+            >
+          ) => Promise<ProductionNativeEpisodeModeAuthority | null>;
           nativePolicyAuthority: (
             ...args: Parameters<
               ProductionOAuthReadGrantStore["nativePolicyAuthority"]
@@ -952,6 +959,33 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         address: string,
         keyDigest: Uint8Array,
         credential: ProductionNativeMonitoringAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readProductionEpisodeModeBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativeEpisodeModeAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveEpisodeMonitoringBinding | null>;
+      readonly readProductionEpisodeModeKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativeEpisodeModeAuthority,
         open: (
           encoded: string,
           context: SecretEnvelopeContext,

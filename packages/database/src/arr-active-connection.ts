@@ -20,6 +20,9 @@ import {
   isProductionNativeMonitoringAuthority,
   checkProductionNativeMonitoringAuthority,
   type ProductionNativeMonitoringAuthority,
+  isProductionNativeEpisodeModeAuthority,
+  checkProductionNativeEpisodeModeAuthority,
+  type ProductionNativeEpisodeModeAuthority,
   isProductionNativePolicyAuthority,
   checkProductionNativePolicyAuthority,
   type ProductionNativePolicyAuthority,
@@ -1984,14 +1987,19 @@ export function readActiveEpisodeMonitoringMaterialUnderLease(
   url: string,
   address: string,
   keyDigest: Uint8Array,
-  sessionDigest: Uint8Array | ProductionNativeMonitoringAuthority,
+  sessionDigest:
+    | Uint8Array
+    | ProductionNativeMonitoringAuthority
+    | ProductionNativeEpisodeModeAuthority,
   open: Open,
   revision?: string,
   expectedActivation?: string,
   expectedEpoch?: string,
   customWrite?: CustomNativeWebProof,
 ): ActiveEpisodeMonitoringBinding | Buffer | null {
-  const nativeOAuth = isProductionNativeMonitoringAuthority(sessionDigest);
+  const nativeMode = isProductionNativeEpisodeModeAuthority(sessionDigest);
+  const nativeOAuth =
+    nativeMode || isProductionNativeMonitoringAuthority(sessionDigest);
   if (
     typeof actor !== "string" ||
     !idPattern.test(id) ||
@@ -2061,7 +2069,11 @@ export function readActiveEpisodeMonitoringMaterialUnderLease(
       ]);
       if (
         nativeOAuth &&
-        !checkProductionNativeMonitoringAuthority(
+        !(
+          nativeMode
+            ? checkProductionNativeEpisodeModeAuthority
+            : checkProductionNativeMonitoringAuthority
+        )(
           sessionDigest,
           db,
           {

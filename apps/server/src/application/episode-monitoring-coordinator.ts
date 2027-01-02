@@ -4,6 +4,12 @@ import {
   isMonitoringCredentialForChannel,
   type NativeMonitoringCredential,
 } from "./native-monitoring-credential.js";
+import {
+  isProductionNativeEpisodeModeAuthority,
+  productionNativeEpisodeModeContext,
+  nativeEpisodeModePlanHash,
+  type ProductionNativeEpisodeModeAuthority,
+} from "@arrpilot/database";
 import type {
   acquireStartupDatabase,
   EpisodeMonitoringReceipt,
@@ -56,21 +62,40 @@ export function createEpisodeMonitoringCoordinator(
     currentObservationDigest: string;
   }>,
   modeStep?: EpisodeModeStepBinding,
+  mintModeChild?: (
+    plan: unknown,
+  ) => Promise<ProductionNativeEpisodeModeAuthority | null>,
 ) {
   return async (
     actor: string,
-    credential: NativeMonitoringCredential,
+    credential:
+      NativeMonitoringCredential | ProductionNativeEpisodeModeAuthority,
     raw: unknown,
   ) => {
     const parsed = episodeMonitoringIntent.safeParse(raw);
+    const mode = productionNativeEpisodeModeContext(credential);
     if (
       !parsed.success ||
       !actor ||
-      !isMonitoringCredentialForChannel(credential, parsed.data.channel)
+      (mode
+        ? mode.stage !== "review" ||
+          !modeStep ||
+          !mintModeChild ||
+          parsed.data.channel !== "mcp" ||
+          parsed.data.seriesId !== mode.seriesId ||
+          parsed.data.tvdbId !== mode.tvdbId
+        : !isMonitoringCredentialForChannel(credential, parsed.data.channel) ||
+          (modeStep && !(credential instanceof Uint8Array)) ||
+          mintModeChild !== undefined)
     )
       return notSubmitted;
-    const intent = parsed.data,
-      token = copyNativeMonitoringCredential(credential);
+    const intent = parsed.data;
+    let token:
+      NativeMonitoringCredential | ProductionNativeEpisodeModeAuthority =
+      isProductionNativeEpisodeModeAuthority(credential)
+        ? credential
+        : copyNativeMonitoringCredential(credential);
+
     const allowed = async () => {
       try {
         return await stillAuthorized(intent);
@@ -135,6 +160,25 @@ export function createEpisodeMonitoringCoordinator(
         ...(undo ? { undo } : {}),
         ...(modeStep ? { modeStep } : {}),
       };
+      if (mode) {
+        const modeChild = await mintModeChild!(plan);
+        const childContext = productionNativeEpisodeModeContext(modeChild),
+          hash = nativeEpisodeModePlanHash(plan);
+        if (
+          !modeChild ||
+          childContext?.stage !== "child" ||
+          !hash ||
+          childContext.planHash !== hash ||
+          childContext.seriesId !== intent.seriesId ||
+          childContext.tvdbId !== intent.tvdbId ||
+          childContext.childId !== intent.operationId ||
+          childContext.reviewId !== modeStep?.reviewId ||
+          childContext.step !== modeStep?.step ||
+          !(await allowed())
+        )
+          return notSubmitted;
+        token = modeChild;
+      }
       const identity = (r: EpisodeMonitoringReceipt) => {
         const targets = [...intent.targets].sort((a, b) => a.id - b.id);
         return (
@@ -252,7 +296,8 @@ export function createEpisodeMonitoringCoordinator(
     } catch {
       return uncertain;
     } finally {
-      releaseNativeMonitoringCredential(token);
+      if (!isProductionNativeEpisodeModeAuthority(token))
+        releaseNativeMonitoringCredential(token);
     }
   };
 }

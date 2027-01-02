@@ -95,9 +95,17 @@ export {
   productionNativeAdditionStamp,
   isProductionNativeCommandAuthority,
   isProductionNativePolicyAuthority,
+  isProductionNativeEpisodeModeAuthority,
+  productionNativeEpisodeModeContext,
+  productionNativeEpisodeModeStamp,
+  productionNativeEpisodeModePlanStamp,
+  checkProductionNativeEpisodeModeAuthority,
+  nativeEpisodeModeLedgerAttribution,
   productionNativePolicyStamp,
   checkProductionNativePolicyAuthority,
   nativePolicyLedgerAttribution,
   productionNativeCommandStamp,
   productionNativeCommandBinding,
 } from "./production-oauth-read-grant.mjs";
+
+export { nativeEpisodeModePlanHash } from "./native-episode-mode-ledger-credential.mjs";

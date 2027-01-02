@@ -2618,3 +2618,227 @@ test("production policy grants require exact independent native approvals, MFA, 
   store.close();
   disabled.close();
 });
+
+test("mode authority is a separate grant, exact source and deterministic plan/child context", async (t) => {
+  const f = await fixture(t);
+  const store = f.create({
+    enableMonitoringWrite: true,
+    enableModeWrite: true,
+  });
+  const disabled = f.create({ enableMonitoringWrite: true });
+  const activation = "55555555-5555-4555-8555-555555555555",
+    epoch = "66666666-6666-4666-8666-666666666666";
+  f.sql((db) => {
+    db.prepare("DELETE FROM arr_instance_connections WHERE instance_id=?").run(
+      sourceA,
+    );
+    db.prepare(
+      "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+    ).run(
+      sourceA,
+      "https://synthetic.invalid/",
+      "fixture-envelope",
+      "192.168.244.1",
+      "4.0.20.3014",
+      start,
+      activation,
+    );
+    db.prepare(
+      "INSERT INTO arr_episode_monitoring_grants VALUES(?,?,?,?,?)",
+    ).run("owner", sourceA, activation, epoch, start);
+  });
+  const revision = await store.monitoringConsentRevision(
+    "owner",
+    sourceA,
+    digestA,
+  );
+  assert.match(revision, /^[0-9a-f]{64}$/u);
+  const consent = { [sourceA]: revision };
+  const full = "library:read monitoring:write monitoring:mode";
+  const activate = (id, scope = full, client = chatgpt, instance = store) =>
+    f.activate(
+      instance,
+      id,
+      client,
+      [sourceA],
+      digestA,
+      "owner",
+      scope,
+      consent,
+    );
+  assert.equal(await activate("disabled", full, chatgpt, disabled), false);
+  assert.equal(await activate("mode"), true);
+  assert.equal(await activate("foreign", full, registered), true);
+  assert.equal(
+    await activate("singleton", "library:read monitoring:write"),
+    true,
+  );
+  const {
+    isProductionNativeEpisodeModeAuthority,
+    productionNativeEpisodeModeContext,
+    productionNativeEpisodeModeStamp,
+    checkProductionNativeEpisodeModeAuthority,
+    nativeEpisodeModeLedgerAttribution,
+  } = await import("../src/production-oauth-read-grant.mjs");
+  const signal = new globalThis.AbortController(),
+    expiry = Math.floor(start / 1000) + 60;
+  const mint = (grant, context, client = chatgpt, source = sourceA) =>
+    store.nativeEpisodeModeAuthority(
+      client,
+      grant,
+      "owner",
+      source,
+      expiry,
+      signal.signal,
+      context,
+    );
+  const review = { stage: "review", seriesId: 7, tvdbId: 42000 };
+  const principal = mint("mode", review);
+  assert.ok(isProductionNativeEpisodeModeAuthority(principal));
+  assert.equal(isProductionNativeMonitoringAuthority(principal), false);
+  assert.equal(mint("singleton", review), null);
+  assert.equal(mint("mode", { ...review, seriesId: 0 }), null);
+  assert.equal(mint("mode", { ...review, unexpected: true }), null);
+  assert.equal(mint("mode", review, registered), null);
+  assert.equal(mint("mode", review, chatgpt, sourceB), null);
+  const reviewId = "88888888-8888-4888-8888-888888888888",
+    planDigest = "a".repeat(64),
+    planHash = "b".repeat(64);
+  const bytes = createHash("sha256")
+    .update(
+      JSON.stringify([
+        "arrpilot-sonarr-mode-child-v1",
+        reviewId,
+        planDigest,
+        0,
+      ]),
+    )
+    .digest()
+    .subarray(0, 16);
+  bytes[6] = (bytes[6] & 15) | 64;
+  bytes[8] = (bytes[8] & 63) | 128;
+  const h = bytes.toString("hex"),
+    childId =
+      h.slice(0, 8) +
+      "-" +
+      h.slice(8, 12) +
+      "-" +
+      h.slice(12, 16) +
+      "-" +
+      h.slice(16, 20) +
+      "-" +
+      h.slice(20);
+  const childContext = {
+    stage: "child",
+    seriesId: 7,
+    tvdbId: 42000,
+    reviewId,
+    planDigest,
+    step: 1,
+    childId,
+    planHash,
+  };
+  const receiptContext = { ...childContext, stage: "receipt" };
+  delete receiptContext.planHash;
+  const child = mint("mode", childContext),
+    receipt = mint("mode", receiptContext),
+    foreign = mint("foreign", receiptContext, registered);
+  assert.ok(child && receipt && foreign);
+  assert.deepEqual(productionNativeEpisodeModeContext(child), childContext);
+  assert.equal(mint("mode", { ...childContext, childId: reviewId }), null);
+  assert.equal(mint("mode", { ...childContext, step: 2 }), null);
+  assert.equal(mint("mode", { ...receiptContext, planHash }), null);
+  assert.equal(
+    productionNativeEpisodeModeStamp(child),
+    productionNativeEpisodeModeStamp(receipt),
+  );
+  assert.notEqual(
+    productionNativeEpisodeModeStamp(child),
+    productionNativeEpisodeModeStamp(foreign),
+  );
+  assert.notEqual(
+    productionNativeEpisodeModeStamp(child),
+    productionNativeEpisodeModeStamp(principal),
+  );
+  const exact = f.sql((db) => {
+    const row = db
+      .prepare(
+        "SELECT binding_revision AS revision FROM oauth_prod_native_monitoring_bindings WHERE source_id=? LIMIT 1",
+      )
+      .get(sourceA);
+    return {
+      actor: "owner",
+      source: sourceA,
+      operation: "episode-monitoring",
+      revision: row.revision,
+      activationId: activation,
+      writeEpoch: epoch,
+    };
+  });
+  const entry = {
+    seriesId: 7,
+    tvdbId: 42000,
+    intentId: childId,
+    reviewId,
+    planDigest,
+    step: 1,
+    planHash,
+  };
+  const attribution = nativeEpisodeModeLedgerAttribution(child, exact, entry);
+  assert.ok(attribution);
+  assert.deepEqual(
+    nativeEpisodeModeLedgerAttribution(receipt, exact, entry),
+    attribution,
+  );
+  assert.notDeepEqual(
+    nativeEpisodeModeLedgerAttribution(foreign, exact, entry),
+    attribution,
+  );
+  assert.equal(
+    nativeEpisodeModeLedgerAttribution(principal, exact, entry),
+    null,
+  );
+  assert.equal(
+    nativeEpisodeModeLedgerAttribution(child, exact, {
+      ...entry,
+      planHash: "c".repeat(64),
+    }),
+    null,
+  );
+  assert.equal(
+    nativeEpisodeModeLedgerAttribution(child, exact, { ...entry, seriesId: 8 }),
+    null,
+  );
+  f.sql((db) => {
+    assert.equal(
+      checkProductionNativeEpisodeModeAuthority(child, db, exact, start),
+      true,
+    );
+    assert.equal(
+      checkProductionNativeEpisodeModeAuthority(
+        child,
+        db,
+        { ...exact, operation: "movie-monitoring" },
+        start,
+      ),
+      false,
+    );
+  });
+  assert.equal(await store.revokeGrant(chatgpt, "mode", "owner"), true);
+  assert.equal(mint("mode", review), null);
+  f.sql((db) =>
+    assert.equal(
+      checkProductionNativeEpisodeModeAuthority(child, db, exact, start),
+      false,
+    ),
+  );
+  assert.deepEqual(
+    nativeEpisodeModeLedgerAttribution(child, exact, entry),
+    attribution,
+    "conservative settlement identity only after revocation",
+  );
+  signal.abort();
+  assert.equal(mint("foreign", receiptContext, registered), null);
+  store.close();
+  disabled.close();
+});

@@ -6,11 +6,21 @@ import {
 import {
   isProductionNativeMonitoringAuthority,
   checkProductionNativeMonitoringAuthority,
+  isProductionNativeEpisodeModeAuthority,
+  productionNativeEpisodeModeContext,
+  checkProductionNativeEpisodeModeAuthority,
 } from "./production-oauth-read-grant.mjs";
 import {
   attachNativeMonitoringLedgerCredential,
   matchesNativeMonitoringLedgerCredential,
 } from "./native-monitoring-ledger-credential.mjs";
+import {
+  nativeEpisodeModePlanAllowed,
+  nativeEpisodeModePredecessorMatches,
+  attachNativeEpisodeModeLedgerCredential,
+  matchesNativeEpisodeModeLedgerCredential,
+  hasNativeEpisodeModeAttribution,
+} from "./native-episode-mode-ledger-credential.mjs";
 import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -29,16 +39,25 @@ const uuid = (v) => typeof v === "string" && uuidPattern.test(v),
 const hash = (v) => createHash("sha256").update(v).digest("hex");
 const correctDigest = (v) => typeof v === "string" && digestPattern.test(v);
 const session = (v) => v instanceof Uint8Array && v.byteLength === 32;
-const credential = (v) =>
-  session(v) || isProductionNativeMonitoringAuthority(v);
+const nativeCredential = (v) =>
+  isProductionNativeMonitoringAuthority(v) ||
+  isProductionNativeEpisodeModeAuthority(v);
+const credential = (v) => session(v) || nativeCredential(v);
 const operation = "episode-monitoring";
 const nativePlanAllowed = (token, p) =>
-  !isProductionNativeMonitoringAuthority(token) ||
-  (!!p &&
-    p.intent.channel === "mcp" &&
-    p.intent.targets.length === 1 &&
-    p.changedIds.length === 1 &&
-    !p.modeStep);
+  isProductionNativeEpisodeModeAuthority(token)
+    ? nativeEpisodeModePlanAllowed(token, p)
+    : !isProductionNativeMonitoringAuthority(token) ||
+      (!!p &&
+        p.intent.channel === "mcp" &&
+        p.intent.targets.length === 1 &&
+        p.changedIds.length === 1 &&
+        !p.modeStep);
+const matchesLedgerCredential = (db, token, r) =>
+  isProductionNativeEpisodeModeAuthority(token)
+    ? matchesNativeEpisodeModeLedgerCredential(db, token, r)
+    : !hasNativeEpisodeModeAttribution(db, r) &&
+      matchesNativeMonitoringLedgerCredential(db, token, r, operation);
 const actorId = (v) => typeof v === "string" && v.length > 0 && v.length <= 128;
 function strict(v, keys) {
   return (
@@ -280,7 +299,9 @@ export function readEpisodeModeDecisionFenceUnderLease(
   raw,
 ) {
   const i = parseModeFenceQuery(raw);
-  if (!i || !actorId(actor) || !session(token)) return denied;
+  const mode = productionNativeEpisodeModeContext(token);
+  if (!i || !actorId(actor) || !(session(token) || mode?.stage === "review"))
+    return denied;
   return read(file, (db) => {
     if (!current(db, actor, token, i, Date.now())) return denied;
     const digest = modeDecisionFence(db, i);
@@ -374,7 +395,7 @@ function active(
   channel,
 ) {
   if (requireGate && !gate(db)) return null;
-  const nativeOAuth = isProductionNativeMonitoringAuthority(token);
+  const nativeOAuth = nativeCredential(token);
   if (nativeOAuth && (!grant || !requireGate || channel !== "mcp")) return null;
   const isAdmin = !nativeOAuth && admin(db, actor, token, now);
   const custom =
@@ -416,18 +437,29 @@ function active(
   if (
     nativeOAuth &&
     (!binding ||
-      !checkProductionNativeMonitoringAuthority(
-        token,
-        db,
-        { actor, source: instanceId, operation, ...binding },
-        now,
-      ))
+      !(
+        isProductionNativeEpisodeModeAuthority(token)
+          ? checkProductionNativeEpisodeModeAuthority
+          : checkProductionNativeMonitoringAuthority
+      )(token, db, { actor, source: instanceId, operation, ...binding }, now))
   )
     return null;
   return binding;
 }
 function current(db, actor, token, i, now) {
-  const a = active(db, actor, token, i.source, now, true, true, i.channel);
+  const mode = productionNativeEpisodeModeContext(token);
+  if (mode && (i.seriesId !== mode.seriesId || i.tvdbId !== mode.tvdbId))
+    return false;
+  const a = active(
+    db,
+    actor,
+    token,
+    i.source,
+    now,
+    true,
+    true,
+    mode ? "mcp" : i.channel,
+  );
   return (
     a &&
     a.activationId === i.activationId &&
@@ -458,10 +490,11 @@ function sameModeStep(db, id, expected) {
     row.prior_intent_id === expected.priorOperationId
   );
 }
-function validModeStep(db, actor, p, excludeCurrent = false) {
+function validModeStep(db, actor, token, p, excludeCurrent = false) {
   const m = p.modeStep,
     i = p.intent;
   if (!m) return true;
+  if (!nativeEpisodeModePredecessorMatches(db, token, p)) return false;
   if (m.step === 2) {
     const prior = select(db, m.priorOperationId),
       step = modeStepOf(db, m.priorOperationId);
@@ -535,7 +568,7 @@ const receipt = (r) => ({
 const denied = { state: "denied" };
 const undoWindowMs = 30 * 86400000;
 function undoCandidate(db, actor, token, q, now, exclude = null) {
-  const nativeOAuth = isProductionNativeMonitoringAuthority(token);
+  const nativeOAuth = nativeCredential(token);
   const a = active(
     db,
     actor,
@@ -551,8 +584,9 @@ function undoCandidate(db, actor, token, q, now, exclude = null) {
     !a ||
     !r ||
     r.creator_id !== actor ||
-    (nativeOAuth &&
-      !matchesNativeMonitoringLedgerCredential(db, token, r, operation)) ||
+    isProductionNativeEpisodeModeAuthority(token) ||
+    hasNativeEpisodeModeAttribution(db, r) ||
+    (nativeOAuth && !matchesLedgerCredential(db, token, r)) ||
     r.instance_id !== q.source ||
     r.activation_id !== a.activationId ||
     r.write_epoch !== a.writeEpoch ||
@@ -765,10 +799,13 @@ export function reserveEpisodeMonitoringUnderLease(file, actor, token, value) {
     const previous = select(db, i.operationId);
     if (previous)
       return owned(db, previous, actor, p) &&
-        matchesNativeMonitoringLedgerCredential(db, token, previous, operation)
+        matchesLedgerCredential(db, token, previous)
         ? { state: "replayed", receipt: receipt(previous) }
         : denied;
-    if (!validUndo(db, actor, token, p, now) || !validModeStep(db, actor, p))
+    if (
+      !validUndo(db, actor, token, p, now) ||
+      !validModeStep(db, actor, token, p)
+    )
       return denied;
     if (
       p.modeStep &&
@@ -845,6 +882,16 @@ export function reserveEpisodeMonitoringUnderLease(file, actor, token, value) {
         m.priorOperationId,
       );
     }
+    if (
+      isProductionNativeEpisodeModeAuthority(token) &&
+      !attachNativeEpisodeModeLedgerCredential(
+        db,
+        token,
+        select(db, i.operationId),
+        now,
+      )
+    )
+      throw new Error("NATIVE_EPISODE_MODE_ATTRIBUTION_UNAVAILABLE");
     return { state: "reserved", receipt: receipt(select(db, i.operationId)) };
   });
 }
@@ -863,10 +910,10 @@ export function claimEpisodeMonitoringUnderLease(file, actor, token, value) {
       r = select(db, i.operationId);
     if (
       !owned(db, r, actor, p) ||
-      !matchesNativeMonitoringLedgerCredential(db, token, r, operation) ||
+      !matchesLedgerCredential(db, token, r) ||
       r.state !== "reserved" ||
       !current(db, actor, token, i, now) ||
-      !validModeStep(db, actor, p, true)
+      !validModeStep(db, actor, token, p, true)
     )
       return denied;
     const claimId = randomUUID();
@@ -906,13 +953,13 @@ export function admitEpisodeMonitoringUnderLease(
       r = select(db, i.operationId);
     if (
       !owned(db, r, actor, p) ||
-      !matchesNativeMonitoringLedgerCredential(db, token, r, operation) ||
+      !matchesLedgerCredential(db, token, r) ||
       r.state !== "dispatching" ||
       r.claim_digest !== hash(claim) ||
       r.dispatched_at_ms !== null ||
       !current(db, actor, token, i, now) ||
       !validUndo(db, actor, token, p, now) ||
-      !validModeStep(db, actor, p, true)
+      !validModeStep(db, actor, token, p, true)
     )
       return denied;
     const at = Math.max(now, r.updated_at_ms);
@@ -950,7 +997,7 @@ export function settleEpisodeMonitoringUnderLease(
       r = select(db, i.operationId);
     if (
       !owned(db, r, actor, p) ||
-      !matchesNativeMonitoringLedgerCredential(db, token, r, operation) ||
+      !matchesLedgerCredential(db, token, r) ||
       r.state !== "dispatching" ||
       r.claim_digest !== hash(claim)
     )
@@ -1027,13 +1074,13 @@ export function readEpisodeMonitoringReceiptUnderLease(
     const now = Date.now(),
       r = select(db, operationId);
     if (r?.creator_id !== actor) return denied;
-    if (isProductionNativeMonitoringAuthority(token)) {
+    if (nativeCredential(token)) {
       const a = active(db, actor, token, r.instance_id, now, true, true, "mcp");
       return a &&
         a.activationId === r.activation_id &&
         a.writeEpoch === r.write_epoch &&
         a.revision === r.revision &&
-        matchesNativeMonitoringLedgerCredential(db, token, r, operation)
+        matchesLedgerCredential(db, token, r)
         ? { state: "observed", receipt: receipt(r) }
         : denied;
     }
@@ -1129,7 +1176,7 @@ export function readEpisodeMonitoringUndoUnderLease(file, actor, token, q) {
   });
 }
 function eligibleObservation(db, actor, token, q, now) {
-  const nativeOAuth = isProductionNativeMonitoringAuthority(token);
+  const nativeOAuth = nativeCredential(token);
   const r = select(db, q.operationId),
     a = active(
       db,
@@ -1145,9 +1192,11 @@ function eligibleObservation(db, actor, token, q, now) {
     r &&
     r.instance_id === q.source &&
     r.creator_id === actor &&
+    (!hasNativeEpisodeModeAttribution(db, r) ||
+      isProductionNativeEpisodeModeAuthority(token)) &&
     (!nativeOAuth ||
       (a.writeEpoch === r.write_epoch &&
-        matchesNativeMonitoringLedgerCredential(db, token, r, operation))) &&
+        matchesLedgerCredential(db, token, r))) &&
     r.activation_id === a.activationId &&
     r.revision === a.revision &&
     r.dispatched_at_ms !== null &&
@@ -1238,11 +1287,30 @@ export function reconcileEpisodeMonitoringUnderLease(file, actor, token, q) {
 /** Capture and validate a request before handing it to the startup-lease
  * queue. Never let a mutable caller object change the admitted operation. */
 export function captureEpisodeMonitoringRequest(actor, action, raw, token) {
-  const nativeOAuth = isProductionNativeMonitoringAuthority(token);
+  const nativeOAuth = nativeCredential(token);
+  const mode = productionNativeEpisodeModeContext(token);
+  if (
+    mode &&
+    !{
+      review: ["mode-fence"],
+      child: [
+        "reserve",
+        "claim",
+        "admit",
+        "settle",
+        "read",
+        "reconcile-check",
+        "reconcile",
+      ],
+      receipt: ["read", "reconcile-check", "reconcile"],
+    }[mode.stage].includes(action)
+  )
+    return null;
   if (
     !actorId(actor) ||
     !credential(token) ||
     (nativeOAuth &&
+      !mode &&
       ![
         "reserve",
         "claim",

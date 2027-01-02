@@ -11,6 +11,10 @@ import {
   type ProductionNativeAddition,
 } from "./production-native-addition-tools.js";
 import {
+  registerProductionEpisodeModeTools,
+  type ProductionEpisodeMode,
+} from "./production-episode-mode-tools.js";
+import {
   registerProductionNativePolicyTools,
   type ProductionNativePolicy,
 } from "./production-native-policy-tools.js";
@@ -718,6 +722,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   productionPreferenceWrite?: true;
   productionNativeMonitoring?: ProductionNativeMonitoring;
   productionNativePolicy?: ProductionNativePolicy;
+  productionEpisodeMode?: ProductionEpisodeMode;
   productionNativeAddition?: ProductionNativeAddition;
   productionNativeCommands?: ProductionNativeCommands;
   productionNativeGroup?: ProductionNativeGroup;
@@ -880,6 +885,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   if (
     (options.productionNativeMonitoring ||
       options.productionNativePolicy ||
+      options.productionEpisodeMode ||
       options.productionNativeAddition ||
       options.productionNativeCommands ||
       options.productionNativeGroup) &&
@@ -888,6 +894,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   )
     throw new Error("Production native monitoring endpoint unavailable");
   if (
+    (options.productionEpisodeMode && !options.productionNativeMonitoring) ||
     (options.productionNativeGroup?.monitoring &&
       !options.productionNativeMonitoring) ||
     (options.productionNativeGroup?.addition &&
@@ -1010,6 +1017,16 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           server,
           authInfo,
           options.productionNativeMonitoring,
+        );
+      if (
+        authInfo &&
+        options.productionScopeGating &&
+        options.productionEpisodeMode
+      )
+        registerProductionEpisodeModeTools(
+          server,
+          authInfo,
+          options.productionEpisodeMode,
         );
       if (
         authInfo &&
@@ -7945,6 +7962,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         options.readPersonalPreference !== undefined,
       enableMonitoringWrite: options.productionNativeMonitoring !== undefined,
       enablePolicyWrite: options.productionNativePolicy !== undefined,
+      enableModeWrite: options.productionEpisodeMode !== undefined,
       enableAdditionWrite: options.productionNativeAddition !== undefined,
       enableTargetedSearchWrite:
         options.productionNativeCommands?.targeted === true,

@@ -222,6 +222,7 @@ export function createProductionOAuthInteraction({
   enableMonitoringBulk = false,
   enableAdditionBulk = false,
   enablePolicyWrite = false,
+  enableModeWrite = false,
   now = Date.now,
 }: Readonly<{
   provider: Provider;
@@ -245,6 +246,7 @@ export function createProductionOAuthInteraction({
   enableMonitoringBulk?: boolean;
   enableAdditionBulk?: boolean;
   enablePolicyWrite?: boolean;
+  enableModeWrite?: boolean;
   now?: () => number;
 }>) {
   if (
@@ -352,6 +354,7 @@ export function createProductionOAuthInteraction({
       enableMonitoringBulk,
       enableAdditionBulk,
       enablePolicyWrite,
+      enableModeWrite,
     );
     const scope = requestedScopes?.join(" ");
     const commands: NativeCommandOperation[] = [
@@ -512,7 +515,10 @@ export function createProductionOAuthInteraction({
         )
           ? " Les groupes autorisés nécessitent une confirmation explicite du plan exact et chaque élément est contrôlé séparément. Un résultat ambigu arrête la suite ; aucun élément n’est relancé automatiquement."
           : "";
-        const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Autoriser un client · ArrPilot</title><h1>Autoriser un client MCP</h1><p>${escape(clientName)} (${escape(client)}). Autorisations demandées (${addition || monitoring || commands.length || policies.length ? "lecture et écritures natives explicitement limitées" : writing ? "lecture et écriture locale limitée" : "lecture seule"}) :</p><ul>${scopeRows}</ul><p>${explanation}${groupExplanation}</p><form method="post" action="${localPrivateInteractionPath + uid}"><input type="hidden" name="csrf" value="${csrf}">${rows || "<p>Aucune source approuvée disponible.</p>"}<button name="decision" value="approve">Autoriser</button> <button name="decision" value="deny">Refuser</button></form></html>`;
+        const modeExplanation = requestedScopes.includes("monitoring:mode")
+          ? " Les modes d’épisodes nécessitent un aperçu de 100 positions modifiées au maximum sur une série Sonarr exacte et la confirmation du plan inchangé. Jusqu’à deux commandes natives distinctes, non atomiques ; un résultat ambigu arrête la suite. Aucun changement de série/saison, recherche ou suppression implicite."
+          : "";
+        const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Autoriser un client · ArrPilot</title><h1>Autoriser un client MCP</h1><p>${escape(clientName)} (${escape(client)}). Autorisations demandées (${addition || monitoring || commands.length || policies.length ? "lecture et écritures natives explicitement limitées" : writing ? "lecture et écriture locale limitée" : "lecture seule"}) :</p><ul>${scopeRows}</ul><p>${explanation}${groupExplanation}${modeExplanation}</p><form method="post" action="${localPrivateInteractionPath + uid}"><input type="hidden" name="csrf" value="${csrf}">${rows || "<p>Aucune source approuvée disponible.</p>"}<button name="decision" value="approve">Autoriser</button> <button name="decision" value="deny">Refuser</button></form></html>`;
         response
           .writeHead(200, {
             ...headers,
