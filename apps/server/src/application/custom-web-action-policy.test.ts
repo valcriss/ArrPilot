@@ -25,7 +25,7 @@ test("custom Web action policy allows only the explicitly wired operation and pe
     { action: "disable" },
     { action: "targeted-search-execute" },
     { action: "review", review: "wanted", query: { targetedSearch: true } },
-    { action: "review", review: "releases" },
+
     { action: "unknown" },
     null,
   ])
@@ -262,6 +262,7 @@ test("production business capability hints expose no administrator or native mut
     sources: true,
     catalogue: false,
     metadataSearch: false,
+    releaseSearch: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
     statistics: false,
@@ -291,6 +292,7 @@ test("production business capability hints expose no administrator or native mut
     sources: true,
     catalogue: true,
     metadataSearch: false,
+    releaseSearch: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
     statistics: false,
@@ -320,6 +322,7 @@ test("production business capability hints expose no administrator or native mut
     sources: false,
     catalogue: false,
     metadataSearch: false,
+    releaseSearch: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
     statistics: false,
@@ -646,4 +649,61 @@ test("production addition authorization is separate from ordinary source reads a
   expect(
     projectProductionBusinessCapabilities(role, false, true),
   ).toMatchObject({ nativeMovieAddition: false, nativeSeriesAddition: false });
+});
+
+test("consultative release permission is distinct from metadata and native commands", async () => {
+  const { productionReleaseRoleAllows, projectProductionBusinessCapabilities } =
+    await import("./custom-web-action-policy.js");
+  const digest = Buffer.alloc(32, 7);
+  const permissions = [
+    "library:read",
+    "quality:read",
+    "releases:search",
+  ] as const;
+  const role = {
+    kind: "custom" as const,
+    roleKey: "custom:reviewer",
+    roleRevision: 1,
+    assignmentRevision: 2,
+    permissions,
+  };
+  const proof = {
+    sessionDigest: digest,
+    roleKey: role.roleKey,
+    roleRevision: 1,
+    assignmentRevision: 2,
+    permissions,
+  };
+  expect(
+    customWebReadPermissions({ action: "review", review: "releases" }),
+  ).toEqual(["library:read", "releases:search"]);
+  expect(productionReleaseRoleAllows(role, proof, digest)).toBe(true);
+  expect(
+    productionReleaseRoleAllows(
+      { ...role, assignmentRevision: 3 },
+      proof,
+      digest,
+    ),
+  ).toBe(false);
+  expect(
+    productionReleaseRoleAllows(
+      { ...role, permissions: ["library:read", "media:search"] },
+      proof,
+      digest,
+    ),
+  ).toBe(false);
+  expect(productionReleaseRoleAllows(role, undefined, digest)).toBe(false);
+  expect(
+    productionReleaseRoleAllows(
+      { kind: "builtin", roleKey: "observer" },
+      undefined,
+      digest,
+    ),
+  ).toBe(false);
+  expect(projectProductionBusinessCapabilities(role, true)).toMatchObject({
+    releaseSearch: true,
+    metadataSearch: false,
+    nativeMovieAddition: false,
+    nativeSeriesAddition: false,
+  });
 });

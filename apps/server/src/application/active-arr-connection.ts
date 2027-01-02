@@ -2,7 +2,10 @@ import {
   classifyProductionNativeAddition,
   isProductionMetadataReview,
 } from "./production-source-action-policy.js";
-import { productionMetadataRoleAllows } from "./custom-web-action-policy.js";
+import {
+  productionMetadataRoleAllows,
+  productionReleaseRoleAllows,
+} from "./custom-web-action-policy.js";
 import {
   scopedNotificationCategory,
   scopedNotificationDays,
@@ -384,6 +387,7 @@ import {
 } from "./private-arr-media-evidence.js";
 import {
   privateReleaseSearchInput,
+  productionReleaseSearchInput,
   privateReleasePageOutput,
   matchesPrivateReleasePage,
 } from "./private-arr-release-search.js";
@@ -1109,6 +1113,7 @@ export function createActiveArrConnections(
     productionSingleFilmGoals?: boolean;
     productionStoredObservationProof?: boolean;
     productionMetadataReviews?: boolean;
+    productionReleaseReviews?: boolean;
     productionNativeAdditions?: boolean;
     monitoringQualityCutoffAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
@@ -1607,10 +1612,24 @@ export function createActiveArrConnections(
           : denied;
       }
       case "releases": {
+        if (
+          options.productionReleaseReviews &&
+          !productionReleaseSearchInput.safeParse(input.query).success
+        )
+          return denied;
         const out = privateReleasePageOutput.safeParse(
           await activeReader.inspectReleases(actor, input.query, scoped),
         );
-        return out.success && matchesPrivateReleasePage(out.data, input.query)
+        return out.success &&
+          matchesPrivateReleasePage(out.data, input.query) &&
+          (!options.productionReleaseReviews ||
+            (!(
+              "preparation" in out.data && out.data.preparation !== undefined
+            ) &&
+              !(
+                "confirmation" in out.data &&
+                out.data.confirmation !== undefined
+              )))
           ? { state: "review" as const, result: out.data }
           : denied;
       }
@@ -3539,28 +3558,37 @@ export function createActiveArrConnections(
       if (!activeArrReviewInput.safeParse(input).success) return denied;
       const pin = approval.find(input.draftId);
       if (!pin) return denied;
-      // AUTH-002: ordinary read grants do not authorize an observer's
-      // interactive release search. This setup surface currently supports
-      // the configured local administrator only for that explicit action.
+      const productionRelease =
+        options.productionReleaseReviews && input.review === "releases";
+      if (
+        productionRelease &&
+        (!productionReleaseSearchInput.safeParse(input.query).success ||
+          pin.allowPlainHttp === true ||
+          !pin.baseUrl.startsWith("https://"))
+      )
+        return denied;
+      // AUTH-002: ordinary read grants never admit an observer's interactive search.
+      // Legacy local reviews retain their administrator-only admission.
       const guarded: Permission = {
         ...permission,
         stillSignedIn: async () => {
           if (!(await permission.stillSignedIn()) || permission.signal.aborted)
             return false;
           if (
-            options.productionMetadataReviews &&
-            isProductionMetadataReview(input.review)
+            productionRelease ||
+            (options.productionMetadataReviews &&
+              isProductionMetadataReview(input.review))
           ) {
             const digest = readWebSessionDigest(sessionToken);
             if (!digest) return false;
             try {
               const role = await store.readWebBusinessRoleProof(actor, digest);
               if (
-                !productionMetadataRoleAllows(
-                  role,
-                  permission.customRead,
-                  digest,
-                )
+                !(
+                  productionRelease
+                    ? productionReleaseRoleAllows
+                    : productionMetadataRoleAllows
+                )(role, permission.customRead, digest)
               )
                 return false;
               if (

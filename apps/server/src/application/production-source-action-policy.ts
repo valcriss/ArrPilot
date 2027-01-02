@@ -1,3 +1,5 @@
+import { productionReleaseSearchInput } from "./private-arr-release-search.js";
+
 /** Explicit production admission for the tested read-only Arr connection
  * lifecycle, catalogue and owner-local declarations/preferences. Unlisted
  * actions (including upstream writes,
@@ -103,6 +105,8 @@ export function admitsProductionSourceAction(
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const value = input as Record<string, unknown>;
+  if (review && value.action === "review" && value.review === "releases")
+    return productionReleaseSearchInput.safeParse(value.query).success;
   if (classifyProductionNativeAddition(input))
     return !review && nativeAdditionsEnabled;
   if (!review && value.action === "lists-save") {

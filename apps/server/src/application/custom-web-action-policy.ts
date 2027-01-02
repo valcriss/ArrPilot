@@ -110,6 +110,7 @@ export function customWebReadPermissions(
     case "review":
       if (isProductionMetadataReview(row.review))
         return ["library:read", "media:search"];
+      if (row.review === "releases") return ["library:read", "releases:search"];
       switch (row.review) {
         case "wanted": {
           const q = row.query as Record<string, unknown> | null;
@@ -275,6 +276,31 @@ export function productionMetadataRoleAllows(
   proof: CustomSourceReadAuthorization | undefined,
   digest: Uint8Array,
 ) {
+  return productionInteractiveRoleAllows(
+    identity,
+    proof,
+    digest,
+    "media:search",
+  );
+}
+export function productionReleaseRoleAllows(
+  identity: WebBusinessRoleProof | null,
+  proof: CustomSourceReadAuthorization | undefined,
+  digest: Uint8Array,
+) {
+  return productionInteractiveRoleAllows(
+    identity,
+    proof,
+    digest,
+    "releases:search",
+  );
+}
+function productionInteractiveRoleAllows(
+  identity: WebBusinessRoleProof | null,
+  proof: CustomSourceReadAuthorization | undefined,
+  digest: Uint8Array,
+  permission: "media:search" | "releases:search",
+) {
   if (!identity || digest.length !== 32) return false;
   if (identity.kind === "builtin")
     return (
@@ -290,8 +316,8 @@ export function productionMetadataRoleAllows(
     proof.roleRevision === identity.roleRevision &&
     proof.assignmentRevision === identity.assignmentRevision &&
     proof.permissions.includes("library:read") &&
-    proof.permissions.includes("media:search") &&
-    customWebRoleAllows(identity.permissions, ["library:read", "media:search"])
+    proof.permissions.includes(permission) &&
+    customWebRoleAllows(identity.permissions, ["library:read", permission])
   );
 }
 
@@ -360,6 +386,10 @@ export function projectProductionBusinessCapabilities(
       }),
     metadataSearch:
       allows("review", "radarr-lookup") &&
+      (identity.kind !== "builtin" || identity.roleKey !== "observer"),
+    releaseSearch:
+      allows("library-search") &&
+      allows("review", "releases") &&
       (identity.kind !== "builtin" || identity.roleKey !== "observer"),
     statistics: allows("library-overview"),
     queue: allows("review", "queue"),

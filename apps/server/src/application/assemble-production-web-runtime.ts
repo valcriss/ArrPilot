@@ -287,6 +287,7 @@ export async function assembleProductionWebRuntime(
             productionSingleFilmGoals: true,
             productionStoredObservationProof: true,
             productionMetadataReviews: true,
+            productionReleaseReviews: true,
             productionNativeAdditions: config.nativeAdditionsEnabled === true,
             ...(dependencies.connectPrivateArrRead
               ? { connect: dependencies.connectPrivateArrRead }

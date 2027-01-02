@@ -253,3 +253,34 @@ test("production singleton native addition requires an explicit opt-in and never
   ])
     expect(admitsProductionSourceAction({ action }, false, true)).toBe(false);
 });
+
+test("production release review admits only explicit bounded consultative requests", () => {
+  const source = "arr-11111111-1111-4111-8111-111111111111";
+  const request = (query: unknown) => ({
+    action: "review",
+    review: "releases",
+    draftId: source,
+    query,
+  });
+  const base = { source, target: { kind: "film", movieId: 7, tmdbId: 42 } };
+  const sessionId = "11111111-1111-4111-8111-111111111111";
+  for (const q of [
+    base,
+    { ...base, sessionId, page: 2, filter: "rejected" },
+    { ...base, sessionId, compareRanks: [1, 2] },
+    { ...base, sessionId, compareFileRank: 1 },
+  ]) {
+    expect(admitsProductionSourceAction(request(q), true)).toBe(true);
+    expect(admitsProductionSourceAction(request(q), false, true)).toBe(false);
+  }
+  for (const q of [
+    { ...base, prepareRank: 1, sessionId },
+    { ...base, confirmPreparationRef: sessionId, sessionId },
+    { ...base, compareFileRank: 1 },
+    { ...base, page: 2 },
+    { ...base, pageSize: 31 },
+    { ...base, arbitraryUrl: "https://example.invalid" },
+    { ...base, sessionId, compareRanks: [1, 2], compareFileRank: 1 },
+  ])
+    expect(admitsProductionSourceAction(request(q), true, true)).toBe(false);
+});
