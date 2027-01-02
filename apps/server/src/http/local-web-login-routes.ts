@@ -1420,6 +1420,7 @@ export function createLocalWebLoginRoutes(
     productionNativeAdditions?: boolean;
     productionNativeMonitoring?: boolean;
     productionTargetedSearch?: boolean;
+    productionNativeReleaseGrab?: boolean;
     readBusinessCapabilities?: (
       actor: string,
       digest: Uint8Array,
@@ -1745,6 +1746,7 @@ export function createLocalWebLoginRoutes(
     productionNativeAdditions,
     productionNativeMonitoring,
     productionTargetedSearch,
+    productionNativeReleaseGrab,
     readBusinessCapabilities,
     activeConnections,
     previewPrivateDestination,
@@ -1785,6 +1787,7 @@ export function createLocalWebLoginRoutes(
       "productionNativeAdditions",
       "productionNativeMonitoring",
       "productionTargetedSearch",
+      "productionNativeReleaseGrab",
       "readBusinessCapabilities",
       "activeConnections",
       "privateDraftAddition",
@@ -4418,6 +4421,7 @@ export function createLocalWebLoginRoutes(
             productionNativeAdditions === true,
             productionNativeMonitoring === true,
             productionTargetedSearch === true,
+            productionNativeReleaseGrab === true,
           )
         )
           return reply(response, 404);

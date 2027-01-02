@@ -19,6 +19,7 @@ const capabilities = {
   wantedPreferences: false,
   wantedPreferencesWrite: false,
   nativeTargetedSearch: false,
+  nativeReleaseGrab: false,
   nativeMovieAddition: false,
   nativeSeriesAddition: false,
   statistics: false,

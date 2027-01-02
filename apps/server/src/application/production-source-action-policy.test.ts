@@ -405,3 +405,88 @@ test("targeted search admits only opted-in exact singleton missing monitored rev
   );
   expect(allowed({ action: "command-reconcile", draftId }, false)).toBe(false);
 });
+
+test("native single-release grab is a distinct opt-in, only exact current session review and confirmed execute", () => {
+  const draftId = "arr-12345678-1234-1234-1234-123456789abc",
+    target = { kind: "film", movieId: 7, tmdbId: 77 },
+    sessionId = "12345678-1234-4234-8234-123456789abc",
+    preparationRef = "12345678-1234-4234-8234-123456789abd";
+  const query = {
+    source: draftId,
+    target,
+    sessionId,
+    page: 1,
+    pageSize: 10,
+    filter: "compatible",
+    prepareRank: 1,
+  };
+  const review = { action: "review", review: "releases", draftId, query };
+  const allowed = (input: unknown, isReview: boolean) =>
+    admitsProductionSourceAction(input, isReview, false, false, false, true);
+  expect(admitsProductionSourceAction(review, true, true, true, true)).toBe(
+    false,
+  );
+  expect(allowed(review, true)).toBe(true);
+  expect(allowed(review, false)).toBe(false);
+  expect(
+    allowed({ ...review, query: { ...query, filter: "pack" } }, true),
+  ).toBe(false);
+  expect(
+    allowed(
+      { ...review, query: { ...query, target: { kind: "film", movieId: 7 } } },
+      true,
+    ),
+  ).toBe(false);
+  expect(
+    allowed({ ...review, query: { ...query, sessionId: undefined } }, true),
+  ).toBe(false);
+  expect(
+    allowed(
+      {
+        ...review,
+        query: {
+          ...query,
+          prepareRank: undefined,
+          confirmPreparationRef: preparationRef,
+        },
+      },
+      true,
+    ),
+  ).toBe(true);
+  const execute = {
+    action: "release-grab-execute",
+    draftId,
+    query: {
+      source: draftId,
+      target,
+      sessionId,
+      preparationRef,
+      confirmed: true,
+    },
+  };
+  expect(allowed(execute, false)).toBe(true);
+  expect(admitsProductionSourceAction(execute, false, true, true, true)).toBe(
+    false,
+  );
+  expect(
+    allowed(
+      { ...execute, query: { ...execute.query, confirmed: false } },
+      false,
+    ),
+  ).toBe(false);
+  expect(
+    allowed(
+      {
+        ...execute,
+        query: { ...execute.query, url: "https://fixture.invalid" },
+      },
+      false,
+    ),
+  ).toBe(false);
+  expect(
+    allowed({ action: "release-grab-access-status", draftId }, false),
+  ).toBe(true);
+  expect(
+    allowed({ action: "release-grab-batch-execute", draftId }, false),
+  ).toBe(false);
+});

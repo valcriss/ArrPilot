@@ -1,5 +1,11 @@
+import { exactProductionReleaseGrabTarget } from "./production-release-grab-review-authority.js";
 import { privateWantedInput } from "./private-arr-wanted.js";
-import { productionReleaseSearchInput } from "./private-arr-release-search.js";
+import {
+  privateReleaseSearchInput,
+  productionReleaseSearchInput,
+} from "./private-arr-release-search.js";
+import { releaseGrabConfirmInput } from "./private-release-grab-web-contract.js";
+import { releaseGrabAccessInput } from "./active-release-grab-access.js";
 
 /** Explicit production admission for the tested read-only Arr connection
  * lifecycle, catalogue and owner-local declarations/preferences. Unlisted
@@ -192,15 +198,74 @@ export function admitsSingletonProductionTargetedSearch(input: unknown) {
     (operation.review || parsed.data.targetedSearch.stage === "confirm")
   );
 }
+/** Explicit opt-in for the distinct single-release preparation and command.
+ * Ordinary release reads never acquire a grab capability. */
+export function classifyProductionReleaseGrab(input: unknown) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const row = input as Record<string, unknown>;
+  if (
+    [
+      "release-grab-access-status",
+      "release-grab-access-prepare",
+      "release-grab-access-confirm",
+    ].includes(String(row.action))
+  )
+    return { administration: true, review: false };
+  if (row.action === "release-grab-execute")
+    return { administration: false, review: false };
+  if (
+    row.action === "review" &&
+    row.review === "releases" &&
+    row.query &&
+    typeof row.query === "object" &&
+    (Object.hasOwn(row.query, "prepareRank") ||
+      Object.hasOwn(row.query, "confirmPreparationRef"))
+  )
+    return { administration: false, review: true };
+  return null;
+}
+export function admitsSingletonProductionReleaseGrab(input: unknown) {
+  const operation = classifyProductionReleaseGrab(input);
+  if (!operation) return false;
+  const row = input as Record<string, unknown>;
+  if (operation.administration)
+    return releaseGrabAccessInput.safeParse(row).success;
+  if (operation.review) {
+    const q = privateReleaseSearchInput.safeParse(row.query);
+    return (
+      q.success &&
+      q.data.source === row.draftId &&
+      q.data.filter === "compatible" &&
+      q.data.sessionId !== undefined &&
+      exactProductionReleaseGrabTarget(q.data.target) &&
+      (q.data.prepareRank !== undefined ||
+        q.data.confirmPreparationRef !== undefined)
+    );
+  }
+  const q = releaseGrabConfirmInput.safeParse(row.query);
+  return (
+    q.success &&
+    q.data.source === row.draftId &&
+    exactProductionReleaseGrabTarget(q.data.target)
+  );
+}
 export function admitsProductionSourceAction(
   input: unknown,
   review: boolean,
   nativeAdditionsEnabled = false,
   nativeMonitoringEnabled = false,
   nativeTargetedSearchEnabled = false,
+  nativeReleaseGrabEnabled = false,
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const value = input as Record<string, unknown>;
+  const grab = classifyProductionReleaseGrab(input);
+  if (grab)
+    return (
+      nativeReleaseGrabEnabled &&
+      grab.review === review &&
+      admitsSingletonProductionReleaseGrab(input)
+    );
   const targeted = classifyProductionTargetedSearch(input);
   if (targeted)
     return (

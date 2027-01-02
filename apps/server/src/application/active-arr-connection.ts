@@ -1,9 +1,14 @@
+import { createProductionReleaseGrabReviewAuthority } from "./production-release-grab-review-authority.js";
+import { completeEmptyNativeDuplicateEvidence } from "./private-release-grab-material.js";
+import { isolatedReleaseTarget } from "./isolated-arr-release-projection.js";
 import {
   classifyProductionNativeAddition,
   classifyProductionNativeMonitoring,
   isSingletonProductionMonitoring,
   classifyProductionTargetedSearch,
   admitsSingletonProductionTargetedSearch,
+  classifyProductionReleaseGrab,
+  admitsSingletonProductionReleaseGrab,
   isProductionMetadataReview,
 } from "./production-source-action-policy.js";
 import {
@@ -18,6 +23,7 @@ import {
 } from "./private-notifications.js";
 import {
   customCommandWebProof,
+  productionReleaseGrabRoleAllows,
   customNativeWebProof,
 } from "./custom-web-action-policy.js";
 import { customPreferenceReadArgs } from "./custom-web-action-policy.js";
@@ -1122,6 +1128,7 @@ export function createActiveArrConnections(
     productionNativeAdditions?: boolean;
     productionNativeMonitoring?: boolean;
     productionTargetedSearch?: boolean;
+    productionNativeReleaseGrab?: boolean;
     monitoringQualityCutoffAvailable?: () => boolean;
     systemHealthRuntime?: Parameters<typeof createPrivateSystemHealth>[1];
     notificationDeliveryConfig?: () => Promise<PrivateNotificationDelivery>;
@@ -1359,6 +1366,46 @@ export function createActiveArrConnections(
     store,
     activeReader,
   );
+  const productionGrabReviews = createProductionReleaseGrabReviewAuthority();
+  async function currentProductionGrabGrant(
+    actor: string,
+    token: string,
+    source: string,
+    permission: Permission,
+  ) {
+    if (
+      options.productionNativeReleaseGrab !== true ||
+      permission.signal.aborted ||
+      !(await permission.stillSignedIn())
+    )
+      return null;
+    const digest = readWebSessionDigest(token);
+    if (!digest) return null;
+    try {
+      const custom = customCommandWebProof(
+        permission.customRead,
+        "web",
+        "release-grab",
+        digest,
+      );
+      if (custom === null) return null;
+      const access = await store.readReleaseGrabAccess(
+        actor,
+        source,
+        digest,
+        ...(custom ? ([custom] as const) : []),
+      );
+      return access?.enabled &&
+        !access.writeHeld &&
+        access.writeEpoch &&
+        !permission.signal.aborted &&
+        (await permission.stillSignedIn())
+        ? { epoch: access.writeEpoch, activationId: access.activationId }
+        : null;
+    } finally {
+      digest.fill(0);
+    }
+  }
   const releaseGrabAccess = options.releaseGrabQualified
     ? createActiveReleaseGrabAccess({
         store,
@@ -1634,9 +1681,16 @@ export function createActiveArrConnections(
           : denied;
       }
       case "releases": {
+        const productionGrab =
+          options.productionNativeReleaseGrab === true &&
+          classifyProductionReleaseGrab(input)?.review === true;
         if (
           options.productionReleaseReviews &&
-          !productionReleaseSearchInput.safeParse(input.query).success
+          !(
+            productionGrab
+              ? privateReleaseSearchInput
+              : productionReleaseSearchInput
+          ).safeParse(input.query).success
         )
           return denied;
         const out = privateReleasePageOutput.safeParse(
@@ -1645,6 +1699,7 @@ export function createActiveArrConnections(
         return out.success &&
           matchesPrivateReleasePage(out.data, input.query) &&
           (!options.productionReleaseReviews ||
+            productionGrab ||
             (!(
               "preparation" in out.data && out.data.preparation !== undefined
             ) &&
@@ -1754,6 +1809,14 @@ export function createActiveArrConnections(
       !scope ||
       permission.signal.aborted ||
       !(await permission.stillSignedIn())
+    )
+      return { state: "denied" } as const;
+    const grab = classifyProductionReleaseGrab(input);
+    if (
+      grab &&
+      options.productionNativeReleaseGrab !== undefined &&
+      (!options.productionNativeReleaseGrab ||
+        !admitsSingletonProductionReleaseGrab(input))
     )
       return { state: "denied" } as const;
     const targeted = classifyProductionTargetedSearch(input);
@@ -1905,6 +1968,37 @@ export function createActiveArrConnections(
         !releaseGrabConfirmInput.safeParse(input.query).success
       )
         return denied;
+      const target = isolatedReleaseTarget.safeParse(input.query.target);
+      const productionAuthority = async () => {
+        if (options.productionNativeReleaseGrab !== true) return null;
+        const access = await currentProductionGrabGrant(
+          actor,
+          sessionToken,
+          input.draftId,
+          permission,
+        );
+        return target.success && access
+          ? {
+              actor,
+              scope,
+              source: input.draftId,
+              sessionId: input.query.sessionId,
+              target: target.data,
+              ...access,
+            }
+          : null;
+      };
+      if (options.productionNativeReleaseGrab === true) {
+        const authority = await productionAuthority();
+        if (
+          !authority ||
+          !productionGrabReviews.admitsExecution(
+            authority,
+            input.query.preparationRef,
+          )
+        )
+          return denied;
+      }
       const digest = readWebSessionDigest(sessionToken);
       if (!digest) return denied;
       try {
@@ -1919,11 +2013,24 @@ export function createActiveArrConnections(
               : {}),
             signal: permission.signal,
             stillSignedIn: permission.stillSignedIn,
-            stillChannelAuthorized: async (source) =>
-              source === input.draftId &&
-              options.releaseGrabQualified?.() === true &&
-              !permission.signal.aborted &&
-              (await permission.stillSignedIn()),
+            stillChannelAuthorized: async (source) => {
+              if (
+                source !== input.draftId ||
+                options.releaseGrabQualified?.() !== true ||
+                permission.signal.aborted ||
+                !(await permission.stillSignedIn())
+              )
+                return false;
+              if (options.productionNativeReleaseGrab !== true) return true;
+              const authority = await productionAuthority();
+              return (
+                !!authority &&
+                productionGrabReviews.admitsExecution(
+                  authority,
+                  input.query.preparationRef,
+                )
+              );
+            },
           },
           input.query,
         );
@@ -3629,11 +3736,53 @@ export function createActiveArrConnections(
       if (!pin) return denied;
       const productionRelease =
         options.productionReleaseReviews && input.review === "releases";
+      const productionGrab =
+        options.productionNativeReleaseGrab === true &&
+        input.review === "releases" &&
+        classifyProductionReleaseGrab(input)?.review === true;
       if (
         productionRelease &&
-        (!productionReleaseSearchInput.safeParse(input.query).success ||
+        (!(
+          productionGrab
+            ? privateReleaseSearchInput
+            : productionReleaseSearchInput
+        ).safeParse(input.query).success ||
           pin.allowPlainHttp === true ||
           !pin.baseUrl.startsWith("https://"))
+      )
+        return denied;
+      const releaseQuery =
+        productionGrab && input.review === "releases" ? input.query : null;
+      const target = releaseQuery
+        ? isolatedReleaseTarget.safeParse(releaseQuery.target)
+        : null;
+      const access = productionGrab
+        ? await currentProductionGrabGrant(
+            actor,
+            sessionToken,
+            input.draftId,
+            permission,
+          )
+        : null;
+      const grabAuthority =
+        releaseQuery?.sessionId && target?.success && access
+          ? {
+              actor,
+              scope,
+              source: input.draftId,
+              sessionId: releaseQuery.sessionId,
+              target: target.data,
+              ...access,
+            }
+          : null;
+      if (
+        productionGrab &&
+        (!grabAuthority ||
+          (releaseQuery?.confirmPreparationRef &&
+            !productionGrabReviews.admitsConfirmation(
+              grabAuthority,
+              releaseQuery.confirmPreparationRef,
+            )))
       )
         return denied;
       // AUTH-002: ordinary read grants never admit an observer's interactive search.
@@ -3660,6 +3809,23 @@ export function createActiveArrConnections(
                 )(role, permission.customRead, digest)
               )
                 return false;
+              if (productionGrab) {
+                const current = await currentProductionGrabGrant(
+                  actor,
+                  sessionToken,
+                  input.draftId,
+                  permission,
+                );
+                if (
+                  !role ||
+                  !productionReleaseGrabRoleAllows(role, input) ||
+                  !current ||
+                  !grabAuthority ||
+                  current.epoch !== grabAuthority.epoch ||
+                  current.activationId !== grabAuthority.activationId
+                )
+                  return false;
+              }
               if (
                 role?.kind === "builtin" &&
                 role.roleKey === "administrator"
@@ -3725,11 +3891,68 @@ export function createActiveArrConnections(
           initial.revision,
         );
         const current = await binding();
-        return current?.revision === initial.revision &&
-          !permission.signal.aborted &&
-          (await guarded.stillSignedIn())
-          ? result
-          : denied;
+        if (
+          current?.revision !== initial.revision ||
+          permission.signal.aborted ||
+          !(await guarded.stillSignedIn())
+        )
+          return denied;
+        if (
+          productionGrab &&
+          grabAuthority &&
+          releaseQuery &&
+          result.state === "review"
+        ) {
+          const page = privateReleasePageOutput.safeParse(result.result);
+          if (!page.success) return denied;
+          const data = page.data;
+          if (data.status !== "unavailable" && data.status !== "busy") {
+            const p = data.preparation,
+              c = data.confirmation;
+            if (
+              p?.status === "revalidated" &&
+              (!data.rows.some((row) => row.rank === p.rank) ||
+                !productionGrabReviews.remember(
+                  grabAuthority,
+                  p.preparationRef,
+                  p.rank,
+                  p.expiresAt,
+                ))
+            )
+              return denied;
+            if (c) {
+              const evidence = c.duplicateEvidence;
+              const after =
+                evidence.queue.state === "observed" &&
+                evidence.history.state === "observed"
+                  ? Math.min(
+                      Date.parse(evidence.queue.observedAt),
+                      Date.parse(evidence.history.observedAt),
+                    )
+                  : NaN;
+              const clear =
+                c.status === "selection-recorded" &&
+                (grabAuthority.target.kind === "film" ||
+                  evidence.historyFilter === "episode") &&
+                completeEmptyNativeDuplicateEvidence(
+                  evidence,
+                  grabAuthority.target,
+                  after,
+                  Date.parse(c.confirmedAt),
+                );
+              if (
+                !productionGrabReviews.confirm(
+                  grabAuthority,
+                  c.preparationRef,
+                  c.rank,
+                  clear,
+                )
+              )
+                return denied;
+            }
+          }
+        }
+        return result;
       } finally {
         digest.fill(0);
       }

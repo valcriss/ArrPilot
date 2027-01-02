@@ -13,6 +13,8 @@ import {
   productionNativeMonitoringRoleAllows,
   productionTargetedSearchPermissions,
   productionTargetedSearchRoleAllows,
+  productionReleaseGrabPermissions,
+  productionReleaseGrabRoleAllows,
 } from "./custom-web-action-policy.js";
 import {
   classifyProductionNativeAddition,
@@ -20,6 +22,8 @@ import {
   isSingletonProductionMonitoring,
   classifyProductionTargetedSearch,
   admitsSingletonProductionTargetedSearch,
+  classifyProductionReleaseGrab,
+  admitsSingletonProductionReleaseGrab,
   productionSourceSelectorsAdmitted,
 } from "./production-source-action-policy.js";
 import { readPrivateArrApprovalFile } from "../infrastructure/private-arr-approval-file.js";
@@ -72,6 +76,9 @@ export async function assembleProductionWebRuntime(
     >;
     connectPrivateSeriesAddition?: ReturnType<
       typeof import("../network/local-verified-sonarr-series-addition-channel.js").createLocalVerifiedSeriesAdditionChannel
+    >;
+    connectPrivateReleaseGrab?: ReturnType<
+      typeof import("../network/local-verified-arr-release-grab-channel.js").createLocalVerifiedReleaseGrabChannel
     >;
     connectPrivateTargetedSearch?: ReturnType<
       typeof import("../network/local-verified-arr-command-channel.js").createLocalVerifiedTargetedSearchChannel
@@ -309,6 +316,21 @@ export async function assembleProductionWebRuntime(
             productionNativeMonitoring: config.nativeMonitoringEnabled === true,
             productionTargetedSearch:
               config.nativeTargetedSearchEnabled === true,
+            productionNativeReleaseGrab:
+              config.nativeReleaseGrabEnabled === true,
+            ...(config.nativeReleaseGrabEnabled === true
+              ? {
+                  releaseGrabQualified: () => true,
+                  releaseGrabFingerprints: vault.releaseEvidenceFingerprints,
+                  ...(dependencies.connectPrivateReleaseGrab
+                    ? {
+                        releaseGrabConnect:
+                          dependencies.connectPrivateReleaseGrab,
+                      }
+                    : {}),
+                }
+              : {}),
+
             ...(dependencies.connectPrivateTargetedSearch
               ? { commandConnect: dependencies.connectPrivateTargetedSearch }
               : {}),
@@ -376,7 +398,13 @@ export async function assembleProductionWebRuntime(
               const nativeMonitoring =
                 classifyProductionNativeMonitoring(input);
               const nativeTargeted = classifyProductionTargetedSearch(input);
-              if (nativeAddition || nativeMonitoring || nativeTargeted) {
+              const nativeGrab = classifyProductionReleaseGrab(input);
+              if (
+                nativeAddition ||
+                nativeMonitoring ||
+                nativeTargeted ||
+                nativeGrab
+              ) {
                 const source = "draftId" in input ? input.draftId : null;
                 const pin = source ? pins.find(source) : null;
                 if (
@@ -390,9 +418,16 @@ export async function assembleProductionWebRuntime(
                           input,
                         ) ||
                         !isSingletonProductionMonitoring(input)
-                      : !config.nativeTargetedSearchEnabled ||
-                        !productionTargetedSearchRoleAllows(identity, input) ||
-                        !admitsSingletonProductionTargetedSearch(input)) ||
+                      : nativeTargeted
+                        ? !config.nativeTargetedSearchEnabled ||
+                          !productionTargetedSearchRoleAllows(
+                            identity,
+                            input,
+                          ) ||
+                          !admitsSingletonProductionTargetedSearch(input)
+                        : !config.nativeReleaseGrabEnabled ||
+                          !productionReleaseGrabRoleAllows(identity, input) ||
+                          !admitsSingletonProductionReleaseGrab(input)) ||
                   !pin ||
                   pin.allowPlainHttp === true ||
                   !pin.baseUrl.startsWith("https://")
@@ -412,7 +447,8 @@ export async function assembleProductionWebRuntime(
                 if (
                   (nativeAddition?.administration ||
                     nativeMonitoring?.administration ||
-                    nativeTargeted?.administration) &&
+                    nativeTargeted?.administration ||
+                    nativeGrab?.administration) &&
                   "enable" in input &&
                   input.enable === true
                 ) {
@@ -449,7 +485,9 @@ export async function assembleProductionWebRuntime(
                   ? productionNativeMonitoringPermissions(input)
                   : nativeTargeted
                     ? productionTargetedSearchPermissions(input)
-                    : customWebReadPermissions(input);
+                    : nativeGrab
+                      ? productionReleaseGrabPermissions(input)
+                      : customWebReadPermissions(input);
               const required = base
                 ? [
                     ...new Set([
@@ -860,6 +898,7 @@ export async function assembleProductionWebRuntime(
       productionNativeAdditions: config.nativeAdditionsEnabled === true,
       productionNativeMonitoring: config.nativeMonitoringEnabled === true,
       productionTargetedSearch: config.nativeTargetedSearchEnabled === true,
+      productionNativeReleaseGrab: config.nativeReleaseGrabEnabled === true,
       async readBusinessCapabilities(actor, digest) {
         const identity = await lease.readWebBusinessRoleProof(actor, digest);
         return identity
@@ -869,6 +908,7 @@ export async function assembleProductionWebRuntime(
               config.nativeAdditionsEnabled === true,
               config.nativeMonitoringEnabled === true,
               config.nativeTargetedSearchEnabled === true,
+              config.nativeReleaseGrabEnabled === true,
             )
           : null;
       },

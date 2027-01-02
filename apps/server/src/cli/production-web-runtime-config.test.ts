@@ -207,3 +207,38 @@ test("targeted search is an independent opt-in requiring pinned source approval"
     }),
   ).not.toHaveProperty("nativeTargetedSearchEnabled");
 });
+
+test("explicit release grab opt-in is independent and requires mounted source approval", () => {
+  expect(readProductionWebRuntimeConfig(env)).not.toHaveProperty(
+    "nativeReleaseGrabEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_PRODUCTION_RELEASE_GRAB: "1",
+    }),
+  ).toBeNull();
+  const source = { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "/run/sources.json" };
+  expect(
+    readProductionWebRuntimeConfig({
+      ...source,
+      ARRPILOT_PRODUCTION_RELEASE_GRAB: "yes",
+    }),
+  ).toBeNull();
+  const value = readProductionWebRuntimeConfig({
+    ...source,
+    ARRPILOT_PRODUCTION_RELEASE_GRAB: "1",
+  });
+  expect(value).toMatchObject({
+    nativeReleaseGrabEnabled: true,
+    releaseReady: false,
+  });
+  expect(value).not.toHaveProperty("nativeTargetedSearchEnabled");
+  expect(value).not.toHaveProperty("nativeAdditionsEnabled");
+  expect(
+    readProductionWebRuntimeConfig({
+      ...source,
+      ARRPILOT_PRODUCTION_RELEASE_GRAB: "0",
+    }),
+  ).not.toHaveProperty("nativeReleaseGrabEnabled");
+});

@@ -269,6 +269,7 @@ test("production business capability hints expose no administrator or native mut
     wantedPreferences: false,
     wantedPreferencesWrite: false,
     nativeTargetedSearch: false,
+    nativeReleaseGrab: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
     statistics: false,
@@ -305,6 +306,7 @@ test("production business capability hints expose no administrator or native mut
     wantedPreferences: false,
     wantedPreferencesWrite: false,
     nativeTargetedSearch: false,
+    nativeReleaseGrab: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
     statistics: false,
@@ -341,6 +343,7 @@ test("production business capability hints expose no administrator or native mut
     wantedPreferences: false,
     wantedPreferencesWrite: false,
     nativeTargetedSearch: false,
+    nativeReleaseGrab: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
     statistics: false,
@@ -857,6 +860,7 @@ test("wanted preference read and local write are distinct and never confer nativ
     wantedPreferences: true,
     wantedPreferencesWrite: false,
     nativeTargetedSearch: false,
+    nativeReleaseGrab: false,
   });
   expect(
     projectProductionBusinessCapabilities(writeRole, true, false, false, true),
@@ -864,6 +868,7 @@ test("wanted preference read and local write are distinct and never confer nativ
     wantedPreferences: true,
     wantedPreferencesWrite: true,
     nativeTargetedSearch: false,
+    nativeReleaseGrab: false,
   });
   expect(
     projectProductionBusinessCapabilities(
@@ -883,4 +888,66 @@ test("wanted preference read and local write are distinct and never confer nativ
       writeRole.permissions,
     ),
   ).toEqual(["preferences:write"]);
+});
+
+test("release grab requires independent role permission, ordinary release read grants cannot select or execute", async () => {
+  const {
+    projectProductionBusinessCapabilities,
+    productionReleaseGrabPermissions,
+    productionReleaseGrabRoleAllows,
+  } = await import("./custom-web-action-policy.js");
+  const execute = { action: "release-grab-execute" };
+  const readRole = {
+    kind: "custom" as const,
+    roleKey: "custom:reader",
+    roleRevision: 1,
+    assignmentRevision: 1,
+    permissions: ["library:read", "quality:read", "releases:search"] as const,
+  };
+  const writer = {
+    ...readRole,
+    permissions: [...readRole.permissions, "release:grab"] as const,
+  };
+  expect(productionReleaseGrabPermissions(execute)).toEqual([
+    "library:read",
+    "releases:search",
+    "release:grab",
+  ]);
+  expect(productionReleaseGrabRoleAllows(readRole, execute)).toBe(false);
+  expect(productionReleaseGrabRoleAllows(writer, execute)).toBe(true);
+  expect(
+    productionReleaseGrabRoleAllows(writer, {
+      action: "release-grab-access-prepare",
+    }),
+  ).toBe(false);
+  expect(
+    productionReleaseGrabRoleAllows(
+      { kind: "builtin", roleKey: "user" },
+      execute,
+    ),
+  ).toBe(false);
+  expect(
+    projectProductionBusinessCapabilities(
+      writer,
+      true,
+      false,
+      false,
+      false,
+      true,
+    ),
+  ).toMatchObject({
+    releaseSearch: true,
+    nativeReleaseGrab: true,
+    nativeTargetedSearch: false,
+  });
+  expect(
+    projectProductionBusinessCapabilities(
+      writer,
+      true,
+      true,
+      true,
+      true,
+      false,
+    ),
+  ).toMatchObject({ releaseSearch: true, nativeReleaseGrab: false });
 });
