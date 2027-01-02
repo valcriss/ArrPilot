@@ -98,10 +98,60 @@ export function classifyProductionNativeAddition(input: unknown) {
       ) ?? null)
     : null;
 }
+// Only exact single-target monitoring, never modes, group edits, undo, rules or search.
+const nativeMonitoringActions = new Map([
+  ["movie-monitoring-access-status", { kind: "movie", administration: true }],
+  ["movie-monitoring-access-prepare", { kind: "movie", administration: true }],
+  ["movie-monitoring-access-confirm", { kind: "movie", administration: true }],
+  ["movie-monitoring-inspect", { kind: "movie", administration: false }],
+  ["movie-monitoring-prepare", { kind: "movie", administration: false }],
+  ["movie-monitoring-confirm", { kind: "movie", administration: false }],
+  ["movie-monitoring-receipt", { kind: "movie", administration: false }],
+  ["movie-monitoring-reconcile", { kind: "movie", administration: false }],
+  [
+    "episode-monitoring-access-status",
+    { kind: "episode", administration: true },
+  ],
+  [
+    "episode-monitoring-access-prepare",
+    { kind: "episode", administration: true },
+  ],
+  [
+    "episode-monitoring-access-confirm",
+    { kind: "episode", administration: true },
+  ],
+  ["episode-monitoring-inspect", { kind: "episode", administration: false }],
+  ["episode-monitoring-prepare", { kind: "episode", administration: false }],
+  ["episode-monitoring-confirm", { kind: "episode", administration: false }],
+  ["episode-monitoring-receipt", { kind: "episode", administration: false }],
+  ["episode-monitoring-reconcile", { kind: "episode", administration: false }],
+] as const);
+export function classifyProductionNativeMonitoring(input: unknown) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const action = (input as Record<string, unknown>).action;
+  return typeof action === "string"
+    ? (nativeMonitoringActions.get(
+        action as Parameters<typeof nativeMonitoringActions.get>[0],
+      ) ?? null)
+    : null;
+}
+export function isSingletonProductionMonitoring(input: unknown) {
+  if (!classifyProductionNativeMonitoring(input)) return false;
+  const row = input as Record<string, unknown>;
+  if (row.action !== "episode-monitoring-prepare") return true;
+  const q = row.query;
+  return (
+    !!q &&
+    typeof q === "object" &&
+    Array.isArray((q as Record<string, unknown>).positions) &&
+    ((q as Record<string, unknown>).positions as unknown[]).length === 1
+  );
+}
 export function admitsProductionSourceAction(
   input: unknown,
   review: boolean,
   nativeAdditionsEnabled = false,
+  nativeMonitoringEnabled = false,
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const value = input as Record<string, unknown>;
@@ -109,6 +159,12 @@ export function admitsProductionSourceAction(
     return productionReleaseSearchInput.safeParse(value.query).success;
   if (classifyProductionNativeAddition(input))
     return !review && nativeAdditionsEnabled;
+  if (classifyProductionNativeMonitoring(input))
+    return (
+      !review &&
+      nativeMonitoringEnabled &&
+      isSingletonProductionMonitoring(input)
+    );
   if (!review && value.action === "lists-save") {
     const operation = value.operation;
     if (!operation || typeof operation !== "object" || Array.isArray(operation))

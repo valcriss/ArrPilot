@@ -1,3 +1,4 @@
+import { BusinessMonitor } from "./private-business-monitor";
 import { BusinessRelease } from "./private-business-release";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -33,6 +34,8 @@ type Capabilities = {
   catalogue: boolean;
   metadataSearch: boolean;
   releaseSearch: boolean;
+  nativeMovieMonitoring: boolean;
+  nativeEpisodeMonitoring: boolean;
   nativeMovieAddition: boolean;
   nativeSeriesAddition: boolean;
   statistics: boolean;
@@ -87,6 +90,8 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       "catalogue",
       "metadataSearch",
       "releaseSearch",
+      "nativeMovieMonitoring",
+      "nativeEpisodeMonitoring",
       "nativeMovieAddition",
       "nativeSeriesAddition",
       "statistics",
@@ -113,12 +118,17 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
     ((capabilities.nativeMovieAddition || capabilities.nativeSeriesAddition) &&
       !capabilities.metadataSearch) ||
     (capabilities.goalsWrite && !capabilities.goals) ||
-    (capabilities.releaseSearch && !capabilities.catalogue) ||
+    ((capabilities.releaseSearch ||
+      capabilities.nativeMovieMonitoring ||
+      capabilities.nativeEpisodeMonitoring) &&
+      !capabilities.catalogue) ||
     (!capabilities.configured &&
       (capabilities.sources ||
         capabilities.catalogue ||
         capabilities.metadataSearch ||
         capabilities.releaseSearch ||
+        capabilities.nativeMovieMonitoring ||
+        capabilities.nativeEpisodeMonitoring ||
         capabilities.nativeMovieAddition ||
         capabilities.nativeSeriesAddition ||
         capabilities.statistics ||
@@ -141,6 +151,8 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.catalogue ||
         capabilities.metadataSearch ||
         capabilities.releaseSearch ||
+        capabilities.nativeMovieMonitoring ||
+        capabilities.nativeEpisodeMonitoring ||
         capabilities.nativeMovieAddition ||
         capabilities.nativeSeriesAddition ||
         capabilities.statistics ||
@@ -561,6 +573,23 @@ function CataloguePanel({
                           : "businessUnknownFile",
                     )}
                   </small>
+                  {(kind === "film"
+                    ? context.capabilities.nativeMovieMonitoring
+                    : context.capabilities.nativeEpisodeMonitoring) &&
+                    source &&
+                    row.canonicalId !== null && (
+                      <BusinessMonitor
+                        context={context}
+                        source={source}
+                        kind={kind}
+                        nativeId={row.nativeId}
+                        canonicalId={row.canonicalId}
+                        title={row.title}
+                        locale={locale}
+                        beginRead={beginRead}
+                        onDenied={onDenied}
+                      />
+                    )}
                   {context.capabilities.releaseSearch && source && (
                     <BusinessRelease
                       key={row.source + ":" + row.nativeId}

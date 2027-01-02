@@ -9,9 +9,13 @@ import {
   customWebRoleAllows,
   productionNativeAdditionPermissions,
   productionNativeAdditionRoleAllows,
+  productionNativeMonitoringPermissions,
+  productionNativeMonitoringRoleAllows,
 } from "./custom-web-action-policy.js";
 import {
   classifyProductionNativeAddition,
+  classifyProductionNativeMonitoring,
+  isSingletonProductionMonitoring,
   productionSourceSelectorsAdmitted,
 } from "./production-source-action-policy.js";
 import { readPrivateArrApprovalFile } from "../infrastructure/private-arr-approval-file.js";
@@ -64,6 +68,12 @@ export async function assembleProductionWebRuntime(
     >;
     connectPrivateSeriesAddition?: ReturnType<
       typeof import("../network/local-verified-sonarr-series-addition-channel.js").createLocalVerifiedSeriesAdditionChannel
+    >;
+    connectPrivateMovieMonitoring?: ReturnType<
+      typeof import("../network/local-verified-radarr-movie-monitoring-channel.js").createLocalVerifiedMovieMonitoringChannel
+    >;
+    connectPrivateEpisodeMonitoring?: ReturnType<
+      typeof import("../network/local-verified-sonarr-episode-monitoring-channel.js").createLocalVerifiedEpisodeMonitoringChannel
     >;
   }> = {},
 ) {
@@ -289,6 +299,16 @@ export async function assembleProductionWebRuntime(
             productionMetadataReviews: true,
             productionReleaseReviews: true,
             productionNativeAdditions: config.nativeAdditionsEnabled === true,
+            productionNativeMonitoring: config.nativeMonitoringEnabled === true,
+            ...(dependencies.connectPrivateMovieMonitoring
+              ? {
+                  movieMonitorConnect:
+                    dependencies.connectPrivateMovieMonitoring,
+                }
+              : {}),
+            ...(dependencies.connectPrivateEpisodeMonitoring
+              ? { monitorConnect: dependencies.connectPrivateEpisodeMonitoring }
+              : {}),
             ...(dependencies.connectPrivateArrRead
               ? { connect: dependencies.connectPrivateArrRead }
               : {}),
@@ -341,12 +361,18 @@ export async function assembleProductionWebRuntime(
               )
                 return { state: "denied" } as const;
               const nativeAddition = classifyProductionNativeAddition(input);
-              if (nativeAddition) {
+              const nativeMonitoring =
+                classifyProductionNativeMonitoring(input);
+              if (nativeAddition || nativeMonitoring) {
                 const source = "draftId" in input ? input.draftId : null;
                 const pin = source ? pins.find(source) : null;
                 if (
-                  !config.nativeAdditionsEnabled ||
-                  !productionNativeAdditionRoleAllows(identity, input) ||
+                  (nativeAddition
+                    ? !config.nativeAdditionsEnabled ||
+                      !productionNativeAdditionRoleAllows(identity, input)
+                    : !config.nativeMonitoringEnabled ||
+                      !productionNativeMonitoringRoleAllows(identity, input) ||
+                      !isSingletonProductionMonitoring(input)) ||
                   !pin ||
                   pin.allowPlainHttp === true ||
                   !pin.baseUrl.startsWith("https://")
@@ -359,7 +385,8 @@ export async function assembleProductionWebRuntime(
                 // actual ledger separately requires live MFA and atomically
                 // checks the activation/epoch. Revocation is never delayed.
                 if (
-                  nativeAddition?.administration &&
+                  (nativeAddition?.administration ||
+                    nativeMonitoring?.administration) &&
                   "enable" in input &&
                   input.enable === true
                 ) {
@@ -392,7 +419,9 @@ export async function assembleProductionWebRuntime(
               }
               const base = nativeAddition
                 ? productionNativeAdditionPermissions(input)
-                : customWebReadPermissions(input);
+                : nativeMonitoring
+                  ? productionNativeMonitoringPermissions(input)
+                  : customWebReadPermissions(input);
               const required = base
                 ? [
                     ...new Set([
@@ -801,6 +830,7 @@ export async function assembleProductionWebRuntime(
       },
       privateSourceSetup: true,
       productionNativeAdditions: config.nativeAdditionsEnabled === true,
+      productionNativeMonitoring: config.nativeMonitoringEnabled === true,
       async readBusinessCapabilities(actor, digest) {
         const identity = await lease.readWebBusinessRoleProof(actor, digest);
         return identity
@@ -808,6 +838,7 @@ export async function assembleProductionWebRuntime(
               identity,
               pins !== undefined,
               config.nativeAdditionsEnabled === true,
+              config.nativeMonitoringEnabled === true,
             )
           : null;
       },

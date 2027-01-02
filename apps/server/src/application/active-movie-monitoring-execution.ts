@@ -620,6 +620,14 @@ export function createActiveMovieMonitoringExecution(
       !(await cap.permission.stillSignedIn())
     )
       return denied;
+    const customProof = customNativeWebProof(
+      cap.permission.customRead,
+      cap.channel,
+      cap.sessionDigest,
+      "movie:monitor",
+    );
+    if (customProof === null) return denied;
+    const customRead = customProof ? cap.permission.customRead : undefined;
     const source = q.data.source,
       pin = approval.find(source);
     if (!pin) return denied;
@@ -651,7 +659,14 @@ export function createActiveMovieMonitoringExecution(
             pin.address,
             digest,
             openEnvelope,
+            ...(customRead ? ([customRead] as const) : []),
           );
+      const initialBinding = await binding();
+      if (
+        !initialBinding ||
+        (!customRead && initialBinding.revision !== i.revision)
+      )
+        return denied;
       const readAllowed = async () => {
         if (
           cap.permission.signal.aborted ||
@@ -668,7 +683,7 @@ export function createActiveMovieMonitoringExecution(
           b?.id === source &&
           b.kind === "radarr" &&
           b.baseUrl === pin.baseUrl &&
-          b.revision === i.revision &&
+          b.revision === initialBinding.revision &&
           !cap.permission.signal.aborted &&
           (await cap.permission.stillSignedIn())
         );
@@ -686,7 +701,8 @@ export function createActiveMovieMonitoringExecution(
                 pin.address,
                 digest,
                 openEnvelope,
-                i.revision,
+                initialBinding.revision,
+                ...(customRead ? ([customRead] as const) : []),
               )
             : null,
       });

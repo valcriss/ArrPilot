@@ -1,5 +1,6 @@
 import {
   classifyProductionNativeAddition,
+  classifyProductionNativeMonitoring,
   isProductionMetadataReview,
 } from "./production-source-action-policy.js";
 import type {
@@ -347,12 +348,34 @@ export function productionNativeAdditionRoleAllows(
   return !!required && customWebRoleAllows(identity.permissions, required);
 }
 
+export function productionNativeMonitoringPermissions(
+  input: unknown,
+): readonly BusinessPermission[] | null {
+  const operation = classifyProductionNativeMonitoring(input);
+  return !operation || operation.administration
+    ? null
+    : [
+        "library:read",
+        operation.kind === "movie" ? "movie:monitor" : "series:monitor",
+      ];
+}
+export function productionNativeMonitoringRoleAllows(
+  identity: WebBusinessRoleProof,
+  input: unknown,
+) {
+  if (!classifyProductionNativeMonitoring(input)) return false;
+  if (identity.kind === "builtin") return identity.roleKey === "administrator";
+  const required = productionNativeMonitoringPermissions(input);
+  return !!required && customWebRoleAllows(identity.permissions, required);
+}
+
 /** Only business read actions already admitted by the production source
  * policy. These flags are presentation hints; every POST still reauthorizes. */
 export function projectProductionBusinessCapabilities(
   identity: import("@arrpilot/database").WebBusinessRoleProof,
   configured: boolean,
   nativeAdditionsEnabled = false,
+  nativeMonitoringEnabled = false,
 ) {
   const allows = (action: string, review?: string, category?: string) => {
     if (!configured) return false;
@@ -383,6 +406,20 @@ export function projectProductionBusinessCapabilities(
       nativeAdditionsEnabled &&
       productionNativeAdditionRoleAllows(identity, {
         action: "series-addition-availability",
+      }),
+    nativeMovieMonitoring:
+      configured &&
+      nativeMonitoringEnabled &&
+      allows("library-search") &&
+      productionNativeMonitoringRoleAllows(identity, {
+        action: "movie-monitoring-inspect",
+      }),
+    nativeEpisodeMonitoring:
+      configured &&
+      nativeMonitoringEnabled &&
+      allows("library-search") &&
+      productionNativeMonitoringRoleAllows(identity, {
+        action: "episode-monitoring-inspect",
       }),
     metadataSearch:
       allows("review", "radarr-lookup") &&

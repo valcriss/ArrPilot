@@ -302,3 +302,5 @@ contrôler le SHA-256 externe puis `sha256sum --strict -c SHA256SUMS`. Le workfl
 vérifié dans l'artefact `candidate-deployment-config` après les deux pulls
 natifs anonymes et attestations. L'archive candidate n'est pas une release
 stable et ne doit pas être publiée comme telle.
+
+The source overlay also accepts `ARRPILOT_PRODUCTION_NATIVE_MONITORING=1` (default `0`) independently of native additions. Only exact single movie/episode Web monitoring is admitted, subject to the separate source capability, role, MFA, explicit review/confirmation and pinned HTTPS. It does not expose batch/mode/policy/undo/rule operations, automatic search or MCP writes.

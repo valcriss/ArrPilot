@@ -284,3 +284,66 @@ test("production release review admits only explicit bounded consultative reques
   ])
     expect(admitsProductionSourceAction(request(q), true, true)).toBe(false);
 });
+
+test("monitoring production flag admits exact singleton operations only", () => {
+  for (const kind of ["movie", "episode"]) {
+    for (const action of [
+      "access-status",
+      "access-prepare",
+      "access-confirm",
+      "inspect",
+      "confirm",
+      "receipt",
+      "reconcile",
+    ]) {
+      const input = { action: kind + "-monitoring-" + action };
+      expect(admitsProductionSourceAction(input, false, true, false)).toBe(
+        false,
+      );
+      expect(admitsProductionSourceAction(input, false, false, true)).toBe(
+        true,
+      );
+      expect(admitsProductionSourceAction(input, true, false, true)).toBe(
+        false,
+      );
+    }
+  }
+  expect(
+    admitsProductionSourceAction(
+      {
+        action: "episode-monitoring-prepare",
+        query: { positions: [{ seasonNumber: 1, episodeNumber: 2 }] },
+      },
+      false,
+      false,
+      true,
+    ),
+  ).toBe(true);
+  for (const positions of [
+    [],
+    [
+      { seasonNumber: 1, episodeNumber: 2 },
+      { seasonNumber: 1, episodeNumber: 3 },
+    ],
+    null,
+  ])
+    expect(
+      admitsProductionSourceAction(
+        { action: "episode-monitoring-prepare", query: { positions } },
+        false,
+        true,
+        true,
+      ),
+    ).toBe(false);
+  for (const action of [
+    "movie-monitoring-batch-confirm",
+    "episode-mode-confirm",
+    "episode-monitoring-undo-confirm",
+    "series-policy-confirm",
+    "monitoring-rule",
+    "targeted-search-execute",
+  ])
+    expect(admitsProductionSourceAction({ action }, false, true, true)).toBe(
+      false,
+    );
+});

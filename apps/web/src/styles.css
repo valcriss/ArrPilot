@@ -1199,3 +1199,15 @@ select {
 .business-release-coordinates input {
   max-width: 8rem;
 }
+
+.business-native-monitor {
+  min-width: 0;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+.business-native-monitor select {
+  max-width: 100%;
+}
+.business-native-monitor code {
+  overflow-wrap: anywhere;
+}

@@ -1418,6 +1418,7 @@ export function createLocalWebLoginRoutes(
     ) => Promise<z.infer<typeof fixtureAdditionBatchResult> | null>;
     privateSourceSetup?: boolean;
     productionNativeAdditions?: boolean;
+    productionNativeMonitoring?: boolean;
     readBusinessCapabilities?: (
       actor: string,
       digest: Uint8Array,
@@ -1741,6 +1742,7 @@ export function createLocalWebLoginRoutes(
     readFixtureDestinationReferences,
     privateSourceSetup,
     productionNativeAdditions,
+    productionNativeMonitoring,
     readBusinessCapabilities,
     activeConnections,
     previewPrivateDestination,
@@ -1779,6 +1781,7 @@ export function createLocalWebLoginRoutes(
       "readLocalAccountDirectory",
       "privateSourceSetup",
       "productionNativeAdditions",
+      "productionNativeMonitoring",
       "readBusinessCapabilities",
       "activeConnections",
       "privateDraftAddition",
@@ -4409,6 +4412,7 @@ export function createLocalWebLoginRoutes(
             input.value,
             reviewing,
             productionNativeAdditions === true,
+            productionNativeMonitoring === true,
           )
         )
           return reply(response, 404);
