@@ -546,7 +546,7 @@ test("additional read scopes are explicit, immutable, MAC-bound and never added 
 
 test("production grant for a custom role can never exceed its exact persisted scope, source or revision", async (t) => {
   const f = await fixture(t),
-    store = f.create(),
+    store = f.create({ enablePreferenceWrite: true }),
     role = "custom:family",
     customDigest = Buffer.alloc(32, 99);
   const {
@@ -560,7 +560,12 @@ test("production grant for a custom role can never exceed its exact persisted sc
     insertCustomRoleDefinitionWithinWriter(
       db,
       role,
-      ["library:read", "calendar:read"],
+      [
+        "library:read",
+        "calendar:read",
+        "preferences:read",
+        "preferences:write",
+      ],
       start - 1500,
     );
     db.prepare("UPDATE user_accounts SET role_key=? WHERE id='other'").run(
@@ -644,6 +649,14 @@ test("production grant for a custom role can never exceed its exact persisted sc
     false,
   );
   assert.equal(
+    await activate(
+      "custom-write",
+      sourceA,
+      "library:read preferences:read preferences:write",
+    ),
+    false,
+  );
+  assert.equal(
     await activate("custom-ok", sourceA, "library:read calendar:read"),
     true,
   );
@@ -677,4 +690,219 @@ test("production grant for a custom role can never exceed its exact persisted sc
   );
   assert.equal((await store.list("owner"))?.items.length, 0);
   store.close();
+});
+
+test("explicit production preference write consent binds exact actor, client, source revision, expiry and cancellation; read grants do not authorize mutation", async (t) => {
+  const f = await fixture(t);
+  const disabled = f.create();
+  const store = f.create({ enablePreferenceWrite: true });
+  const scopes = "library:read preferences:read preferences:write";
+  const signal = new globalThis.AbortController();
+  const expiry = Math.floor(start / 1000) + 60;
+  assert.equal(
+    await f.activate(
+      disabled,
+      "disallowed",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      scopes,
+    ),
+    false,
+  );
+  f.sql((db) => {
+    db.exec("BEGIN IMMEDIATE");
+    db.prepare("DELETE FROM arr_instance_connections WHERE instance_id=?").run(
+      sourceC,
+    );
+    db.prepare(
+      "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+    ).run(
+      sourceC,
+      "http://synthetic.invalid/",
+      "fixture-envelope",
+      "192.168.244.1",
+      "7.0.3.10918",
+      start,
+      "33333333-3333-4333-8333-333333333333",
+    );
+    db.exec("COMMIT");
+  });
+  assert.equal(
+    await f.activate(
+      store,
+      "http-denied",
+      chatgpt,
+      [sourceC],
+      digestA,
+      "owner",
+      scopes,
+    ),
+    false,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "http-read",
+      chatgpt,
+      [sourceC],
+      digestA,
+      "owner",
+      "library:read preferences:read",
+    ),
+    true,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "read-only",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      "library:read preferences:read",
+    ),
+    true,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "write-grant",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      scopes,
+    ),
+    true,
+  );
+  const row = f.sql((db) =>
+    db.prepare("SELECT * FROM oauth_prod_preference_write_bindings").get(),
+  );
+  assert.equal(row.source_id, sourceA);
+  const rev = row.binding_revision;
+  const check = (
+    client = chatgpt,
+    id = "write-grant",
+    actor = "owner",
+    source = sourceA,
+    revision = rev,
+    expires = expiry,
+    abort = signal.signal,
+  ) =>
+    store.preferenceWriteAllowed(
+      client,
+      id,
+      actor,
+      source,
+      revision,
+      expires,
+      abort,
+    );
+  assert.equal(await check(), true);
+  assert.equal(await check(chatgpt, "read-only"), false);
+  assert.equal(await check(manual), false);
+  assert.equal(await check(chatgpt, "write-grant", "other"), false);
+  assert.equal(await check(chatgpt, "write-grant", "owner", sourceB), false);
+  assert.equal(
+    await check(chatgpt, "write-grant", "owner", sourceA, "a".repeat(64)),
+    false,
+  );
+  assert.equal(
+    await check(
+      chatgpt,
+      "write-grant",
+      "owner",
+      sourceA,
+      rev,
+      Math.floor(start / 1000),
+    ),
+    false,
+  );
+  const aborted = globalThis.AbortSignal.abort();
+  assert.equal(
+    await check(chatgpt, "write-grant", "owner", sourceA, rev, expiry, aborted),
+    false,
+  );
+  assert.throws(
+    () =>
+      f.sql((db) =>
+        db
+          .prepare(
+            "UPDATE oauth_prod_preference_write_bindings SET binding_revision=?",
+          )
+          .run("a".repeat(64)),
+      ),
+    /IMMUTABLE/,
+  );
+  f.sql((db) => {
+    db.prepare("DELETE FROM oauth_prod_preference_write_bindings").run();
+    db.prepare(
+      "INSERT INTO oauth_prod_preference_write_bindings VALUES (?,?,?,?)",
+    ).run(row.grant_digest, sourceA, rev, "b".repeat(64));
+  });
+  assert.equal(await check(), false);
+  f.sql((db) => {
+    db.prepare("DELETE FROM oauth_prod_preference_write_bindings").run();
+    db.prepare(
+      "INSERT INTO oauth_prod_preference_write_bindings VALUES (?,?,?,?)",
+    ).run(row.grant_digest, sourceA, rev, row.binding_mac);
+  });
+  assert.equal(await check(), true);
+  f.sql((db) =>
+    db
+      .prepare(
+        "UPDATE arr_instance_connections SET activation_id=? WHERE instance_id=?",
+      )
+      .run("22222222-2222-4222-8222-222222222222", sourceA),
+  );
+  assert.equal(await check(), false);
+  assert.equal(await store.revokeGrant(chatgpt, "write-grant", "owner"), true);
+  assert.equal(await check(), false);
+  assert.equal(
+    f.sql(
+      (db) =>
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM oauth_prod_preference_write_bindings",
+          )
+          .get().n,
+    ),
+    0,
+  );
+  f.sql((db) =>
+    db
+      .prepare("UPDATE user_accounts SET role_key='observer' WHERE id='other'")
+      .run(),
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "observer",
+      chatgpt,
+      [sourceA],
+      digestOther,
+      "other",
+      scopes,
+    ),
+    false,
+  );
+  signal.abort();
+  assert.equal(await check(), false);
+  assert.equal(
+    await f.activate(
+      store,
+      "disabled-after-consent",
+      chatgpt,
+      [sourceB],
+      digestA,
+      "owner",
+      scopes,
+    ),
+    true,
+  );
+  assert.ok(await store.read(chatgpt, "disabled-after-consent"));
+  assert.equal(await disabled.read(chatgpt, "disabled-after-consent"), null);
+  assert.equal(await store.read(chatgpt, "disabled-after-consent"), null);
 });

@@ -529,6 +529,7 @@ import type { createLocalMcpPrivateCataloguePage } from "../application/local-mc
 import {
   privatePersonalMediaPreferenceInput,
   privatePersonalMediaPreferenceWriteInput,
+  productionPersonalMediaPreferenceWriteInput,
   privatePersonalMediaPreferenceOutput,
   matchesPrivatePersonalMediaPreference,
 } from "../application/private-personal-media-preference.js";
@@ -694,6 +695,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
   verifier: OAuthTokenVerifier;
   readPage: ReadPage;
   productionScopeGating?: true;
+  productionPreferenceWrite?: true;
   readCalendarPage?: ReadPage;
   listInstances?: ReturnType<typeof createProductionMcpInstanceList>;
   readEpisodes?: ReadEpisodes;
@@ -842,6 +844,14 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
     typeof createLocalMcpPersonalPreferenceWriter
   >;
 }) {
+  if (
+    options.productionPreferenceWrite &&
+    (!options.productionScopeGating ||
+      options.originMode !== "trusted-https-edge" ||
+      !options.writePersonalPreference ||
+      !options.readPersonalPreference)
+  )
+    throw new Error("Production preference-write endpoint unavailable");
   const libraryAppHtml = options.libraryOverview
     ? loadLibraryOverviewApp()
     : null;
@@ -880,6 +890,13 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
       const mayScope = (scope: string) =>
         !options.productionScopeGating ||
         authInfo?.scopes.includes(scope) === true;
+      const legacyPreferenceWrite = () =>
+        !options.productionScopeGating &&
+        authInfo?.scopes.includes("preferences:write") === true;
+      const personalPreferenceWrite = () =>
+        authInfo?.scopes.includes("preferences:write") === true &&
+        (!options.productionScopeGating ||
+          options.productionPreferenceWrite === true);
       if (authInfo?.scopes.includes("library:read")) {
         registerPrivateMcpGuidance(server);
         const readers = options.productionScopeGating
@@ -1491,13 +1508,10 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 return denied();
               return answer({
                 ...out.data,
-                canEdit:
-                  out.data.canEdit &&
-                  authInfo.scopes.includes("preferences:write"),
+                canEdit: out.data.canEdit && legacyPreferenceWrite(),
                 goals: out.data.goals.map((g) => ({
                   ...g,
-                  canEdit:
-                    g.canEdit && authInfo.scopes.includes("preferences:write"),
+                  canEdit: g.canEdit && legacyPreferenceWrite(),
                 })),
               });
             } catch {
@@ -1534,9 +1548,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
                 ...out.data,
                 goal: {
                   ...out.data.goal,
-                  canEdit:
-                    out.data.goal.canEdit &&
-                    authInfo.scopes.includes("preferences:write"),
+                  canEdit: out.data.goal.canEdit && legacyPreferenceWrite(),
                 },
               });
             } catch {
@@ -1671,10 +1683,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             }
           },
         );
-        if (
-          qualityGoalWriter &&
-          authInfo.scopes.includes("preferences:write")
-        ) {
+        if (qualityGoalWriter && legacyPreferenceWrite()) {
           server.registerTool(
             "set_quality_goal_notification_preference",
             {
@@ -1907,8 +1916,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               signal.aborted ||
               out.data.state !== "visible" ||
               !matchesWatchEntry(out.data, input) ||
-              (out.data.canEdit &&
-                !authInfo.scopes.includes("preferences:write"))
+              (out.data.canEdit && !legacyPreferenceWrite())
             )
               return {
                 isError: true,
@@ -1974,7 +1982,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           );
         }
         const save = watch.save;
-        if (save && authInfo.scopes.includes("preferences:write"))
+        if (save && legacyPreferenceWrite())
           server.registerTool(
             "set_watch_status",
             {
@@ -2062,7 +2070,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               signal.aborted ||
               !matchesLibraryList(out.data, input) ||
               (out.data.state !== "visible" && out.data.state !== "listed") ||
-              (!authInfo.scopes.includes("preferences:write") &&
+              (!legacyPreferenceWrite() &&
                 (out.data.state === "visible"
                   ? out.data.list.canEdit
                   : out.data.canCreate ||
@@ -2123,7 +2131,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
         const save = lists.save;
-        if (save && authInfo.scopes.includes("preferences:write"))
+        if (save && legacyPreferenceWrite())
           server.registerTool(
             "update_personal_list",
             {
@@ -2207,8 +2215,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               signal.aborted ||
               out.data.state !== "visible" ||
               !matchesLibraryTaste(out.data, input) ||
-              (out.data.canEdit &&
-                !authInfo.scopes.includes("preferences:write"))
+              (out.data.canEdit && !legacyPreferenceWrite())
             )
               return {
                 isError: true,
@@ -2264,7 +2271,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
           },
         );
         const save = taste.save;
-        if (save && authInfo.scopes.includes("preferences:write"))
+        if (save && legacyPreferenceWrite())
           server.registerTool(
             "update_media_preferences",
             {
@@ -2348,8 +2355,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
               !output.success ||
               signal.aborted ||
               output.data.state !== "visible" ||
-              (output.data.canEdit &&
-                !authInfo.scopes.includes("preferences:write")) ||
+              (output.data.canEdit && !personalPreferenceWrite()) ||
               !matchesPrivatePersonalMediaPreference(output.data, input)
             )
               return {
@@ -2364,73 +2370,93 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             };
           },
         );
-      const writePersonalPreference = options.writePersonalPreference;
+      const writePersonalPreference =
+        options.productionScopeGating && !options.productionPreferenceWrite
+          ? undefined
+          : options.writePersonalPreference;
       if (
         writePersonalPreference &&
         authInfo?.scopes.includes("preferences:read") &&
-        authInfo.scopes.includes("preferences:write")
-      )
-        server.registerTool(
-          "write_local_arr_personal_preference",
-          {
-            description:
-              "Only after the user explicitly selects the exact personal preference change, save their own local priority, exclusion, deferred date and reason for a verified native item. Requires separately consented preferences:write. First read the item and submit its expectedVersion. A conflict requires a new read and choice; never retry a stale write. No change in Arr, no search/download.",
-            inputSchema: privatePersonalMediaPreferenceWriteInput,
-            outputSchema: privatePersonalMediaPreferenceOutput,
-            annotations: {
-              readOnlyHint: false,
-              destructiveHint: true,
-              idempotentHint: false,
-              openWorldHint: false,
-            },
+        personalPreferenceWrite()
+      ) {
+        const config = {
+          description:
+            "Only after the user explicitly selects the exact personal preference change, save their own local priority, exclusion, deferred date and reason for a verified native item. Requires separately consented preferences:write. First read the item and submit its expectedVersion. For production submit the complete native target and confirmedByUser=true. A conflict requires a new read and choice; never retry a stale write. No change in Arr, no search/download.",
+          outputSchema: privatePersonalMediaPreferenceOutput,
+          annotations: {
+            readOnlyHint: false,
+            destructiveHint: true,
+            idempotentHint: false,
+            openWorldHint: false,
           },
-          async (input, ctx) => {
-            const signal = AbortSignal.any([
-              AbortSignal.timeout(6000),
-              ctx.mcpReq.signal,
-            ]);
-            let result: Awaited<ReturnType<typeof writePersonalPreference>> =
-              null;
-            try {
-              if (!signal.aborted)
-                result = await writePersonalPreference(authInfo, input, signal);
-            } catch {
-              /* do not expose credentials or vendor details */
-            }
-            const output =
-              privatePersonalMediaPreferenceOutput.safeParse(result);
-            if (
-              !output.success ||
-              signal.aborted ||
-              output.data.state === "visible" ||
-              output.data.state === "unavailable" ||
-              !matchesPrivatePersonalMediaPreference(output.data, input) ||
-              (output.data.state === "saved" &&
-                (!output.data.canEdit ||
-                  output.data.preference.version !==
-                    input.expectedVersion + 1 ||
-                  output.data.preference.priority !==
-                    input.preference.priority ||
-                  output.data.preference.exclusion !==
-                    input.preference.exclusion ||
-                  output.data.preference.untilMs !== input.preference.untilMs ||
-                  output.data.preference.reason !== input.preference.reason))
-            )
-              return {
-                isError: true,
-                content: [
-                  {
-                    type: "text",
-                    text: "Personal preference write not confirmed. Read current preference before retrying.",
-                  },
-                ],
-              };
+        };
+        const handle = async (
+          input: z.infer<typeof privatePersonalMediaPreferenceWriteInput>,
+          ctx: ServerContext,
+        ) => {
+          const signal = AbortSignal.any([
+            AbortSignal.timeout(6000),
+            ctx.mcpReq.signal,
+          ]);
+          let result: Awaited<ReturnType<typeof writePersonalPreference>> =
+            null;
+          try {
+            if (!signal.aborted)
+              result = await writePersonalPreference(authInfo, input, signal);
+          } catch {
+            /* do not expose credentials or vendor details */
+          }
+          const output = privatePersonalMediaPreferenceOutput.safeParse(result);
+          if (
+            !output.success ||
+            signal.aborted ||
+            output.data.state === "visible" ||
+            output.data.state === "unavailable" ||
+            !matchesPrivatePersonalMediaPreference(output.data, input) ||
+            (output.data.state === "saved" &&
+              (!output.data.canEdit ||
+                output.data.preference.version !== input.expectedVersion + 1 ||
+                output.data.preference.priority !== input.preference.priority ||
+                output.data.preference.exclusion !==
+                  input.preference.exclusion ||
+                output.data.preference.untilMs !== input.preference.untilMs ||
+                output.data.preference.reason !== input.preference.reason))
+          )
             return {
-              content: [{ type: "text", text: JSON.stringify(output.data) }],
-              structuredContent: output.data,
+              isError: true,
+              content: [
+                {
+                  type: "text" as const,
+                  text: "Personal preference write not confirmed. Read current preference before retrying.",
+                },
+              ],
             };
-          },
-        );
+          return {
+            content: [
+              { type: "text" as const, text: JSON.stringify(output.data) },
+            ],
+            structuredContent: output.data,
+          };
+        };
+        if (options.productionPreferenceWrite)
+          server.registerTool(
+            "write_local_arr_personal_preference",
+            {
+              ...config,
+              inputSchema: productionPersonalMediaPreferenceWriteInput,
+            },
+            handle,
+          );
+        else
+          server.registerTool(
+            "write_local_arr_personal_preference",
+            {
+              ...config,
+              inputSchema: privatePersonalMediaPreferenceWriteInput,
+            },
+            handle,
+          );
+      }
       if (options.readEpisodes)
         registerLocalPrivateEpisodePageTool(
           server,
@@ -2833,7 +2859,7 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
             }
           },
         );
-        if (authInfo.scopes.includes("preferences:write")) {
+        if (legacyPreferenceWrite()) {
           server.registerTool(
             "create_calendar_subscription",
             {
@@ -7819,6 +7845,8 @@ export function createLocalMcpPrivateCatalogueEndpoint(options: {
         options.readMovieAdditionReceipt !== undefined &&
         options.reconcileMovieAdditionReceipt !== undefined,
       enablePreferenceWrite:
+        (!options.productionScopeGating ||
+          options.productionPreferenceWrite === true) &&
         options.writePersonalPreference !== undefined &&
         options.readPersonalPreference !== undefined,
       enableTargetedSearch:

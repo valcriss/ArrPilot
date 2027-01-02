@@ -24,6 +24,8 @@ test("account grant panel only accepts bounded redacted grant references, scopes
           "media:search",
           "supervision:read",
           "quality:read",
+          "releases:search",
+          "preferences:write",
         ],
       },
     ],

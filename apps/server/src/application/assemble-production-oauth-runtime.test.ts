@@ -19,6 +19,7 @@ const mock = vi.hoisted(() => ({
   preferenceWatch: vi.fn(),
   preferenceTaste: vi.fn(),
   preferenceRead: vi.fn(),
+  preferenceWriteService: vi.fn(),
   groupedCalendar: vi.fn(),
   watchCalendar: vi.fn(),
   personalCalendar: vi.fn(),
@@ -69,6 +70,12 @@ vi.mock("./local-mcp-private-arr.js", () => ({
   createLocalMcpWatchCalendar: mock.watchCalendar,
   createLocalMcpPersonalCalendar: mock.personalCalendar,
 }));
+vi.mock("./private-personal-media-preference.js", async (original) => ({
+  ...(await original<
+    typeof import("./private-personal-media-preference.js")
+  >()),
+  createPrivatePersonalMediaPreference: mock.preferenceWriteService,
+}));
 vi.mock("../http/local-mcp-private-catalogue-endpoint.js", () => ({
   createLocalMcpPrivateCatalogueEndpoint: mock.endpoint,
 }));
@@ -83,7 +90,8 @@ vi.mock("../http/local-bootstrap-json.js", () => ({
 }));
 const origin = "https://arrpilot.example.com",
   token = "ws1_" + Buffer.alloc(32, 9).toString("base64url");
-test("explicit production OAuth resource gates exact paths, browser grant management and shutdown", async () => {
+async function exerciseProductionOAuth(enablePreferenceWrite: boolean) {
+  vi.clearAllMocks();
   const key = createSecretKey(Buffer.alloc(32, 8));
   const state = { close: vi.fn() },
     consent = {
@@ -91,6 +99,8 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
       read: vi.fn(),
       close: vi.fn(),
       revokeReference: vi.fn(async () => true),
+      preferenceWriteAuthority: vi.fn(),
+      preferenceWriteAllowed: vi.fn(async () => true),
     },
     material = { close: vi.fn(), renewSameKeys: vi.fn(async () => {}) },
     interaction = { handle: vi.fn(async () => {}), close: vi.fn() },
@@ -182,7 +192,14 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
   mock.personalCalendar.mockReturnValue(personalCalendarRead);
 
   mock.endpoint.mockReturnValue(endpoint);
+  const pin = vi.fn();
+  pin.mockReturnValue(null);
+  const write = vi.fn(async () => ({ state: "saved" }));
+  mock.preferenceWriteService.mockReturnValue({
+    writeProductionOAuth: write,
+  });
   const options = {
+    enablePreferenceWrite,
     admission: {
       origin,
       proxyAddresses: ["127.0.0.1"],
@@ -192,7 +209,7 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
       oauthProviderKeys: () => ({ indexKey: key, encryptionKey: key }),
     },
     lease,
-    approval: { find: () => null },
+    approval: { find: pin },
     vault: { open: vi.fn() },
     resolveSession: session,
   } as unknown as Parameters<typeof assembleProductionOAuthRuntime>[0];
@@ -230,7 +247,9 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
       expect(surface[name].read).toBeTypeOf("function");
       expect(surface[name]).not.toHaveProperty("save");
     }
-    expect(surface).not.toHaveProperty("writePersonalPreference");
+    if (enablePreferenceWrite)
+      expect(surface.writePersonalPreference).toBeTypeOf("function");
+    else expect(surface).not.toHaveProperty("writePersonalPreference");
     const actor = {
       token: "fixture-token",
       clientId: "fixture-client",
@@ -354,7 +373,9 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
       ),
     ).toEqual({ visible: true });
     expect(readers.readMonitoringSummary).toHaveBeenLastCalledWith(
-      expect.objectContaining({ scopes: ["library:read", "preferences:read"] }),
+      expect.objectContaining({
+        scopes: ["library:read", "preferences:read"],
+      }),
       expect.objectContaining({ recommendations: true }),
       signal,
     );
@@ -380,7 +401,10 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     ])
       expect(await surface[name](actor, {}, signal)).toBeNull();
     expect(readers).not.toHaveBeenCalled();
-    const downloads = { ...actor, scopes: ["library:read", "downloads:read"] };
+    const downloads = {
+      ...actor,
+      scopes: ["library:read", "downloads:read"],
+    };
     const downloadsHistory = {
       ...actor,
       scopes: ["library:read", "downloads:read", "history:read"],
@@ -598,7 +622,10 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
     expect(surface).not.toHaveProperty("executeMovieAddition");
     expect(surface).not.toHaveProperty("executeSeriesAddition");
     readToken.mockResolvedValue(actor);
-    const personal = { ...actor, scopes: ["library:read", "preferences:read"] };
+    const personal = {
+      ...actor,
+      scopes: ["library:read", "preferences:read"],
+    };
     expect(await surface.libraryLists.read(actor, {}, signal)).toBeNull();
     expect(await surface.libraryLists.read(personal, {}, signal)).toBeNull();
     expect(personalRead).not.toHaveBeenCalled();
@@ -607,7 +634,9 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
       visible: true,
     });
     expect(personalRead).toHaveBeenLastCalledWith(
-      expect.objectContaining({ scopes: ["library:read", "preferences:read"] }),
+      expect.objectContaining({
+        scopes: ["library:read", "preferences:read"],
+      }),
       {},
       signal,
     );
@@ -714,6 +743,105 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
       (await send("/api/v1/session/oauth-grants/revoke", "POST")).res.writeHead,
     ).toHaveBeenCalledWith(204, expect.any(Object));
     expect(consent.revokeReference).toHaveBeenCalledOnce();
+    if (enablePreferenceWrite) {
+      const source = "arr-11111111-1111-4111-8111-111111111111";
+      const target = { kind: "film", movieId: 8, tmdbId: 401 };
+      const input = {
+        source,
+        target,
+        expectedVersion: 0,
+        preference: {
+          priority: "high",
+          exclusion: "ignored",
+          untilMs: null,
+          reason: null,
+        },
+        confirmedByUser: true,
+      };
+      const full = {
+        ...actor,
+        expiresAt: Math.floor(Date.now() / 1000) + 60,
+        scopes: ["library:read", "preferences:read", "preferences:write"],
+      };
+      const grant = {
+        id: "grant",
+        clientId: actor.clientId,
+        accountId: "owner",
+        sources: [source],
+        additionalScopes: ["preferences:read", "preferences:write"],
+        scope: "library:read",
+        expiresAtMs: Date.now() + 60000,
+      };
+      pin.mockImplementation((id) =>
+        id === source
+          ? {
+              baseUrl: "https://fixture.invalid/",
+              keySha256: "a".repeat(64),
+              address: "192.168.10.2",
+            }
+          : null,
+      );
+      readToken.mockResolvedValue(full);
+      consent.read.mockResolvedValue(grant);
+      const guard = vi.fn(() => true);
+      consent.preferenceWriteAuthority.mockReturnValue(guard);
+      const permit = AbortSignal.timeout(10000);
+      for (const [auth, value] of [
+        [actor, input],
+        [full, { ...input, confirmedByUser: false }],
+        [
+          full,
+          { ...input, source: "arr-22222222-2222-4222-8222-222222222222" },
+        ],
+        [{ ...full, extra: { ...full.extra, customRole: {} } }, input],
+      ])
+        expect(
+          await surface.writePersonalPreference(auth, value, permit),
+        ).toBeNull();
+      readToken.mockResolvedValue({
+        ...full,
+        extra: { ...full.extra, accountId: "other" },
+      });
+      expect(
+        await surface.writePersonalPreference(full, input, permit),
+      ).toBeNull();
+      readToken.mockResolvedValue(full);
+      consent.read.mockResolvedValueOnce({ ...grant, sources: [] });
+      expect(
+        await surface.writePersonalPreference(full, input, permit),
+      ).toBeNull();
+      expect(write).not.toHaveBeenCalled();
+      expect(
+        await surface.writePersonalPreference(full, input, permit),
+      ).toEqual({ state: "saved" });
+      expect(write).toHaveBeenLastCalledWith(
+        "owner",
+        expect.objectContaining({ source, target, expectedVersion: 0 }),
+        expect.objectContaining({
+          stillSignedIn: expect.any(Function),
+          signal: permit,
+        }),
+        guard,
+      );
+      expect(consent.preferenceWriteAuthority).toHaveBeenLastCalledWith(
+        full.clientId,
+        "grant",
+        "owner",
+        source,
+        full.expiresAt,
+        permit,
+      );
+      pin.mockReturnValue({
+        baseUrl: "http://fixture.invalid/",
+        allowPlainHttp: true,
+        keySha256: "a".repeat(64),
+        address: "192.168.10.2",
+      });
+      expect(
+        await surface.writePersonalPreference(full, input, permit),
+      ).toBeNull();
+      expect(write).toHaveBeenCalledTimes(1);
+    }
     runtime.close();
     expect((await send("/mcp")).res.writeHead).toHaveBeenCalledWith(
       503,
@@ -726,4 +854,9 @@ test("explicit production OAuth resource gates exact paths, browser grant manage
   } finally {
     runtime.close();
   }
-});
+}
+
+test.each([false, true])(
+  "explicit production OAuth resource gates exact paths, browser grant management and shutdown (preference write %s)",
+  exerciseProductionOAuth,
+);

@@ -46,3 +46,49 @@ export function productionOAuthReadScopeSubset(requested, approved) {
     request.every((scope) => grant.includes(scope))
   );
 }
+
+/** Explicit production capability vocabulary. Historical read parser stays
+ * read-only; a write grant requires a separately enabled and approved scope. */
+export const productionOAuthPreferenceWriteScope = "preferences:write";
+export function parseProductionOAuthGrantScopes(
+  value,
+  enablePreferenceWrite = false,
+) {
+  const read = parseProductionOAuthReadScopes(value);
+  if (read) return read;
+  if (
+    !enablePreferenceWrite ||
+    typeof value !== "string" ||
+    value.length > 256 ||
+    !/^[a-z:]+(?: [a-z:]+)*$/u.test(value)
+  )
+    return null;
+  const parts = value.split(" "),
+    set = new Set(parts);
+  if (
+    set.size !== parts.length ||
+    !set.has("preferences:write") ||
+    !set.has("preferences:read") ||
+    !set.has("library:read") ||
+    parts.some(
+      (p) =>
+        p !== "preferences:write" && !productionOAuthReadScopes.includes(p),
+    )
+  )
+    return null;
+  const base = parseProductionOAuthReadScopes(
+    parts.filter((p) => p !== "preferences:write").join(" "),
+  );
+  return base
+    ? Object.freeze([...base, productionOAuthPreferenceWriteScope])
+    : null;
+}
+export function productionOAuthGrantScopeSubset(
+  requested,
+  approved,
+  enablePreferenceWrite = false,
+) {
+  const r = parseProductionOAuthGrantScopes(requested, enablePreferenceWrite);
+  const a = parseProductionOAuthGrantScopes(approved, enablePreferenceWrite);
+  return !!r && !!a && r.every((scope) => a.includes(scope));
+}

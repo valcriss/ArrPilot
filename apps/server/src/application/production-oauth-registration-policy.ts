@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { parseAdmittedProductionReadScopes } from "./production-oauth-read-scope-policy.js";
+import { parseAdmittedProductionScopes } from "./production-oauth-read-scope-policy.js";
 import {
   chatgptRedirect,
   claudeManualRedirect,
@@ -27,7 +27,10 @@ export const isProductionRegistrationClientId = (
 /** The two documented stable callbacks are admitted, without assuming the
  * party registering one is the named vendor. All registrations are immutable
  * public clients, exact code+refresh grant, no remote URLs or credentials. */
-export function createProductionOAuthRegistrationPolicy(now = Date.now) {
+export function createProductionOAuthRegistrationPolicy(
+  now = Date.now,
+  enablePreferenceWrite = false,
+) {
   const attempts: number[] = [];
   let last = 0;
   function accepts(value: unknown) {
@@ -46,7 +49,8 @@ export function createProductionOAuthRegistrationPolicy(now = Date.now) {
       (body.application_type !== undefined &&
         body.application_type !== "web") ||
       (body.scope !== undefined &&
-        parseAdmittedProductionReadScopes(body.scope) === null)
+        parseAdmittedProductionScopes(body.scope, enablePreferenceWrite) ===
+          null)
     )
       return false;
     return (

@@ -161,6 +161,7 @@ test("applies the baseline to a new file, reruns safely and backs up committed W
           "20270101085000_account_role_assignment_revision",
           "20270101085500_custom_role_recovery_codes",
           "20270101090500_custom_role_admin_events",
+          "20270102013000_oauth_personal_preference_write_bindings",
         ],
       );
       assert.deepEqual(readSettings(rerun), {

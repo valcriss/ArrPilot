@@ -49,3 +49,27 @@ test("production registration is an immutable public client with exact known cal
   expect(ids.every(isProductionRegistrationClientId)).toBe(true);
   expect(isProductionRegistrationClientId("aprod-short")).toBe(false);
 });
+
+test("registration recognizes the exact opt-in personal preference scope without granting authority", () => {
+  const write = {
+    ...metadata,
+    scope: "library:read preferences:read preferences:write",
+  };
+  expect(createProductionOAuthRegistrationPolicy().accepts(write)).toBe(false);
+  const enabled = createProductionOAuthRegistrationPolicy(Date.now, true);
+  expect(enabled.accepts(write)).toBe(true);
+  expect(
+    enabled.accepts({ ...write, scope: "library:read preferences:write" }),
+  ).toBe(false);
+  expect(
+    enabled.accepts({ ...write, scope: write.scope + " downloads:write" }),
+  ).toBe(false);
+  const client_id = enabled.createId();
+  expect(enabled.acceptsStored(client_id, { ...write, client_id })).toBe(true);
+  expect(
+    createProductionOAuthRegistrationPolicy().acceptsStored(client_id, {
+      ...write,
+      client_id,
+    }),
+  ).toBe(false);
+});

@@ -26,6 +26,8 @@ import { test } from "node:test";
 import { URL, URLSearchParams } from "node:url";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
+import { getCACertificates, setDefaultCACertificates } from "node:tls";
+import { makeFixtureCertificate } from "./fixture-tls-material.mjs";
 import { createSecretEnvelope } from "@arrpilot/security";
 import {
   loadDownloadQueueApp,
@@ -61,11 +63,18 @@ const supported =
   process.platform === "linux" && (process.geteuid?.() ?? 0) > 0;
 const nativeHttp = process.env.ARRPILOT_NATIVE_HTTP_QUALIFICATION === "1";
 const nativeAddress = "192.168.249.17";
+const nativeTls =
+  process.env.ARRPILOT_PRODUCTION_PREFERENCE_WRITE_QUALIFICATION === "1";
+const preferenceWriteQualification =
+  nativeTls ||
+  process.env.ARRPILOT_PRODUCTION_PREFERENCE_WRITE_CONSENT_QUALIFICATION ===
+    "1";
 const extraScope =
   process.env.ARRPILOT_PRODUCTION_EXTRA_SCOPE_QUALIFICATION === "1";
 const calendarScope =
   extraScope || process.env.ARRPILOT_PRODUCTION_CALENDAR_QUALIFICATION === "1";
 const preferencesScope =
+  preferenceWriteQualification ||
   extraScope ||
   process.env.ARRPILOT_PRODUCTION_PREFERENCES_QUALIFICATION === "1";
 const mediaSearchScope =
@@ -104,7 +113,13 @@ const requestedScope = [
         ...(qualityScope ? ["quality:read"] : []),
         ...(releaseSearchScope ? ["releases:search"] : []),
       ]),
+  ...(preferenceWriteQualification ? ["preferences:write"] : []),
 ].join(" ");
+const advertisedScopes = [
+  "library:read",
+  ...extraScopes,
+  ...(preferenceWriteQualification ? ["preferences:write"] : []),
+];
 
 test(
   "explicit production OAuth Web consent, PKCE, opaque SDK admission, refresh rotation and replay notice on a real TLS edge",
@@ -139,11 +154,11 @@ test(
     const acceptedCommand = "e1111111-2222-4333-8444-555555555555";
     let acceptedAt = 0;
     const apiKey = "fixture-only-key";
-    const address = nativeHttp ? nativeAddress : "192.168.244.1";
+    const address = nativeHttp || nativeTls ? nativeAddress : "192.168.244.1";
     let sourceUrl = "https://synthetic.invalid/";
     const nativeHits = [];
-    if (nativeHttp) {
-      const native = createBackend((req, res) => {
+    if (nativeHttp || nativeTls) {
+      const handler = (req, res) => {
         nativeHits.push({
           method: req.method,
           path: req.url,
@@ -367,10 +382,21 @@ test(
             }),
           );
         return res.writeHead(404).end();
-      }).listen(0, address);
+      };
+      let native;
+      if (nativeTls) {
+        const certs = await makeFixtureCertificate("radarr.fixture.invalid");
+        const original = getCACertificates("default");
+        setDefaultCACertificates([...original, certs.ca.toString("utf8")]);
+        t.after(() => setDefaultCACertificates(original));
+        native = createEdge(
+          { key: certs.key, cert: certs.cert },
+          handler,
+        ).listen(0, address);
+      } else native = createBackend(handler).listen(0, address);
       await once(native, "listening");
       t.after(() => new Promise((resolve) => native.close(resolve)));
-      sourceUrl = `http://radarr.fixture.invalid:${native.address().port}/private/`;
+      sourceUrl = `${nativeTls ? "https" : "http"}://radarr.fixture.invalid:${native.address().port}/private/`;
     }
     const vaultKey = Buffer.from(
         (await readFile(seed.env.ARRPILOT_ENCRYPTION_KEY_FILE, "utf8")).trim(),
@@ -693,6 +719,9 @@ test(
       ARRPILOT_SESSION_SECRET: "cd".repeat(32),
       ARRPILOT_SOURCE_APPROVAL_FILE: approval,
       ARRPILOT_PRODUCTION_MCP: "1",
+      ...(preferenceWriteQualification
+        ? { ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE: "1" }
+        : {}),
       ...(nativeHttp && extraScope
         ? { ARRPILOT_PRODUCTION_OBSERVATIONS: "1" }
         : {}),
@@ -728,7 +757,7 @@ test(
         new Set(
           discovered.scopes_supported.filter((scope) => scope !== "openid"),
         ),
-        new Set(["library:read", ...extraScopes]),
+        new Set(advertisedScopes),
       );
       const resourceMetadata = await send(
         "/.well-known/oauth-protected-resource/mcp",
@@ -736,7 +765,7 @@ test(
       assert.equal(resourceMetadata.status, 200, resourceMetadata.body);
       assert.deepEqual(
         new Set(JSON.parse(resourceMetadata.body).scopes_supported),
-        new Set(["library:read", ...extraScopes]),
+        new Set(advertisedScopes),
       );
       const registered = await send("/reg", {
         body: {
@@ -932,6 +961,10 @@ test(
           scope,
         );
       assert.ok(page.body.includes("library:read"));
+      if (preferenceWriteQualification) {
+        assert.ok(page.body.includes("preferences:write"));
+        assert.ok(page.body.includes("lecture et écriture locale limitée"));
+      }
       const csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(page.body)?.[1];
       assert.ok(csrf);
       const bad = await send(interaction.pathname, {
@@ -1458,7 +1491,6 @@ test(
             "update_personal_list",
             "set_watch_status",
             "update_media_preferences",
-            "write_local_arr_personal_preference",
             "create_quality_goal",
             "evaluate_quality_goal",
             "manage_quality_goal",
@@ -1467,6 +1499,10 @@ test(
             "mark_quality_goal_notification_read",
           ])
             assert.ok(!tools.body.includes(`"name":"${name}"`), name);
+          assert.equal(
+            tools.body.includes('"name":"write_local_arr_personal_preference"'),
+            preferenceWriteQualification,
+          );
           assert.equal(
             tools.body.includes(listsAppUri),
             preferencesScope && loadListsApp() !== null,
@@ -1612,6 +1648,100 @@ test(
               before,
               "Account local reads must not query Arr",
             );
+            if (nativeTls) {
+              const target = { kind: "film", movieId: 42, tmdbId: 12345 };
+              const readArgs = { source, target };
+              const initial = await preferenceCall(
+                "read_local_arr_personal_preference",
+                readArgs,
+              );
+              assert.ok(
+                initial.body.includes('"state":"visible"') &&
+                  initial.body.includes('"canEdit":true') &&
+                  initial.body.includes('"version":0'),
+                initial.body,
+              );
+              const write = {
+                ...readArgs,
+                expectedVersion: 0,
+                preference: {
+                  priority: "high",
+                  exclusion: "ignored",
+                  untilMs: null,
+                  reason: "Confirmed synthetic preference",
+                },
+                confirmedByUser: true,
+              };
+              let hits = nativeHits.length;
+              for (const input of [
+                { ...write, confirmedByUser: false },
+                { ...write, confirmedByUser: undefined },
+                { ...write, target: { kind: "film", movieId: 42 } },
+                { ...write, source: foreign },
+              ]) {
+                const denied = await preferenceCall(
+                  "write_local_arr_personal_preference",
+                  input,
+                );
+                assert.ok(
+                  denied.body.includes('"isError":true') ||
+                    denied.body.includes('"error"'),
+                  denied.body,
+                );
+              }
+              assert.equal(nativeHits.length, hits);
+              const changed = await preferenceCall(
+                "write_local_arr_personal_preference",
+                write,
+              );
+              assert.ok(
+                changed.body.includes('"state":"saved"') &&
+                  changed.body.includes('"version":1'),
+                changed.body,
+              );
+              const stale = await preferenceCall(
+                "write_local_arr_personal_preference",
+                write,
+              );
+              assert.ok(stale.body.includes('"state":"conflict"'), stale.body);
+              const after = await preferenceCall(
+                "read_local_arr_personal_preference",
+                readArgs,
+              );
+              assert.ok(
+                after.body.includes('"priority":"high"') &&
+                  after.body.includes('"version":1'),
+                after.body,
+              );
+              assert.ok(nativeHits.length > hits);
+              assert.ok(
+                nativeHits.every(
+                  (hit) => hit.method === "GET" && hit.key === apiKey,
+                ),
+              );
+              const verify = new DatabaseSync(file, { readOnly: true });
+              try {
+                assert.deepEqual(
+                  verify
+                    .prepare(
+                      "SELECT user_id AS owner,instance_id AS source,priority,exclusion,version FROM arr_personal_media_preferences",
+                    )
+                    .all()
+                    .map((row) => ({ ...row })),
+                  [
+                    {
+                      owner: seed.adminId,
+                      source,
+                      priority: "high",
+                      exclusion: "ignored",
+                      version: 1,
+                    },
+                  ],
+                );
+              } finally {
+                verify.close();
+              }
+            }
           }
           const instances = await send("/mcp", {
             authorization: access.access_token,

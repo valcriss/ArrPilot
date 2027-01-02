@@ -2394,6 +2394,37 @@ export function assertDatabaseSchema(databasePath) {
         "DATABASE_SCHEMA_LAYOUT",
       );
     }
+    const writeBindingMigration = manifest.get(
+      "20270102013000_oauth_personal_preference_write_bindings",
+    );
+    requireSchema(writeBindingMigration, "DATABASE_SCHEMA_LAYOUT");
+    const writeBindingObjects = writeBindingMigration.sql
+      .split(/\n(?=CREATE |COMMIT;)/u)
+      .filter((part) => part.startsWith("CREATE "));
+    const storedWriteBindingObjects = db
+      .prepare(
+        "SELECT name,sql FROM sqlite_schema WHERE name GLOB 'oauth_prod_preference_write_bindings*' AND sql IS NOT NULL",
+      )
+      .all();
+    requireSchema(
+      writeBindingObjects.length === 2 &&
+        storedWriteBindingObjects.length === 2,
+      "DATABASE_SCHEMA_LAYOUT",
+    );
+    for (const statement of writeBindingObjects) {
+      const name = /^CREATE (?:TABLE|TRIGGER) ([a-z0-9_]+)/u.exec(
+        statement,
+      )?.[1];
+      requireSchema(
+        name &&
+          storedWriteBindingObjects.some(
+            (row) =>
+              row.name === name &&
+              row.sql.trim() === statement.trim().replace(/;$/u, ""),
+          ),
+        "DATABASE_SCHEMA_LAYOUT",
+      );
+    }
     const securityNoticeMigration = manifest.get(
       "20261231070200_mfa_policy_assurance",
     );

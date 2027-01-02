@@ -200,3 +200,5 @@ export type {
 } from "./web-business-role-contract.mjs";
 
 export type { CustomCommandWebProof } from "./custom-native-authority.mjs";
+
+export type { ProductionPreferenceWriteAuthority } from "./production-oauth-read-grant.mjs";

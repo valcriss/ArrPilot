@@ -72,6 +72,7 @@ test("same real browser actor selects only displayed current revision, one-time 
     grants: { activate, revokeGrant },
     csrfKey: createSecretKey(Buffer.alloc(32, 2)),
     now: () => time,
+    enablePreferenceWrite: true,
   });
   const server = createServer(
     (req, res) =>
@@ -195,6 +196,16 @@ test("same real browser actor selects only displayed current revision, one-time 
       expect.objectContaining({ scope: requested }),
     );
     expect(scope).toHaveBeenLastCalledWith(origin + "/mcp", requested);
+    requested = "library:read preferences:read preferences:write";
+    const writeConsent = await send();
+    expect(writeConsent.body).toContain("lecture et écriture locale limitée");
+    expect(writeConsent.body).toContain("preferences:write");
+    expect(writeConsent.body).toContain("confirmation explicite");
+    csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(writeConsent.body)![1]!;
+    expect((await send(form(csrf))).status).toBe(204);
+    expect(activate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ scope: requested }),
+    );
     const expired = await send();
     csrf = /name="csrf" value="([a-f0-9]{64})"/u.exec(expired.body)![1]!;
     time += 120001;

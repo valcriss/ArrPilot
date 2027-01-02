@@ -1,17 +1,21 @@
 import type { KeyObject } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 import type { ProductionOAuthAdditionalReadScope } from "@arrpilot/security";
 export const productionOAuthGrantLifetimeMs: number;
 export type ProductionOAuthReadGrantOptions = Readonly<{
   issuer: string;
   grantKey: KeyObject;
   clock?: () => number;
+  enablePreferenceWrite?: boolean;
 }>;
 export type ProductionReadGrant = Readonly<{
   id: string;
   accountId: string;
   clientId: string;
   scope: "library:read";
-  additionalScopes?: readonly ProductionOAuthAdditionalReadScope[];
+  additionalScopes?: readonly (
+    ProductionOAuthAdditionalReadScope | "preferences:write"
+  )[];
   sources: readonly string[];
   expiresAtMs: number;
   /** Internal role-bound proof for production MCP reads, not grant-management output. */
@@ -27,7 +31,9 @@ export type ProductionReadGrantList = Readonly<{
     id: string;
     clientKind: "chatgpt-metadata" | "registered-client" | "manual-client";
     scope: "library:read";
-    additionalScopes?: readonly ProductionOAuthAdditionalReadScope[];
+    additionalScopes?: readonly (
+      ProductionOAuthAdditionalReadScope | "preferences:write"
+    )[];
     createdAtMs: number;
     refreshedAtMs: number;
     expiresAtMs: number;
@@ -35,7 +41,31 @@ export type ProductionReadGrantList = Readonly<{
   }>[];
   truncated: boolean;
 }>;
+export type ProductionPreferenceWriteAuthority = (
+  db: DatabaseSync,
+  actor: string,
+  source: string,
+  revision: string,
+  now: number,
+) => boolean;
 export interface ProductionOAuthReadGrantStore {
+  preferenceWriteAuthority(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+    source: string,
+    expiresAtSeconds: number,
+    signal: AbortSignal,
+  ): ProductionPreferenceWriteAuthority | null;
+  preferenceWriteAllowed(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+    source: string,
+    revision: string,
+    expiresAtSeconds: number,
+    signal: AbortSignal,
+  ): Promise<boolean>;
   readonly issuer: string;
   activate(
     input: Readonly<{

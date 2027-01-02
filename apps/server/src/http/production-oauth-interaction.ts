@@ -2,8 +2,8 @@ import { Buffer } from "node:buffer";
 import { createHmac, timingSafeEqual, type KeyObject } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
-  parseAdmittedProductionReadScopes,
-  productionReadScopeLabels,
+  parseAdmittedProductionScopes,
+  productionScopeLabels,
 } from "../application/production-oauth-read-scope-policy.js";
 import { readWebSessionDigest } from "@arrpilot/security";
 import type { ProductionOAuthReadGrantStore } from "@arrpilot/database";
@@ -136,6 +136,7 @@ export function createProductionOAuthInteraction({
   readSources,
   grants,
   csrfKey,
+  enablePreferenceWrite = false,
   now = Date.now,
 }: Readonly<{
   provider: Provider;
@@ -151,6 +152,7 @@ export function createProductionOAuthInteraction({
   ) => Promise<readonly Source[] | null>;
   grants: Grants;
   csrfKey: KeyObject;
+  enablePreferenceWrite?: boolean;
   now?: () => number;
 }>) {
   if (
@@ -233,7 +235,10 @@ export function createProductionOAuthInteraction({
     );
     const client = params.client_id,
       redirect = params.redirect_uri;
-    const requestedScopes = parseAdmittedProductionReadScopes(params.scope);
+    const requestedScopes = parseAdmittedProductionScopes(
+      params.scope,
+      enablePreferenceWrite,
+    );
     const scope = requestedScopes?.join(" ");
     if (
       !uidPattern.test(uid) ||
@@ -315,10 +320,14 @@ export function createProductionOAuthInteraction({
         const scopeRows = requestedScopes
           .map(
             (value) =>
-              `<li>${escape(productionReadScopeLabels[value])} (${escape(value)})</li>`,
+              `<li>${escape(productionScopeLabels[value])} (${escape(value)})</li>`,
           )
           .join("");
-        const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Autoriser un client · ArrPilot</title><h1>Autoriser un client MCP</h1><p>${escape(clientName)} (${escape(client)}). Autorisations demandées (lecture seule) :</p><ul>${scopeRows}</ul><p>Choisissez au plus deux sources. Aucune clé API ni action d’écriture ne sera transmise.</p><form method="post" action="${localPrivateInteractionPath + uid}"><input type="hidden" name="csrf" value="${csrf}">${rows || "<p>Aucune source approuvée disponible.</p>"}<button name="decision" value="approve">Autoriser</button> <button name="decision" value="deny">Refuser</button></form></html>`;
+        const writing = requestedScopes.includes("preferences:write");
+        const explanation = writing
+          ? "Choisissez au plus deux sources HTTPS. Vous autorisez ce client à lire et à modifier vos préférences locales d’un titre ou épisode précis après votre confirmation explicite. Vous pouvez révoquer cet accès. Aucune clé API ni commande d’écriture Arr ne sera transmise."
+          : "Choisissez au plus deux sources. Aucune clé API ni action d’écriture ne sera transmise.";
+        const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Autoriser un client · ArrPilot</title><h1>Autoriser un client MCP</h1><p>${escape(clientName)} (${escape(client)}). Autorisations demandées (${writing ? "lecture et écriture locale limitée" : "lecture seule"}) :</p><ul>${scopeRows}</ul><p>${explanation}</p><form method="post" action="${localPrivateInteractionPath + uid}"><input type="hidden" name="csrf" value="${csrf}">${rows || "<p>Aucune source approuvée disponible.</p>"}<button name="decision" value="approve">Autoriser</button> <button name="decision" value="deny">Refuser</button></form></html>`;
         response
           .writeHead(200, {
             ...headers,

@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import { readCustomRoleDefinition } from "./custom-role-store.mjs";
 import { readCurrentCustomObservationAuthority } from "./custom-role-authority.mjs";
 import {
-  parseProductionOAuthReadScopes,
+  parseProductionOAuthGrantScopes,
   requiredBusinessPermissions,
 } from "@arrpilot/security";
 import {
@@ -63,8 +63,10 @@ function liveRoleScope(db, actor, scopes) {
     row.builtin === 1 &&
     ["administrator", "user", "observer"].includes(row.roleKey)
   )
-    return { kind: "builtin" };
-  if (row.builtin !== 0) return null;
+    return scopes.includes("preferences:write") && row.roleKey === "observer"
+      ? null
+      : { kind: "builtin" };
+  if (row.builtin !== 0 || scopes.includes("preferences:write")) return null;
   const account = readAccountMfaState(db, actor);
   const role = readCustomRoleDefinition(db, row.roleKey);
   if (
@@ -95,7 +97,7 @@ function liveRoleScope(db, actor, scopes) {
  * neither an ordinary token read nor a UI list extends its lifetime. */
 export function createProductionOAuthReadGrantStore(
   databasePath,
-  { issuer, grantKey, clock = Date.now },
+  { issuer, grantKey, clock = Date.now, enablePreferenceWrite = false },
 ) {
   let url;
   try {
@@ -216,7 +218,10 @@ export function createProductionOAuthReadGrantStore(
       )
       .get(row.grant_digest);
     if (!stored) return Object.freeze([]);
-    const scopes = parseProductionOAuthReadScopes(stored.scope);
+    const scopes = parseProductionOAuthGrantScopes(
+      stored.scope,
+      enablePreferenceWrite,
+    );
     if (
       !scopes ||
       scopes.length < 2 ||
@@ -233,6 +238,33 @@ export function createProductionOAuthReadGrantStore(
     )
       return null;
     return Object.freeze(scopes.slice(1));
+  }
+  const preferenceWriteMac = (row, source, revision) =>
+    digest(
+      "preference-write-binding",
+      row.grant_digest,
+      row.user_id,
+      row.client_digest,
+      row.approval_session_id,
+      source,
+      revision,
+    );
+  function checkedPreferenceWriteBinding(db, row, source, revision) {
+    const saved = db
+      .prepare(
+        "SELECT binding_revision AS revision,binding_mac AS mac FROM oauth_prod_preference_write_bindings WHERE grant_digest=? AND source_id=?",
+      )
+      .get(row.grant_digest, source);
+    return (
+      !!saved &&
+      saved.revision === revision &&
+      reference(saved.revision) &&
+      reference(saved.mac) &&
+      timingSafeEqual(
+        Buffer.from(preferenceWriteMac(row, source, saved.revision), "hex"),
+        Buffer.from(saved.mac, "hex"),
+      )
+    );
   }
   function selected(db, row, now) {
     if (!row || row.revoked !== 0 || row.expires_at_ms <= now) return null;
@@ -336,7 +368,7 @@ export function createProductionOAuthReadGrantStore(
       scope = "library:read",
     } = {}) {
       const kind = clientKind(clientId),
-        scopes = parseProductionOAuthReadScopes(scope);
+        scopes = parseProductionOAuthGrantScopes(scope, enablePreferenceWrite);
       if (
         !kind ||
         !scopes ||
@@ -397,7 +429,14 @@ export function createProductionOAuthReadGrantStore(
                     scopes,
                   )
                 : null;
-            if (!row || (role.kind === "custom" && !authority)) return false;
+            if (
+              !row ||
+              (role.kind === "custom" && !authority) ||
+              (scopes.includes("preferences:write") &&
+                (typeof row.baseUrl !== "string" ||
+                  !row.baseUrl.startsWith("https://")))
+            )
+              return false;
             const revision = createHash("sha256")
               .update(
                 JSON.stringify([
@@ -465,11 +504,149 @@ export function createProductionOAuthReadGrantStore(
             "INSERT INTO oauth_production_read_sources VALUES(?,?,?)",
           );
           for (const source of sources) insert.run(id, accountId, source);
+          if (scopes.includes("preferences:write")) {
+            if (role.kind !== "builtin") throw unavailable();
+            const row = {
+              grant_digest: id,
+              user_id: accountId,
+              client_digest: clientDigest(clientId),
+              approval_session_id: session.id,
+            };
+            const write = db.prepare(
+              "INSERT INTO oauth_prod_preference_write_bindings VALUES(?,?,?,?)",
+            );
+            for (const source of sources)
+              write.run(
+                id,
+                source,
+                revisions[source],
+                preferenceWriteMac(row, source, revisions[source]),
+              );
+          }
           return true;
         });
       } finally {
         secret.fill(0);
       }
+    },
+    preferenceWriteAuthority(
+      clientId,
+      grantId,
+      accountId,
+      source,
+      expiresAtSeconds,
+      signal,
+    ) {
+      if (
+        !enablePreferenceWrite ||
+        closed ||
+        !clientKind(clientId) ||
+        !identifier(grantId) ||
+        !identifier(accountId) ||
+        !sourceId(source) ||
+        !Number.isSafeInteger(expiresAtSeconds) ||
+        expiresAtSeconds <= 0 ||
+        !(signal instanceof globalThis.AbortSignal) ||
+        signal.aborted
+      )
+        return null;
+      const id = grantDigest(clientId, grantId);
+      return (db, actor, selectedSource, revision, now) => {
+        if (
+          closed ||
+          signal.aborted ||
+          actor !== accountId ||
+          selectedSource !== source ||
+          !reference(revision) ||
+          !Number.isSafeInteger(now) ||
+          now <= 0 ||
+          Math.floor(now / 1000) >= expiresAtSeconds
+        )
+          return false;
+        try {
+          const high = db
+            .prepare(
+              "SELECT high_water_ms AS t FROM oauth_production_read_clock WHERE singleton=1",
+            )
+            .get()?.t;
+          if (
+            !Number.isSafeInteger(high) ||
+            high < 0 ||
+            Math.floor(Math.max(now, high) / 1000) >= expiresAtSeconds
+          )
+            return false;
+          const time = Math.max(now, high),
+            row = exact(db, clientId, grantId);
+          if (
+            !row ||
+            row.grant_digest !== id ||
+            row.user_id !== actor ||
+            row.revoked !== 0 ||
+            row.expires_at_ms <= time ||
+            row.created_at_ms > time ||
+            !readLiveGrantAssurance(db, id, actor, time)
+          )
+            return false;
+          const scopes = readScopeSet(db, row);
+          if (
+            !scopes?.includes("preferences:write") ||
+            !scopes.includes("preferences:read") ||
+            liveRoleScope(db, actor, ["library:read", ...scopes])?.kind !==
+              "builtin" ||
+            !checkedPreferenceWriteBinding(db, row, source, revision)
+          )
+            return false;
+          const current = db
+            .prepare(
+              `SELECT source.kind,c.base_url AS baseUrl,c.api_key_envelope AS envelope,c.address,c.activated_at_ms AS activated,c.version,c.activation_id AS activationId FROM oauth_production_read_sources selected JOIN arr_instance_grants grant_row ON grant_row.user_id=selected.user_id AND grant_row.instance_id=selected.source_id JOIN arr_instances source ON source.id=selected.source_id JOIN arr_instance_connections c ON c.instance_id=source.id WHERE selected.grant_digest=? AND selected.user_id=? AND selected.source_id=? AND ${currentSource}`,
+            )
+            .get(id, actor, source);
+          return (
+            !!current &&
+            typeof current.baseUrl === "string" &&
+            current.baseUrl.startsWith("https://") &&
+            createHash("sha256")
+              .update(
+                JSON.stringify([
+                  source,
+                  current.kind,
+                  current.baseUrl,
+                  current.envelope,
+                  current.address,
+                  String(current.activated),
+                  current.version,
+                  current.activationId,
+                ]),
+              )
+              .digest("hex") === revision &&
+            !signal.aborted
+          );
+        } catch {
+          return false;
+        }
+      };
+    },
+    async preferenceWriteAllowed(
+      clientId,
+      grantId,
+      actor,
+      source,
+      revision,
+      expiresAtSeconds,
+      signal,
+    ) {
+      const authority = this.preferenceWriteAuthority(
+        clientId,
+        grantId,
+        actor,
+        source,
+        expiresAtSeconds,
+        signal,
+      );
+      return (
+        !!authority &&
+        operate((db, now) => authority(db, actor, source, revision, now))
+      );
     },
     async read(clientId, grantId) {
       if (!clientKind(clientId) || !identifier(grantId)) return null;

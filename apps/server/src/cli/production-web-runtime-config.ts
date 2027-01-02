@@ -20,6 +20,7 @@ const supported = new Set([
   "ARRPILOT_METRICS_ENABLED",
   "ARRPILOT_SOURCE_APPROVAL_FILE",
   "ARRPILOT_PRODUCTION_MCP",
+  "ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE",
   "ARRPILOT_PRODUCTION_OBSERVATIONS",
   "ARRPILOT_PRODUCTION_NATIVE_ADDITIONS",
   "ARRPILOT_PRODUCTION_NATIVE_MONITORING",
@@ -52,6 +53,7 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const language = env.ARRPILOT_DEFAULT_LANGUAGE ?? "en";
   const approvalPath = env.ARRPILOT_SOURCE_APPROVAL_FILE;
   const mcp = env.ARRPILOT_PRODUCTION_MCP;
+  const mcpPreferenceWrite = env.ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE;
   const observations = env.ARRPILOT_PRODUCTION_OBSERVATIONS;
   const nativeAdditions = env.ARRPILOT_PRODUCTION_NATIVE_ADDITIONS;
   const nativeMonitoring = env.ARRPILOT_PRODUCTION_NATIVE_MONITORING;
@@ -63,6 +65,10 @@ export function readProductionWebRuntimeConfig(env: Env) {
   if (
     (mcp !== undefined && mcp !== "0" && mcp !== "1") ||
     (mcp === "1" && !approvalPath) ||
+    (mcpPreferenceWrite !== undefined &&
+      mcpPreferenceWrite !== "0" &&
+      mcpPreferenceWrite !== "1") ||
+    (mcpPreferenceWrite === "1" && (mcp !== "1" || !approvalPath)) ||
     (observations !== undefined &&
       observations !== "0" &&
       observations !== "1") ||
@@ -146,6 +152,9 @@ export function readProductionWebRuntimeConfig(env: Env) {
     logLevel,
     metricsEnabled: false as const,
     ...(mcp === "1" ? { mcpEnabled: true as const } : {}),
+    ...(mcpPreferenceWrite === "1"
+      ? { mcpPreferenceWriteEnabled: true as const }
+      : {}),
     ...(observations === "1" ? { observationsEnabled: true as const } : {}),
     ...(nativeAdditions === "1"
       ? { nativeAdditionsEnabled: true as const }

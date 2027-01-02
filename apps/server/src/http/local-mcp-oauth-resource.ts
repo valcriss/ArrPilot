@@ -1,4 +1,4 @@
-import { productionAdmittedReadScopes } from "../application/production-oauth-read-scope-policy.js";
+import { productionAdmittedScopes } from "../application/production-oauth-read-scope-policy.js";
 import { readProductionOrigin } from "../network/production-origin.js";
 import {
   getOAuthProtectedResourceMetadataUrl,
@@ -97,7 +97,7 @@ export function createLocalMcpOAuthResource({
     } satisfies OAuthMetadata,
     resourceServerUrl: resource,
     scopesSupported: productionReadScopes
-      ? [...productionAdmittedReadScopes]
+      ? [...productionAdmittedScopes(enablePreferenceWrite)]
       : [
           scope,
           ...(enablePreferences

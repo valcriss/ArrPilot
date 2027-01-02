@@ -8,6 +8,8 @@ Les exigences des chapitres 10 à 13 marquées par les notes de consolidation n�
 
 **Actualisation production (30/12/2026).** Les preuves suivantes distinguent les composants intégrés (OAuth, proxy, installation candidate et accès HTTP privé) et la recette réellement effectuée sur une source synthétique isolée. Elles ne prouvent ni un déploiement public, ni une source Arr utilisateur, ni des connexions aux deux clients commerciaux. Aucun critère de chapitre n'est coché par cette actualisation.
 
+**Extension des preuves d’autorisation MCP (2/01/2027, périmètre ciblé).** Le consentement d’écriture locale des préférences d’un titre/épisode est distinct, désactivé par défaut et lié à la révision HTTPS consentie. [Validation du vocabulaire](../../packages/security/test/production-oauth-read-scopes.test.mjs), [autorité persistante](../../packages/database/test/production-oauth-read-grant.test.mjs), [compare-and-set propriétaire](../../packages/database/test/arr-personal-media-preference.test.mjs) et [contrat SDK](../../apps/server/src/http/production-mcp-personal-preference-write.test.ts) complètent la preuve partielle de AUTH-007/008/009, MCP-001/003/004/007/009/010. Le scénario de [recette OAuth TLS](../../apps/server/test/production-oauth-runtime.test.mjs) reste exclusivement synthétique, et les clients externes, mutations natives et autres écritures MCP ne sont pas déclarés acceptés. Aucun changement de statut de chapitre.
+
 ## 01 — Vision, périmètre et principes produit
 
 | Exigence | Libellé | Phase(s) | Acceptation de chapitre | Issue | PR | Tests exécutés | Statut |
