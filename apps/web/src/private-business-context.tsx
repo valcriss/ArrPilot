@@ -1,3 +1,4 @@
+import { BusinessWanted } from "./private-business-wanted";
 import { BusinessMonitor } from "./private-business-monitor";
 import { BusinessRelease } from "./private-business-release";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -36,6 +37,8 @@ type Capabilities = {
   releaseSearch: boolean;
   nativeMovieMonitoring: boolean;
   nativeEpisodeMonitoring: boolean;
+  wantedReview: boolean;
+  nativeTargetedSearch: boolean;
   nativeMovieAddition: boolean;
   nativeSeriesAddition: boolean;
   statistics: boolean;
@@ -92,6 +95,8 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
       "releaseSearch",
       "nativeMovieMonitoring",
       "nativeEpisodeMonitoring",
+      "wantedReview",
+      "nativeTargetedSearch",
       "nativeMovieAddition",
       "nativeSeriesAddition",
       "statistics",
@@ -118,6 +123,7 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
     ((capabilities.nativeMovieAddition || capabilities.nativeSeriesAddition) &&
       !capabilities.metadataSearch) ||
     (capabilities.goalsWrite && !capabilities.goals) ||
+    (capabilities.nativeTargetedSearch && !capabilities.wantedReview) ||
     ((capabilities.releaseSearch ||
       capabilities.nativeMovieMonitoring ||
       capabilities.nativeEpisodeMonitoring) &&
@@ -129,6 +135,8 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.releaseSearch ||
         capabilities.nativeMovieMonitoring ||
         capabilities.nativeEpisodeMonitoring ||
+        capabilities.wantedReview ||
+        capabilities.nativeTargetedSearch ||
         capabilities.nativeMovieAddition ||
         capabilities.nativeSeriesAddition ||
         capabilities.statistics ||
@@ -153,6 +161,8 @@ export function parseBusinessContext(raw: unknown): BusinessContext | null {
         capabilities.releaseSearch ||
         capabilities.nativeMovieMonitoring ||
         capabilities.nativeEpisodeMonitoring ||
+        capabilities.wantedReview ||
+        capabilities.nativeTargetedSearch ||
         capabilities.nativeMovieAddition ||
         capabilities.nativeSeriesAddition ||
         capabilities.statistics ||
@@ -720,7 +730,11 @@ export function PrivateBusinessPanel({
     );
   const context = state.value;
   if (page === "movies" || page === "series") {
-    if (!context.capabilities.catalogue && !context.capabilities.metadataSearch)
+    if (
+      !context.capabilities.catalogue &&
+      !context.capabilities.metadataSearch &&
+      !context.capabilities.wantedReview
+    )
       return <p role="status">{t("businessDenied")}</p>;
     const props = {
       context,
@@ -734,6 +748,9 @@ export function PrivateBusinessPanel({
       <>
         {context.capabilities.catalogue && (
           <CataloguePanel key={state.revision + ":" + page} {...props} />
+        )}
+        {context.capabilities.wantedReview && (
+          <BusinessWanted key={state.revision + ":wanted:" + page} {...props} />
         )}
         {context.capabilities.metadataSearch && (
           <BusinessMetadata

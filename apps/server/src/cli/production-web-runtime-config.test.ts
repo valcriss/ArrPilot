@@ -172,3 +172,38 @@ test("native monitoring opt-in is independent and requires pinned source approva
     }),
   ).not.toHaveProperty("nativeMonitoringEnabled");
 });
+
+test("targeted search is an independent opt-in requiring pinned source approval", () => {
+  expect(readProductionWebRuntimeConfig(env)).not.toHaveProperty(
+    "nativeTargetedSearchEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...env,
+      ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1",
+    }),
+  ).toBeNull();
+  const source = { ...env, ARRPILOT_SOURCE_APPROVAL_FILE: "/run/sources.json" };
+  expect(
+    readProductionWebRuntimeConfig({
+      ...source,
+      ARRPILOT_PRODUCTION_TARGETED_SEARCH: "true",
+    }),
+  ).toBeNull();
+  const enabled = readProductionWebRuntimeConfig({
+    ...source,
+    ARRPILOT_PRODUCTION_TARGETED_SEARCH: "1",
+  });
+  expect(enabled).toMatchObject({
+    nativeTargetedSearchEnabled: true,
+    releaseReady: false,
+  });
+  expect(enabled).not.toHaveProperty("nativeAdditionsEnabled");
+  expect(enabled).not.toHaveProperty("nativeMonitoringEnabled");
+  expect(
+    readProductionWebRuntimeConfig({
+      ...source,
+      ARRPILOT_PRODUCTION_TARGETED_SEARCH: "0",
+    }),
+  ).not.toHaveProperty("nativeTargetedSearchEnabled");
+});

@@ -23,6 +23,7 @@ const supported = new Set([
   "ARRPILOT_PRODUCTION_OBSERVATIONS",
   "ARRPILOT_PRODUCTION_NATIVE_ADDITIONS",
   "ARRPILOT_PRODUCTION_NATIVE_MONITORING",
+  "ARRPILOT_PRODUCTION_TARGETED_SEARCH",
   "ARRPILOT_OAUTH_MANUAL_CLIENT_ID",
   "ARRPILOT_OAUTH_MANUAL_REDIRECT_URI",
 ]);
@@ -52,6 +53,7 @@ export function readProductionWebRuntimeConfig(env: Env) {
   const observations = env.ARRPILOT_PRODUCTION_OBSERVATIONS;
   const nativeAdditions = env.ARRPILOT_PRODUCTION_NATIVE_ADDITIONS;
   const nativeMonitoring = env.ARRPILOT_PRODUCTION_NATIVE_MONITORING;
+  const nativeTargetedSearch = env.ARRPILOT_PRODUCTION_TARGETED_SEARCH;
   const manualId = env.ARRPILOT_OAUTH_MANUAL_CLIENT_ID,
     manualRedirect = env.ARRPILOT_OAUTH_MANUAL_REDIRECT_URI;
   if (
@@ -69,6 +71,10 @@ export function readProductionWebRuntimeConfig(env: Env) {
       nativeMonitoring !== "0" &&
       nativeMonitoring !== "1") ||
     (nativeMonitoring === "1" && !approvalPath) ||
+    (nativeTargetedSearch !== undefined &&
+      nativeTargetedSearch !== "0" &&
+      nativeTargetedSearch !== "1") ||
+    (nativeTargetedSearch === "1" && !approvalPath) ||
     ((manualId !== undefined || manualRedirect !== undefined) &&
       (mcp !== "1" ||
         typeof manualId !== "string" ||
@@ -133,6 +139,9 @@ export function readProductionWebRuntimeConfig(env: Env) {
       : {}),
     ...(nativeMonitoring === "1"
       ? { nativeMonitoringEnabled: true as const }
+      : {}),
+    ...(nativeTargetedSearch === "1"
+      ? { nativeTargetedSearchEnabled: true as const }
       : {}),
     releaseReady: false as const,
   });

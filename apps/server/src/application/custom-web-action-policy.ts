@@ -1,6 +1,7 @@
 import {
   classifyProductionNativeAddition,
   classifyProductionNativeMonitoring,
+  classifyProductionTargetedSearch,
   isProductionMetadataReview,
 } from "./production-source-action-policy.js";
 import type {
@@ -369,6 +370,30 @@ export function productionNativeMonitoringRoleAllows(
   return !!required && customWebRoleAllows(identity.permissions, required);
 }
 
+export function productionTargetedSearchPermissions(
+  input: unknown,
+): readonly BusinessPermission[] | null {
+  const operation = classifyProductionTargetedSearch(input);
+  return !operation || operation.administration
+    ? null
+    : [
+        "library:read",
+        "quality:read",
+        "preferences:read",
+        "releases:search",
+        "downloads:write",
+      ];
+}
+export function productionTargetedSearchRoleAllows(
+  identity: WebBusinessRoleProof,
+  input: unknown,
+) {
+  if (!classifyProductionTargetedSearch(input)) return false;
+  if (identity.kind === "builtin") return identity.roleKey === "administrator";
+  const required = productionTargetedSearchPermissions(input);
+  return !!required && customWebRoleAllows(identity.permissions, required);
+}
+
 /** Only business read actions already admitted by the production source
  * policy. These flags are presentation hints; every POST still reauthorizes. */
 export function projectProductionBusinessCapabilities(
@@ -376,6 +401,7 @@ export function projectProductionBusinessCapabilities(
   configured: boolean,
   nativeAdditionsEnabled = false,
   nativeMonitoringEnabled = false,
+  nativeTargetedSearchEnabled = false,
 ) {
   const allows = (action: string, review?: string, category?: string) => {
     if (!configured) return false;
@@ -420,6 +446,14 @@ export function projectProductionBusinessCapabilities(
       allows("library-search") &&
       productionNativeMonitoringRoleAllows(identity, {
         action: "episode-monitoring-inspect",
+      }),
+    wantedReview: allows("review", "wanted"),
+    nativeTargetedSearch:
+      configured &&
+      nativeTargetedSearchEnabled &&
+      allows("review", "wanted") &&
+      productionTargetedSearchRoleAllows(identity, {
+        action: "targeted-search-execute",
       }),
     metadataSearch:
       allows("review", "radarr-lookup") &&

@@ -265,6 +265,8 @@ test("production business capability hints expose no administrator or native mut
     releaseSearch: false,
     nativeMovieMonitoring: false,
     nativeEpisodeMonitoring: false,
+    wantedReview: false,
+    nativeTargetedSearch: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
     statistics: false,
@@ -297,6 +299,8 @@ test("production business capability hints expose no administrator or native mut
     releaseSearch: false,
     nativeMovieMonitoring: false,
     nativeEpisodeMonitoring: false,
+    wantedReview: true,
+    nativeTargetedSearch: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
     statistics: false,
@@ -329,6 +333,8 @@ test("production business capability hints expose no administrator or native mut
     releaseSearch: false,
     nativeMovieMonitoring: false,
     nativeEpisodeMonitoring: false,
+    wantedReview: false,
+    nativeTargetedSearch: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
     statistics: false,
@@ -766,5 +772,59 @@ test("native monitoring permission is independent from addition and releases", a
     nativeEpisodeMonitoring: false,
     nativeMovieAddition: false,
     nativeSeriesAddition: false,
+  });
+});
+
+test("production targeted singleton search requires all role permissions and independent opt-in, never administrative grants", async () => {
+  const {
+    productionTargetedSearchPermissions,
+    productionTargetedSearchRoleAllows,
+    projectProductionBusinessCapabilities,
+  } = await import("./custom-web-action-policy.js");
+  const action = { action: "targeted-search-execute" };
+  const permissions = productionTargetedSearchPermissions(action)!;
+  const role = {
+    kind: "custom" as const,
+    roleKey: "custom:search",
+    roleRevision: 1,
+    assignmentRevision: 1,
+    permissions,
+  };
+  expect(permissions).toEqual([
+    "library:read",
+    "quality:read",
+    "preferences:read",
+    "releases:search",
+    "downloads:write",
+  ]);
+  expect(productionTargetedSearchRoleAllows(role, action)).toBe(true);
+  for (const missing of permissions)
+    expect(
+      productionTargetedSearchRoleAllows(
+        { ...role, permissions: permissions.filter((p) => p !== missing) },
+        action,
+      ),
+    ).toBe(false);
+  expect(
+    productionTargetedSearchRoleAllows(role, {
+      action: "targeted-access-confirm",
+    }),
+  ).toBe(false);
+  expect(
+    productionTargetedSearchRoleAllows(
+      { kind: "builtin", roleKey: "observer" },
+      action,
+    ),
+  ).toBe(false);
+  expect(
+    projectProductionBusinessCapabilities(role, true, true, true, false),
+  ).toMatchObject({ wantedReview: true, nativeTargetedSearch: false });
+  expect(
+    projectProductionBusinessCapabilities(role, true, false, false, true),
+  ).toMatchObject({
+    wantedReview: true,
+    nativeTargetedSearch: true,
+    nativeMovieMonitoring: false,
+    nativeMovieAddition: false,
   });
 });

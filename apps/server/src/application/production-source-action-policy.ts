@@ -1,3 +1,4 @@
+import { privateWantedInput } from "./private-arr-wanted.js";
 import { productionReleaseSearchInput } from "./private-arr-release-search.js";
 
 /** Explicit production admission for the tested read-only Arr connection
@@ -147,14 +148,64 @@ export function isSingletonProductionMonitoring(input: unknown) {
     ((q as Record<string, unknown>).positions as unknown[]).length === 1
   );
 }
+/** Separate native automatic search. A consultative wanted list cannot carry a
+ * preparation/confirmation ref unless the operator has opted in exactly. */
+export function classifyProductionTargetedSearch(input: unknown) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return null;
+  const row = input as Record<string, unknown>;
+  if (
+    [
+      "targeted-access-status",
+      "targeted-access-prepare",
+      "targeted-access-confirm",
+    ].includes(String(row.action))
+  )
+    return { administration: true, review: false };
+  if (row.action === "targeted-search-execute")
+    return { administration: false, review: false };
+  if (
+    row.action === "review" &&
+    row.review === "wanted" &&
+    row.query &&
+    typeof row.query === "object" &&
+    Object.hasOwn(row.query, "targetedSearch")
+  )
+    return { administration: false, review: true };
+  return null;
+}
+export function admitsSingletonProductionTargetedSearch(input: unknown) {
+  const operation = classifyProductionTargetedSearch(input);
+  if (!operation) return false;
+  if (operation.administration) return true;
+  const row = input as Record<string, unknown>;
+  const parsed = privateWantedInput.safeParse(row.query);
+  return (
+    parsed.success &&
+    parsed.data.mode === "missing" &&
+    parsed.data.monitored &&
+    parsed.data.triage === true &&
+    parsed.data.selection?.length === 1 &&
+    parsed.data.sourceTotals === undefined &&
+    parsed.data.targetedSearch !== undefined &&
+    (operation.review || parsed.data.targetedSearch.stage === "confirm")
+  );
+}
 export function admitsProductionSourceAction(
   input: unknown,
   review: boolean,
   nativeAdditionsEnabled = false,
   nativeMonitoringEnabled = false,
+  nativeTargetedSearchEnabled = false,
 ) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return false;
   const value = input as Record<string, unknown>;
+  const targeted = classifyProductionTargetedSearch(input);
+  if (targeted)
+    return (
+      nativeTargetedSearchEnabled &&
+      targeted.review === review &&
+      admitsSingletonProductionTargetedSearch(input)
+    );
   if (review && value.action === "review" && value.review === "releases")
     return productionReleaseSearchInput.safeParse(value.query).success;
   if (classifyProductionNativeAddition(input))
