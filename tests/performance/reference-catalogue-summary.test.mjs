@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -113,4 +113,31 @@ test("reference reports require all separate repetitions, do not claim uncapped 
 test("no reference cap is explicitly unverified and arbitrary cgroup paths are rejected", () => {
   assert.equal(referenceLimits(undefined).enforced, false);
   assert.throws(() => referenceLimits("/sys/fs/cgroup/other"));
+});
+
+test("reference wrapper preserves private artifact umask but permits only traversal of disposable root-owned cgroup", async (t) => {
+  const wrapper = await readFile(
+    new URL("./run-reference-catalogue.sh", import.meta.url),
+    "utf8",
+  );
+  assert.match(wrapper, /^umask 077$/mu);
+  assert.match(wrapper, /sudo -n mkdir -m 0711 "\$group"/u);
+  assert.match(
+    wrapper,
+    /for control in cpu\.max memory\.max memory\.swap\.max memory\.current memory\.peak memory\.events; do/u,
+  );
+  assert.match(wrapper, /test -r "\$group\/\$control"/u);
+  assert.doesNotMatch(wrapper, /sudo -n (?:chmod|chown)\b/u);
+  assert.match(wrapper, /sudo -n rmdir "\$group"/u);
+  // POSIX mkdir -m must override the deliberately private umask.
+  const temp = await mkdtemp(join(tmpdir(), "arrpilot-reference-mode-"));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const directory = join(temp, "group");
+  execFileSync("bash", [
+    "-ec",
+    'umask 077; mkdir -m 0711 "$1"',
+    "bash",
+    directory,
+  ]);
+  assert.equal((await stat(directory)).mode & 0o777, 0o711);
 });

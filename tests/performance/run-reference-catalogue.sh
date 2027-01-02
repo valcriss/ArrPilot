@@ -22,11 +22,20 @@ run_one() (
   if [[ "${ARRPILOT_REFERENCE_CGROUP_REQUIRED:-0}" == 1 ]]; then
     group="/sys/fs/cgroup/arrpilot-reference-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-0}-$$-$suffix"
     [[ "$group" =~ ^/sys/fs/cgroup/arrpilot-reference-[a-zA-Z0-9-]{1,80}$ ]]
-    sudo -n mkdir "$group"
+    # The script uses umask 077 for private result files. Give only
+    # traversal on the root-owned ephemeral group to the unprivileged
+    # driver, even under that umask. Do not grant writes/delegation.
+    sudo -n mkdir -m 0711 "$group"
     trap 'sudo -n rmdir "$group"' EXIT
     printf '%s\n' '200000 100000' | sudo -n tee "$group/cpu.max" >/dev/null
     printf '%s\n' '536870912' | sudo -n tee "$group/memory.max" >/dev/null
     printf '%s\n' '0' | sudo -n tee "$group/memory.swap.max" >/dev/null
+    # Fail before spawning any listener unless the unprivileged driver
+    # can read the exact kernel controls and accounting files. No sudo
+    # fallback, cap weakening or broad permission changes.
+    for control in cpu.max memory.max memory.swap.max memory.current memory.peak memory.events; do
+      test -r "$group/$control" || { echo "Reference cgroup is not readable: $control" >&2; exit 1; }
+    done
     export ARRPILOT_REFERENCE_CGROUP="$group"
   fi
   temp=$(mktemp "$out/.reference-XXXXXX")
