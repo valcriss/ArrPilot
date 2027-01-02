@@ -221,13 +221,21 @@ async function exerciseProductionOAuth(
   });
   const execution = {
     prepare: vi.fn(async () => ({ state: "not-submitted" })),
-    execute: vi.fn(async () => ({ state: "not-submitted" })),
+    execute: vi.fn<(...args: unknown[]) => Promise<{ state: string }>>(
+      async () => ({
+        state: "not-submitted",
+      }),
+    ),
     readReceipt: vi.fn(async () => ({ state: "not-submitted" })),
     reconcileReceipt: vi.fn(async () => ({ state: "not-submitted" })),
   };
   const seriesExecution = {
     prepare: vi.fn(async () => ({ state: "not-submitted" })),
-    execute: vi.fn(async () => ({ state: "not-submitted" })),
+    execute: vi.fn<(...args: unknown[]) => Promise<{ state: string }>>(
+      async () => ({
+        state: "not-submitted",
+      }),
+    ),
     readReceipt: vi.fn(async () => ({ state: "not-submitted" })),
     reconcileReceipt: vi.fn(async () => ({ state: "not-submitted" })),
   };
