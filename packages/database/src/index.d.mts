@@ -201,4 +201,12 @@ export type {
 
 export type { CustomCommandWebProof } from "./custom-native-authority.mjs";
 
-export type { ProductionPreferenceWriteAuthority } from "./production-oauth-read-grant.mjs";
+export type {
+  ProductionPreferenceWriteAuthority,
+  ProductionNativeMonitoringAuthority,
+  NativeMonitoringOperation,
+} from "./production-oauth-read-grant.mjs";
+export {
+  isProductionNativeMonitoringAuthority,
+  productionNativeMonitoringStamp,
+} from "./production-oauth-read-grant.mjs";

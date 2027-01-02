@@ -56,23 +56,32 @@ export const productionReadScopeLabels: Readonly<
 });
 
 export type ProductionAdmittedScope =
-  ProductionAdmittedReadScope | "preferences:write";
+  ProductionAdmittedReadScope | "preferences:write" | "monitoring:write";
 export function productionAdmittedScopes(
   enablePreferenceWrite = false,
+  enableMonitoringWrite = false,
 ): readonly ProductionAdmittedScope[] {
-  return enablePreferenceWrite
-    ? [...productionAdmittedReadScopes, "preferences:write"]
-    : productionAdmittedReadScopes;
+  return [
+    ...productionAdmittedReadScopes,
+    ...(enablePreferenceWrite ? ["preferences:write" as const] : []),
+    ...(enableMonitoringWrite ? ["monitoring:write" as const] : []),
+  ];
 }
 export function parseAdmittedProductionScopes(
   value: unknown,
   enablePreferenceWrite = false,
+  enableMonitoringWrite = false,
 ): readonly ProductionAdmittedScope[] | null {
-  const scopes = parseProductionOAuthGrantScopes(value, enablePreferenceWrite);
+  const scopes = parseProductionOAuthGrantScopes(
+    value,
+    enablePreferenceWrite,
+    enableMonitoringWrite,
+  );
   return scopes?.every((s) =>
-    productionAdmittedScopes(enablePreferenceWrite).includes(
-      s as ProductionAdmittedScope,
-    ),
+    productionAdmittedScopes(
+      enablePreferenceWrite,
+      enableMonitoringWrite,
+    ).includes(s as ProductionAdmittedScope),
   )
     ? (scopes as readonly ProductionAdmittedScope[])
     : null;
@@ -83,4 +92,6 @@ export const productionScopeLabels: Readonly<
   ...productionReadScopeLabels,
   "preferences:write":
     "Modifier uniquement vos priorités et exclusions locales d’un titre ou épisode précis ; aucune écriture Arr",
+  "monitoring:write":
+    "Modifier la surveillance native d’un film ou d’un épisode précis, après aperçu et confirmation explicite ; aucune recherche ni téléchargement demandé",
 });

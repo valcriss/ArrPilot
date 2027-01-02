@@ -7,7 +7,12 @@ import { episodeMonitoringBatchChildId } from "../dist/application/sonarr-episod
 import assert from "node:assert/strict";
 import process from "node:process";
 import { Buffer } from "node:buffer";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import {
+  createHash,
+  createSecretKey,
+  randomBytes,
+  randomUUID,
+} from "node:crypto";
 import { once } from "node:events";
 import { createServer } from "node:https";
 import { DatabaseSync } from "node:sqlite";
@@ -289,6 +294,12 @@ async function assertNativeDurableEpisodeInverse({
     apiKey,
     seriesId,
     changedId: changed.id,
+    sequence: [
+      { id: changed.id, monitored: true },
+      { id: changed.id, monitored: false },
+      { id: changed.id, monitored: true },
+      { id: changed.id, monitored: false, lost: true },
+    ],
   });
   const actor = "native-episode-monitoring-owner",
     token = randomBytes(32),
@@ -507,6 +518,149 @@ async function assertNativeDurableEpisodeInverse({
       { id: changed.id, monitored: true },
       { id: changed.id, monitored: false },
     ]);
+    const grants = await lease.openProductionOAuthReadGrants({
+      issuer: "https://arrpilot.example.com",
+      grantKey: createSecretKey(randomBytes(32)),
+      enableMonitoringWrite: true,
+    });
+    try {
+      const client = "arrpilot-manual-native-episode",
+        otherClient = "arrpilot-manual-native-foreign";
+      const revision = await grants.monitoringConsentRevision(
+        actor,
+        sourceId,
+        token,
+      );
+      assert.ok(revision);
+      const consent = (clientId, grantId) =>
+        grants.activate({
+          clientId,
+          grantId,
+          accountId: actor,
+          sessionDigest: token,
+          sources: [sourceId],
+          revisions: { [sourceId]: access.revision },
+          monitoringRevisions: { [sourceId]: revision },
+          scope: "library:read monitoring:write",
+        });
+      assert.equal(await consent(client, "episode-native"), true);
+      assert.equal(await consent(otherClient, "episode-foreign"), true);
+      const expiry = Math.floor(Date.now() / 1000) + 240;
+      const signal = globalThis.AbortSignal.timeout(240000);
+      const nativeCap = async (clientId, grantId) => {
+        const authority = await grants.nativeMonitoringAuthority(
+          clientId,
+          grantId,
+          actor,
+          sourceId,
+          "episode-monitoring",
+          expiry,
+          signal,
+        );
+        assert.ok(authority);
+        return {
+          actor,
+          scope: "library:read monitoring:write",
+          channel: "mcp",
+          productionAuthority: authority,
+          permission: {
+            signal,
+            stillSignedIn: async () => !!(await grants.read(clientId, grantId)),
+          },
+        };
+      };
+      const native = await nativeCap(client, "episode-native"),
+        foreign = await nativeCap(otherClient, "episode-foreign");
+      const query = {
+        ...exact,
+        operation: "add-only",
+        includeSpecials: false,
+        positions: [
+          {
+            seasonNumber: changed.seasonNumber,
+            episodeNumber: changed.episodeNumber,
+          },
+        ],
+      };
+      assert.deepEqual(
+        await exec.prepare(native, {
+          ...query,
+          positions: [
+            ...query.positions,
+            {
+              seasonNumber: already.seasonNumber,
+              episodeNumber: already.episodeNumber,
+            },
+          ],
+        }),
+        { state: "not-submitted" },
+      );
+      const nativeReview = await exec.prepare(native, query);
+      assert.equal(nativeReview.state, "episode-monitoring-review");
+      assert.deepEqual(
+        await exec.execute(foreign, {
+          source: sourceId,
+          proof: nativeReview.proof,
+        }),
+        { state: "not-submitted" },
+      );
+      assert.equal(adapter.writes().length, 2);
+      const nativeWrite = await exec.execute(native, {
+        source: sourceId,
+        proof: nativeReview.proof,
+      });
+      assert.equal(nativeWrite.result.receipt.state, "change-observed");
+      assert.deepEqual(nativeWrite.result.receipt.changedIds, [changed.id]);
+      assert.deepEqual(
+        await exec.readReceipt(foreign, {
+          source: sourceId,
+          operationId: nativeReview.proof,
+        }),
+        { state: "not-submitted" },
+      );
+      const nativeUndo = await exec.prepareUndo(native, {
+        source: sourceId,
+        operationId: nativeReview.proof,
+      });
+      assert.equal(nativeUndo.state, "episode-monitoring-undo-review");
+      const lost = await exec.executeUndo(native, {
+        source: sourceId,
+        proof: nativeUndo.proof,
+      });
+      assert.equal(lost.result.receipt.state, "outcome-unknown");
+      assert.equal(adapter.writes().length, 4);
+      const reconciled = await exec.reconcileReceipt(native, {
+        source: sourceId,
+        operationId: nativeUndo.proof,
+      });
+      assert.equal(reconciled.receipt.state, "change-observed");
+      assert.equal(adapter.writes().length, 4);
+      assert.equal(
+        await grants.revokeGrant(client, "episode-native", actor),
+        true,
+      );
+      assert.deepEqual(await exec.inspect(native, exact), {
+        state: "not-submitted",
+      });
+      const webReceipt = await exec.readReceipt(cap, {
+        source: sourceId,
+        operationId: nativeUndo.proof,
+      });
+      assert.equal(webReceipt.receipt.state, "change-observed");
+      assert.deepEqual(
+        projectEpisodeMonitoringEvidence(
+          binding,
+          await api("series/" + seriesId),
+          await api("episode?seriesId=" + seriesId),
+        ),
+        baseline,
+      );
+      process.stdout.write(
+        "Sonarr native monitoring: real TLS exact OAuth-grant-bound singleton, independent observation, inverse lost 202 and GET-only reconciliation, revocation and no replay.\n",
+      );
+    } finally {
+      grants.close();
+    }
     process.stdout.write(
       "Pinned Sonarr durable inverse proof: real TLS exact episode PUT, unchanged selected episode excluded, SQLite reopen, linked audit, explicit inverse, no replay and complete unchanged surrounding evidence.\n",
     );

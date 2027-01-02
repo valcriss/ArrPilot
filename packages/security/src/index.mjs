@@ -20,6 +20,7 @@ export {
   parseProductionOAuthReadScopes,
   productionOAuthReadScopeSubset,
   productionOAuthPreferenceWriteScope,
+  productionOAuthMonitoringWriteScope,
   parseProductionOAuthGrantScopes,
   productionOAuthGrantScopeSubset,
 } from "./production-oauth-read-scopes.mjs";

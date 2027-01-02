@@ -172,3 +172,60 @@ test("owner preference write is opt-in, explicit, dependent on read scopes, and 
   assert.equal(productionOAuthGrantScopeSubset(write, write), false);
   assert.equal(productionOAuthGrantScopeSubset(write, write, true), true);
 });
+
+test("native monitoring write is separately gated and cannot be inferred from preference or library consent", () => {
+  const read = "library:read";
+  const monitoring = read + " monitoring:write";
+  const preferences = read + " preferences:read preferences:write";
+  const combined = preferences + " monitoring:write";
+  assert.equal(parseProductionOAuthReadScopes(monitoring), null);
+  assert.equal(parseProductionOAuthGrantScopes(monitoring), null);
+  assert.equal(parseProductionOAuthGrantScopes(monitoring, true), null);
+  assert.deepEqual(
+    parseProductionOAuthGrantScopes(monitoring, false, true),
+    monitoring.split(" "),
+  );
+  assert.equal(parseProductionOAuthGrantScopes(combined, true, false), null);
+  assert.equal(parseProductionOAuthGrantScopes(combined, false, true), null);
+  assert.deepEqual(
+    parseProductionOAuthGrantScopes(
+      "monitoring:write preferences:write library:read preferences:read",
+      true,
+      true,
+    ),
+    combined.split(" "),
+  );
+  for (const invalid of [
+    "monitoring:write",
+    monitoring + " monitoring:write",
+    monitoring + " series:monitor",
+    monitoring + " downloads:write",
+    monitoring + " preferences:write",
+    monitoring + " ",
+  ])
+    assert.equal(parseProductionOAuthGrantScopes(invalid, true, true), null);
+  assert.equal(
+    productionOAuthGrantScopeSubset(monitoring, read, true, true),
+    false,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(monitoring, preferences, true, true),
+    false,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(preferences, monitoring, true, true),
+    false,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(monitoring, combined, true, true),
+    true,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(read, monitoring, false, true),
+    true,
+  );
+  assert.equal(
+    productionOAuthGrantScopeSubset(monitoring, monitoring, true),
+    false,
+  );
+});

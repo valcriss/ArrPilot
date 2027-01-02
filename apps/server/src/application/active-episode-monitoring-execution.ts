@@ -1,3 +1,11 @@
+import {
+  nativeMonitoringCredential,
+  nativeMonitoringCredentialStamp,
+  copyNativeMonitoringCredential,
+  releaseNativeMonitoringCredential,
+  type NativeMonitoringCredential,
+  type ProductionNativeMonitoringCapability,
+} from "./native-monitoring-credential.js";
 import { customNativeWebProof } from "./custom-web-action-policy.js";
 import type { CustomSourceReadAuthorization } from "@arrpilot/database";
 import { createHash, randomUUID } from "node:crypto";
@@ -80,7 +88,17 @@ type Store = Pick<
   | "readActiveEpisodeMonitoringBinding"
   | "readActiveEpisodeMonitoringKey"
   | "runArrEpisodeMonitoringLedger"
->;
+> &
+  Partial<
+    Pick<
+      Extract<
+        Awaited<ReturnType<typeof acquireStartupDatabase>>,
+        { status: "verified" }
+      >,
+      | "readProductionEpisodeMonitoringBinding"
+      | "readProductionEpisodeMonitoringKey"
+    >
+  >;
 type Permission = Readonly<{
   customRead?: CustomSourceReadAuthorization | undefined;
   signal: AbortSignal;
@@ -98,6 +116,8 @@ export type EpisodeMonitoringCapability = Readonly<{
   sessionDigest: Uint8Array;
   permission: Permission;
 }>;
+type Capability =
+  EpisodeMonitoringCapability | ProductionNativeMonitoringCapability;
 const ttl = 120000,
   maxProofs = 128;
 const denied = { state: "not-submitted" } as const;
@@ -163,7 +183,7 @@ export function createActiveEpisodeMonitoringExecution(
       if (now >= p.expires) modePrepared.delete(key);
   }
   async function withLive<T>(
-    cap: EpisodeMonitoringCapability,
+    cap: Capability,
     sourceId: string,
     work: (ctx: {
       binding: NonNullable<
@@ -196,42 +216,59 @@ export function createActiveEpisodeMonitoringExecution(
           ReturnType<typeof createVerifiedSonarrEpisodeMonitoringTransport>
         >
       >;
-      token: Uint8Array;
+      token: NativeMonitoringCredential;
     }) => Promise<T>,
   ): Promise<T | typeof denied> {
+    const credential = nativeMonitoringCredential(cap);
     if (
       !nativeQualified() ||
       !cap.actor ||
       !cap.scope ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      cap.sessionDigest.byteLength !== 32 ||
+      !credential ||
       cap.permission.signal.aborted ||
       !(await cap.permission.stillSignedIn())
     )
       return denied;
-    const customWrite = customNativeWebProof(
-      cap.permission.customRead,
-      cap.channel,
-      cap.sessionDigest,
-      "series:monitor",
-    );
+    const customWrite = !(credential instanceof Uint8Array)
+      ? undefined
+      : customNativeWebProof(
+          cap.permission.customRead,
+          cap.channel,
+          credential,
+          "series:monitor",
+        );
     if (customWrite === null) return denied;
     const pin = approval.find(sourceId);
-    if (!pin) return denied;
+    if (
+      !pin ||
+      (!(credential instanceof Uint8Array) &&
+        (!pin.baseUrl.startsWith("https://") || pin.allowPlainHttp === true))
+    )
+      return denied;
     const digest = Buffer.from(pin.keySha256, "hex"),
-      token = new Uint8Array(cap.sessionDigest);
+      token = copyNativeMonitoringCredential(credential);
     try {
       const current = () =>
-        store.readActiveEpisodeMonitoringBinding(
-          cap.actor,
-          sourceId,
-          pin.baseUrl,
-          pin.address,
-          digest,
-          token,
-          openEnvelope,
-          ...(customWrite ? ([customWrite] as const) : []),
-        );
+        token instanceof Uint8Array
+          ? store.readActiveEpisodeMonitoringBinding(
+              cap.actor,
+              sourceId,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              token,
+              openEnvelope,
+              ...(customWrite ? ([customWrite] as const) : []),
+            )
+          : (store.readProductionEpisodeMonitoringBinding?.(
+              cap.actor,
+              sourceId,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              token,
+              openEnvelope,
+            ) ?? Promise.resolve(null));
       const binding = await current();
       if (
         !binding ||
@@ -263,19 +300,32 @@ export function createActiveEpisodeMonitoringExecution(
       const readKey = async (id: string, signal: AbortSignal) =>
         id !== binding.id || signal.aborted || !(await canContinue())
           ? null
-          : store.readActiveEpisodeMonitoringKey(
-              cap.actor,
-              id,
-              pin.baseUrl,
-              pin.address,
-              digest,
-              token,
-              openEnvelope,
-              binding.revision,
-              binding.activationId,
-              binding.writeEpoch,
-              ...(customWrite ? ([customWrite] as const) : []),
-            );
+          : token instanceof Uint8Array
+            ? store.readActiveEpisodeMonitoringKey(
+                cap.actor,
+                id,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                token,
+                openEnvelope,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+                ...(customWrite ? ([customWrite] as const) : []),
+              )
+            : (store.readProductionEpisodeMonitoringKey?.(
+                cap.actor,
+                id,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                token,
+                openEnvelope,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+              ) ?? Promise.resolve(null));
       const native = {
         kind: "Sonarr" as const,
         instanceId: sourceId,
@@ -336,11 +386,11 @@ export function createActiveEpisodeMonitoringExecution(
       return denied;
     } finally {
       digest.fill(0);
-      token.fill(0);
+      releaseNativeMonitoringCredential(token);
     }
   }
 
-  async function inspect(cap: EpisodeMonitoringCapability, raw: unknown) {
+  async function inspect(cap: Capability, raw: unknown) {
     const q = episodeMonitoringInspectQuery.safeParse(raw);
     if (!q.success) return denied;
     return withLive(
@@ -380,12 +430,13 @@ export function createActiveEpisodeMonitoringExecution(
   // public plan digest, exact changed positions, and opaque child IDs leave.
   async function prepareMode(cap: EpisodeMonitoringCapability, raw: unknown) {
     const q = episodeModeReviewQuery.safeParse(raw);
-    if (!q.success) return denied;
+    if (!q.success || !(cap.sessionDigest instanceof Uint8Array)) return denied;
     sweep();
     return withLive(
       cap,
       q.data.source,
       async ({ binding, canContinue, readModeEvidence, token }) => {
+        if (!(token instanceof Uint8Array)) return denied;
         const { source, seriesId, tvdbId, strategy, mode, includeSpecials } =
           q.data;
         const exact = {
@@ -516,6 +567,7 @@ export function createActiveEpisodeMonitoringExecution(
         makeModeChildSend,
         token,
       }) => {
+        if (!(token instanceof Uint8Array)) return denied;
         const i = p.intent;
         const exact = {
           source: i.source,
@@ -604,7 +656,7 @@ export function createActiveEpisodeMonitoringExecution(
   }
 
   async function rememberReview(
-    cap: EpisodeMonitoringCapability,
+    cap: Capability,
     exact: {
       source: string;
       activationId: string;
@@ -620,6 +672,15 @@ export function createActiveEpisodeMonitoringExecution(
     undo?: UndoBinding,
     batchChildId?: string,
   ) {
+    const proofStamp = nativeMonitoringCredentialStamp(
+      nativeMonitoringCredential(cap),
+    );
+    if (
+      !proofStamp ||
+      (!(nativeMonitoringCredential(cap) instanceof Uint8Array) &&
+        (selected.length !== 1 || batchChildId !== undefined))
+    )
+      return denied;
     const { source, seriesId, tvdbId } = exact;
     const targets = selected.map((e) => ({
       id: e.id,
@@ -671,7 +732,7 @@ export function createActiveEpisodeMonitoringExecution(
       actor: cap.actor,
       scope: cap.scope,
       channel: cap.channel,
-      sessionStamp: stamp(cap.sessionDigest),
+      sessionStamp: proofStamp,
       revision: exact.revision,
       intent,
       ...(undo ? { undo } : {}),
@@ -701,13 +762,14 @@ export function createActiveEpisodeMonitoringExecution(
       ...(batchChildId ? { seriesMonitored: evidence.series.monitored } : {}),
     };
   }
-  async function prepare(
-    cap: EpisodeMonitoringCapability,
-    raw: unknown,
-    batchChildId?: string,
-  ) {
+  async function prepare(cap: Capability, raw: unknown, batchChildId?: string) {
     const q = episodeMonitoringPrepareQuery.safeParse(raw);
-    if (!q.success) return denied;
+    if (
+      !q.success ||
+      (!(nativeMonitoringCredential(cap) instanceof Uint8Array) &&
+        (q.data.positions.length !== 1 || batchChildId !== undefined))
+    )
+      return denied;
     sweep();
     return withLive(
       cap,
@@ -745,7 +807,7 @@ export function createActiveEpisodeMonitoringExecution(
       },
     );
   }
-  async function prepareUndo(cap: EpisodeMonitoringCapability, raw: unknown) {
+  async function prepareUndo(cap: Capability, raw: unknown) {
     const q = episodeMonitoringUndoQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
@@ -892,11 +954,15 @@ export function createActiveEpisodeMonitoringExecution(
     }
   }
   async function execute(
-    cap: EpisodeMonitoringCapability,
+    cap: Capability,
     raw: unknown,
     undoConfirmed = false,
     batchChild = false,
   ) {
+    const credential = nativeMonitoringCredential(cap);
+    const proofStamp = nativeMonitoringCredentialStamp(credential);
+    if (!proofStamp || (batchChild && !(credential instanceof Uint8Array)))
+      return denied;
     const q = episodeMonitoringConfirmQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
@@ -909,8 +975,7 @@ export function createActiveEpisodeMonitoringExecution(
       proof.scope !== cap.scope ||
       proof.channel !== cap.channel ||
       proof.intent.source !== q.data.source ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      proof.sessionStamp !== stamp(cap.sessionDigest)
+      proof.sessionStamp !== proofStamp
     )
       return denied;
     target.delete(q.data.proof);
@@ -944,19 +1009,19 @@ export function createActiveEpisodeMonitoringExecution(
       },
     );
   }
-  async function readReceipt(cap: EpisodeMonitoringCapability, raw: unknown) {
+  async function readReceipt(cap: Capability, raw: unknown) {
+    const credential = nativeMonitoringCredential(cap);
     const q = episodeMonitoringReceiptQuery.safeParse(raw);
     if (
       !q.success ||
       !cap.actor ||
       !cap.scope ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      cap.sessionDigest.byteLength !== 32 ||
+      !credential ||
       cap.permission.signal.aborted ||
       !(await cap.permission.stillSignedIn())
     )
       return denied;
-    const token = new Uint8Array(cap.sessionDigest);
+    const token = copyNativeMonitoringCredential(credential);
     try {
       const result = await store.runArrEpisodeMonitoringLedger(
         cap.actor,
@@ -975,36 +1040,41 @@ export function createActiveEpisodeMonitoringExecution(
     } catch {
       return denied;
     } finally {
-      token.fill(0);
+      releaseNativeMonitoringCredential(token);
     }
   }
-  async function reconcileReceipt(
-    cap: EpisodeMonitoringCapability,
-    raw: unknown,
-  ) {
+  async function reconcileReceipt(cap: Capability, raw: unknown) {
+    const credential = nativeMonitoringCredential(cap);
     const q = episodeMonitoringReceiptQuery.safeParse(raw);
     if (
       !q.success ||
       !cap.actor ||
       !cap.scope ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      cap.sessionDigest.byteLength !== 32 ||
+      !credential ||
       cap.permission.signal.aborted ||
       !(await cap.permission.stillSignedIn())
     )
       return denied;
-    const customProof = customNativeWebProof(
-      cap.permission.customRead,
-      cap.channel,
-      cap.sessionDigest,
-      "series:monitor",
-    );
+    const customProof =
+      credential instanceof Uint8Array
+        ? customNativeWebProof(
+            cap.permission.customRead,
+            cap.channel,
+            credential,
+            "series:monitor",
+          )
+        : undefined;
     if (customProof === null) return denied;
     const customRead = customProof ? cap.permission.customRead : undefined;
     const source = q.data.source,
       pin = approval.find(source);
-    if (!pin) return denied;
-    const token = new Uint8Array(cap.sessionDigest),
+    if (
+      !pin ||
+      (!(credential instanceof Uint8Array) &&
+        (!pin.baseUrl.startsWith("https://") || pin.allowPlainHttp === true))
+    )
+      return denied;
+    const token = copyNativeMonitoringCredential(credential),
       digest = Buffer.from(pin.keySha256, "hex");
     try {
       const current = () =>
@@ -1130,7 +1200,7 @@ export function createActiveEpisodeMonitoringExecution(
     } catch {
       return denied;
     } finally {
-      token.fill(0);
+      releaseNativeMonitoringCredential(token);
       digest.fill(0);
     }
   }
@@ -1139,8 +1209,7 @@ export function createActiveEpisodeMonitoringExecution(
     prepareMode,
     executeMode,
     cancelMode,
-    prepare: (cap: EpisodeMonitoringCapability, raw: unknown) =>
-      prepare(cap, raw),
+    prepare: (cap: Capability, raw: unknown) => prepare(cap, raw),
     prepareBatchChild: (
       cap: EpisodeMonitoringCapability,
       raw: unknown,
@@ -1180,10 +1249,8 @@ export function createActiveEpisodeMonitoringExecution(
     },
     prepareUndo,
     history,
-    execute: (cap: EpisodeMonitoringCapability, raw: unknown) =>
-      execute(cap, raw),
-    executeUndo: (cap: EpisodeMonitoringCapability, raw: unknown) =>
-      execute(cap, raw, true),
+    execute: (cap: Capability, raw: unknown) => execute(cap, raw),
+    executeUndo: (cap: Capability, raw: unknown) => execute(cap, raw, true),
     readReceipt,
     reconcileReceipt,
     clearSource(sourceId: string) {

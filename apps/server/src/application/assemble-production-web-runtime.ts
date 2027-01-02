@@ -599,6 +599,19 @@ export async function assembleProductionWebRuntime(
         vault,
         resolveSession: resolveAuthenticatedSession,
         enablePreferenceWrite: config.mcpPreferenceWriteEnabled === true,
+        enableMonitoringWrite: config.mcpMonitoringWriteEnabled === true,
+        ...(dependencies.connectPrivateMovieMonitoring
+          ? { nativeMovieConnect: dependencies.connectPrivateMovieMonitoring }
+          : {}),
+        ...(dependencies.connectPrivateEpisodeMonitoring
+          ? {
+              nativeEpisodeConnect:
+                dependencies.connectPrivateEpisodeMonitoring,
+            }
+          : {}),
+        ...(dependencies.connectPrivateArrRead
+          ? { nativeReadConnect: dependencies.connectPrivateArrRead }
+          : {}),
         ...(env.ARRPILOT_OAUTH_MANUAL_CLIENT_ID &&
         env.ARRPILOT_OAUTH_MANUAL_REDIRECT_URI
           ? {

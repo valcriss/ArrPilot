@@ -9,6 +9,11 @@ import {
 import { readCustomSourceProofUnderSnapshot } from "./web-business-role.js";
 import { readCustomLibrarySourceIds } from "./custom-role-authority.mjs";
 import type { CustomSourceReadAuthorization } from "./web-business-role-contract.mjs";
+import {
+  isProductionNativeMonitoringAuthority,
+  checkProductionNativeMonitoringAuthority,
+  type ProductionNativeMonitoringAuthority,
+} from "./production-oauth-read-grant.mjs";
 import { readLiveSessionAssurance } from "./mfa-policy-store.mjs";
 import { recordAccountSecurityNotification } from "./local-account-security-events.js";
 import { endHealthSourceObservation } from "./arr-health-alerts.js";
@@ -1925,21 +1930,24 @@ export function readActiveEpisodeMonitoringMaterialUnderLease(
   url: string,
   address: string,
   keyDigest: Uint8Array,
-  sessionDigest: Uint8Array,
+  sessionDigest: Uint8Array | ProductionNativeMonitoringAuthority,
   open: Open,
   revision?: string,
   expectedActivation?: string,
   expectedEpoch?: string,
   customWrite?: CustomNativeWebProof,
 ): ActiveEpisodeMonitoringBinding | Buffer | null {
+  const nativeOAuth = isProductionNativeMonitoringAuthority(sessionDigest);
   if (
     typeof actor !== "string" ||
     !idPattern.test(id) ||
     !isIP(address) ||
     !(keyDigest instanceof Uint8Array) ||
     keyDigest.length !== 32 ||
-    !(sessionDigest instanceof Uint8Array) ||
-    sessionDigest.length !== 32 ||
+    (nativeOAuth
+      ? customWrite !== undefined
+      : !(sessionDigest instanceof Uint8Array) ||
+        sessionDigest.length !== 32) ||
     typeof open !== "function" ||
     (revision !== undefined &&
       (!revisionPattern.test(revision) ||
@@ -1952,15 +1960,17 @@ export function readActiveEpisodeMonitoringMaterialUnderLease(
   let handed: Buffer | null = null;
   try {
     return read(canonical, (db) => {
-      const roleStamp = nativeMaterialRoleStamp(
-        db,
-        actor,
-        id,
-        sessionDigest,
-        "episode-monitoring",
-        customWrite,
-        expectedEpoch,
-      );
+      const roleStamp = nativeOAuth
+        ? []
+        : nativeMaterialRoleStamp(
+            db,
+            actor,
+            id,
+            sessionDigest,
+            "episode-monitoring",
+            customWrite,
+            expectedEpoch,
+          );
       if (
         roleStamp === null ||
         db
@@ -1995,6 +2005,23 @@ export function readActiveEpisodeMonitoringMaterialUnderLease(
         row.activationId,
         ...roleStamp,
       ]);
+      if (
+        nativeOAuth &&
+        !checkProductionNativeMonitoringAuthority(
+          sessionDigest,
+          db,
+          {
+            actor,
+            source: id,
+            operation: "episode-monitoring",
+            revision: stamp,
+            activationId: row.activationId,
+            writeEpoch: row.writeEpoch,
+          },
+          Date.now(),
+        )
+      )
+        return null;
       if (
         revision !== undefined &&
         (stamp !== revision ||
@@ -2056,21 +2083,24 @@ export function readActiveMovieMonitoringMaterialUnderLease(
   url: string,
   address: string,
   keyDigest: Uint8Array,
-  sessionDigest: Uint8Array,
+  sessionDigest: Uint8Array | ProductionNativeMonitoringAuthority,
   open: Open,
   revision?: string,
   expectedActivation?: string,
   expectedEpoch?: string,
   customWrite?: CustomNativeWebProof,
 ): ActiveMovieMonitoringBinding | Buffer | null {
+  const nativeOAuth = isProductionNativeMonitoringAuthority(sessionDigest);
   if (
     typeof actor !== "string" ||
     !idPattern.test(id) ||
     !isIP(address) ||
     !(keyDigest instanceof Uint8Array) ||
     keyDigest.length !== 32 ||
-    !(sessionDigest instanceof Uint8Array) ||
-    sessionDigest.length !== 32 ||
+    (nativeOAuth
+      ? customWrite !== undefined
+      : !(sessionDigest instanceof Uint8Array) ||
+        sessionDigest.length !== 32) ||
     typeof open !== "function" ||
     (revision !== undefined &&
       (!revisionPattern.test(revision) ||
@@ -2083,15 +2113,17 @@ export function readActiveMovieMonitoringMaterialUnderLease(
   let handed: Buffer | null = null;
   try {
     return read(canonical, (db) => {
-      const roleStamp = nativeMaterialRoleStamp(
-        db,
-        actor,
-        id,
-        sessionDigest,
-        "movie-monitoring",
-        customWrite,
-        expectedEpoch,
-      );
+      const roleStamp = nativeOAuth
+        ? []
+        : nativeMaterialRoleStamp(
+            db,
+            actor,
+            id,
+            sessionDigest,
+            "movie-monitoring",
+            customWrite,
+            expectedEpoch,
+          );
       if (
         roleStamp === null ||
         db
@@ -2126,6 +2158,23 @@ export function readActiveMovieMonitoringMaterialUnderLease(
         row.activationId,
         ...roleStamp,
       ]);
+      if (
+        nativeOAuth &&
+        !checkProductionNativeMonitoringAuthority(
+          sessionDigest,
+          db,
+          {
+            actor,
+            source: id,
+            operation: "movie-monitoring",
+            revision: stamp,
+            activationId: row.activationId,
+            writeEpoch: row.writeEpoch,
+          },
+          Date.now(),
+        )
+      )
+        return null;
       if (
         revision !== undefined &&
         (stamp !== revision ||

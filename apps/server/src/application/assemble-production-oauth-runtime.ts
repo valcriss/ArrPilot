@@ -1,3 +1,14 @@
+import { createActiveMovieMonitoringExecution } from "./active-movie-monitoring-execution.js";
+import { createActiveEpisodeMonitoringExecution } from "./active-episode-monitoring-execution.js";
+import {
+  productionMonitoringInput,
+  productionMonitoringMutates,
+  productionMonitoringScopes,
+  type ProductionMonitoringAction,
+} from "./production-native-monitoring-contract.js";
+import type { ProductionNativeMonitoring } from "../http/production-native-monitoring-tools.js";
+import { productionNativeMonitoringStamp } from "@arrpilot/database";
+import type { ProductionNativeMonitoringCapability } from "./native-monitoring-credential.js";
 import {
   createPrivatePersonalMediaPreference,
   productionPersonalMediaPreferenceWriteInput,
@@ -112,6 +123,10 @@ export async function assembleProductionOAuthRuntime({
   manualClient,
   metadata,
   enablePreferenceWrite = false,
+  enableMonitoringWrite = false,
+  nativeMovieConnect,
+  nativeEpisodeConnect,
+  nativeReadConnect,
 }: Readonly<{
   admission: Admission;
   lease: Lease;
@@ -121,6 +136,18 @@ export async function assembleProductionOAuthRuntime({
   manualClient?: Readonly<{ id: string; redirectUri: string }>;
   metadata?: ReturnType<typeof createProductionClientMetadataReader>;
   enablePreferenceWrite?: boolean;
+  enableMonitoringWrite?: boolean;
+  nativeMovieConnect?: NonNullable<
+    Parameters<typeof createActiveMovieMonitoringExecution>[0]["monitorConnect"]
+  >;
+  nativeEpisodeConnect?: NonNullable<
+    Parameters<
+      typeof createActiveEpisodeMonitoringExecution
+    >[0]["monitorConnect"]
+  >;
+  nativeReadConnect?: NonNullable<
+    Parameters<typeof createActiveMovieMonitoringExecution>[0]["connect"]
+  >;
 }>) {
   const origin = new URL(admission.origin),
     proxyAddresses = admission.proxyAddresses;
@@ -149,6 +176,7 @@ export async function assembleProductionOAuthRuntime({
       issuer: origin.origin,
       grantKey: admission.oauthReadConsentKey(),
       ...(enablePreferenceWrite ? { enablePreferenceWrite: true } : {}),
+      ...(enableMonitoringWrite ? { enableMonitoringWrite: true } : {}),
     });
     const consent = grants;
     const policy = createProductionOAuthProviderConfig({
@@ -156,6 +184,7 @@ export async function assembleProductionOAuthRuntime({
       material,
       grants: consent,
       ...(enablePreferenceWrite ? { enablePreferenceWrite: true } : {}),
+      ...(enableMonitoringWrite ? { enableMonitoringWrite: true } : {}),
       isKnownAccount: async (actor) => (await consent.list(actor)) !== null,
       ...(manualClient ? { manualClient } : {}),
       ...(metadata ? { metadata } : {}),
@@ -209,6 +238,7 @@ export async function assembleProductionOAuthRuntime({
       csrfKey: admission.consentCsrfKey(),
       grants: consent,
       ...(enablePreferenceWrite ? { enablePreferenceWrite: true } : {}),
+      ...(enableMonitoringWrite ? { enableMonitoringWrite: true } : {}),
       async readSources(actor, sessionDigest, requestedScopes) {
         const identity = await lease.readWebBusinessRoleProof(
           actor,
@@ -219,7 +249,11 @@ export async function assembleProductionOAuthRuntime({
           (requestedScopes.includes("preferences:write") &&
             (!enablePreferenceWrite ||
               identity.kind !== "builtin" ||
-              identity.roleKey === "observer"))
+              identity.roleKey === "observer")) ||
+          (requestedScopes.includes("monitoring:write") &&
+            (!enableMonitoringWrite ||
+              identity.kind !== "builtin" ||
+              identity.roleKey !== "administrator"))
         )
           return null;
         let customRead: CustomSourceReadAuthorization | undefined;
@@ -241,14 +275,29 @@ export async function assembleProductionOAuthRuntime({
         for (const row of rows.slice(0, 100)) {
           const pin = approval.find(row.id);
           if (
-            requestedScopes.includes("preferences:write") &&
+            (requestedScopes.includes("preferences:write") ||
+              requestedScopes.includes("monitoring:write")) &&
             (!pin ||
               pin.allowPlainHttp === true ||
               !pin.baseUrl.startsWith("https://"))
           )
             continue;
           const revision = await readRevision(actor, row.id, customRead);
-          if (revision) allowed.push({ id: row.id, name: row.name, revision });
+          if (!revision) continue;
+          if (requestedScopes.includes("monitoring:write")) {
+            const monitoringRevision = await consent.monitoringConsentRevision(
+              actor,
+              row.id,
+              sessionDigest,
+            );
+            if (!monitoringRevision) continue;
+            allowed.push({
+              id: row.id,
+              name: row.name,
+              revision,
+              monitoringRevision,
+            });
+          } else allowed.push({ id: row.id, name: row.name, revision });
         }
         return allowed.length <= 16 ? allowed : null;
       },
@@ -261,6 +310,7 @@ export async function assembleProductionOAuthRuntime({
       findToken: (token) => provider.AccessToken.find(token),
       readConsent,
       ...(enablePreferenceWrite ? { enablePreferenceWrite: true } : {}),
+      ...(enableMonitoringWrite ? { enableMonitoringWrite: true } : {}),
     });
     const sourceOptions = {
       approval,
@@ -550,6 +600,182 @@ export async function assembleProductionOAuthRuntime({
         productionRequests.delete(initial.actor);
       }
     };
+    const nativeMovie = enableMonitoringWrite
+      ? createActiveMovieMonitoringExecution({
+          store: lease,
+          approval,
+          openEnvelope: vault.open,
+          nativeQualified: () => !closing && enableMonitoringWrite,
+          ...(nativeMovieConnect ? { monitorConnect: nativeMovieConnect } : {}),
+          ...(nativeReadConnect ? { connect: nativeReadConnect } : {}),
+        })
+      : null;
+    const nativeEpisode = enableMonitoringWrite
+      ? createActiveEpisodeMonitoringExecution({
+          store: lease,
+          approval,
+          openEnvelope: vault.open,
+          nativeQualified: () => !closing && enableMonitoringWrite,
+          ...(nativeEpisodeConnect
+            ? { monitorConnect: nativeEpisodeConnect }
+            : {}),
+          ...(nativeReadConnect ? { connect: nativeReadConnect } : {}),
+        })
+      : null;
+    const exactMonitoringToken = async (
+      auth: AuthInfo,
+      source: string,
+      signal: AbortSignal,
+    ) => {
+      if (
+        !enableMonitoringWrite ||
+        closing ||
+        signal.aborted ||
+        auth.extra?.["customRole"] ||
+        !productionMonitoringScopes.every((scope) =>
+          auth.scopes.includes(scope),
+        )
+      )
+        return null;
+      const pin = approval.find(source);
+      if (
+        !pin ||
+        pin.allowPlainHttp === true ||
+        !pin.baseUrl.startsWith("https://")
+      )
+        return null;
+      const fresh = await readToken(auth.token);
+      if (
+        !fresh ||
+        fresh.extra?.["customRole"] ||
+        fresh.token !== auth.token ||
+        fresh.clientId !== auth.clientId ||
+        fresh.resource?.href !== auth.resource?.href ||
+        fresh.expiresAt !== auth.expiresAt ||
+        fresh.extra?.["accountId"] !== auth.extra?.["accountId"] ||
+        fresh.extra?.["consentId"] !== auth.extra?.["consentId"] ||
+        !productionMonitoringScopes.every((scope) =>
+          fresh.scopes.includes(scope),
+        ) ||
+        [...fresh.scopes].sort().join(" ") !==
+          [...auth.scopes].sort().join(" ") ||
+        signal.aborted
+      )
+        return null;
+      const actor = fresh.extra?.["accountId"],
+        id = fresh.extra?.["consentId"],
+        expiry = fresh.expiresAt;
+      if (
+        typeof actor !== "string" ||
+        typeof id !== "string" ||
+        typeof expiry !== "number"
+      )
+        return null;
+      const grant = await readConsent(id, fresh.clientId);
+      return grant?.accountId === actor &&
+        grant.sources.includes(source) &&
+        grant.additionalScopes?.includes("monitoring:write") &&
+        !grant.customRole &&
+        !signal.aborted
+        ? {
+            actor,
+            id,
+            expiry,
+            client: fresh.clientId,
+            scope: [...fresh.scopes].sort().join(" "),
+          }
+        : null;
+    };
+    const productionNativeMonitoring: ProductionNativeMonitoring = async (
+      auth,
+      operation,
+      action,
+      input,
+      signal,
+    ) => {
+      if (!nativeMovie || !nativeEpisode) return null;
+      const query = productionMonitoringInput(operation, action, input);
+      if (!query) return null;
+      const initial = await exactMonitoringToken(auth, query.source, signal);
+      if (
+        !initial ||
+        (productionMonitoringMutates(action) && !admitWrite(initial.actor)) ||
+        !(await productionRequests.acquire(initial.actor, signal))
+      )
+        return null;
+      try {
+        const permitted = async () =>
+          !signal.aborted &&
+          !!(await exactMonitoringToken(auth, query.source, signal));
+        if (!(await permitted())) return null;
+        const authority = await consent.nativeMonitoringAuthority(
+          initial.client,
+          initial.id,
+          initial.actor,
+          query.source,
+          operation,
+          initial.expiry,
+          signal,
+        );
+        if (!authority) return null;
+        const cap: ProductionNativeMonitoringCapability = {
+          actor: initial.actor,
+          scope: initial.scope,
+          channel: "mcp",
+          productionAuthority: authority,
+          permission: { signal, stillSignedIn: permitted },
+        };
+        const execution =
+          operation === "movie-monitoring" ? nativeMovie : nativeEpisode;
+        const execute = async (action: ProductionMonitoringAction) => {
+          switch (action) {
+            case "inspect":
+              return execution.inspect(cap, query);
+            case "prepare":
+              return execution.prepare(cap, query);
+            case "receipt":
+              return execution.readReceipt(cap, query);
+            case "reconcile":
+              return execution.reconcileReceipt(cap, query);
+            case "prepareUndo":
+              return execution.prepareUndo(cap, query);
+            case "execute":
+            case "executeUndo": {
+              if (
+                !("confirmedByUser" in query) ||
+                query.confirmedByUser !== true ||
+                !("proof" in query)
+              )
+                return null;
+              const value = { source: query.source, proof: query.proof };
+              if (action === "executeUndo")
+                return operation === "episode-monitoring"
+                  ? nativeEpisode.executeUndo(cap, value)
+                  : nativeMovie.executeUndo(cap, value);
+              return execution.execute(cap, value);
+            }
+          }
+        };
+        const result = await execute(action);
+        if (!(await permitted())) return null;
+        const final = await consent.nativeMonitoringAuthority(
+          initial.client,
+          initial.id,
+          initial.actor,
+          query.source,
+          operation,
+          initial.expiry,
+          signal,
+        );
+        return final &&
+          productionNativeMonitoringStamp(final) ===
+            productionNativeMonitoringStamp(authority)
+          ? result
+          : null;
+      } finally {
+        productionRequests.delete(initial.actor);
+      }
+    };
     const gatePreference = <I, T>(
       reader: (
         auth: AuthInfo,
@@ -819,6 +1045,7 @@ export async function assembleProductionOAuthRuntime({
       ...(enablePreferenceWrite
         ? { productionPreferenceWrite: true as const, writePersonalPreference }
         : {}),
+      ...(enableMonitoringWrite ? { productionNativeMonitoring } : {}),
       readRadarrCollections: gate(libraryScope, readPage.readRadarrCollections),
       readReleases: async (auth, input, signal) => {
         const query = productionReleaseSearchInput.safeParse(input);

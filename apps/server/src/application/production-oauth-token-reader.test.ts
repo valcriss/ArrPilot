@@ -137,3 +137,59 @@ test("explicit production write token cannot exceed immutable consent or survive
   readConsent.mockResolvedValue(null);
   expect(await read(token)).toBeNull();
 });
+
+test("native monitoring token requires its own live explicit grant, never preference consent", async () => {
+  const resource = new URL("https://arrpilot.example.com/mcp");
+  const base = {
+    id: "grant",
+    accountId: "owner",
+    clientId: "client",
+    scope: "library:read",
+    sources: ["source"],
+    expiresAtMs: 200000,
+  } satisfies ProductionReadGrant;
+  const readConsent = vi.fn<() => Promise<ProductionReadGrant | null>>(
+    async () => ({
+      ...base,
+      additionalScopes: ["preferences:read", "preferences:write"],
+    }),
+  );
+  const record = {
+    isValid: true,
+    clientId: "client",
+    accountId: "owner",
+    aud: resource.href,
+    exp: 100,
+    scope: "library:read monitoring:write",
+    grantId: "grant",
+  };
+  const args = {
+    resource,
+    findToken: vi.fn(async () => record),
+    readConsent,
+    admitsClient: vi.fn(async () => true),
+    now: () => 1000,
+  };
+  const read = createProductionOAuthTokenReader({
+    ...args,
+    enablePreferenceWrite: true,
+    enableMonitoringWrite: true,
+  });
+  expect(await read("a".repeat(32))).toBeNull();
+  readConsent.mockResolvedValue({
+    ...base,
+    additionalScopes: ["monitoring:write"],
+  });
+  expect((await read("a".repeat(32)))?.scopes).toEqual(record.scope.split(" "));
+  expect(
+    await createProductionOAuthTokenReader({
+      ...args,
+      enablePreferenceWrite: true,
+    })("a".repeat(32)),
+  ).toBeNull();
+  args.findToken.mockResolvedValueOnce({
+    ...record,
+    scope: "library:read monitoring:write preferences:write",
+  });
+  expect(await read("a".repeat(32))).toBeNull();
+});

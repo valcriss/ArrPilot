@@ -117,8 +117,12 @@ export async function serveLocalMcpResource(
       (auth) => {
         // A bounded timeout relaxation is available only after exact bearer
         // authentication, on the admitted direct loopback RPC and tool.
+        const productionMonitor =
+          typeof transport === "object" &&
+          auth.scopes.includes("library:read") &&
+          auth.scopes.includes("monitoring:write");
         if (
-          transport !== "direct-loopback" ||
+          (transport !== "direct-loopback" && !productionMonitor) ||
           method !== "POST" ||
           path !== "/mcp" ||
           !payload
@@ -133,6 +137,7 @@ export async function serveLocalMcpResource(
         const seasonPolicy = scope === "library:read season:policy";
         const movieMonitor = scope === "library:read movie:monitor";
         if (
+          !productionMonitor &&
           !mediaAdd &&
           !mediaSearch &&
           !seriesAdd &&
@@ -146,6 +151,31 @@ export async function serveLocalMcpResource(
           const message = JSON.parse(Buffer.from(payload).toString("utf8"));
           if (message?.method !== "tools/call") return;
           const name = message.params?.name;
+          if (productionMonitor) {
+            if (
+              [
+                "set_movie_monitoring",
+                "undo_movie_monitoring",
+                "set_episode_monitoring",
+                "undo_episode_monitoring",
+              ].includes(name)
+            )
+              response.setTimeout(95000);
+            else if (
+              [
+                "inspect_movie_monitoring",
+                "review_movie_monitoring",
+                "prepare_movie_monitoring_undo",
+                "reconcile_movie_monitoring_receipt",
+                "inspect_series_episode_monitoring",
+                "review_episode_monitoring",
+                "prepare_episode_monitoring_undo",
+                "reconcile_episode_monitoring_receipt",
+              ].includes(name)
+            )
+              response.setTimeout(35000);
+            return;
+          }
           if (seriesMonitor && name === "set_episode_monitoring_mode")
             response.setTimeout(125000);
           else if (

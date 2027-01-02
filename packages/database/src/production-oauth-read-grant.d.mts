@@ -7,6 +7,7 @@ export type ProductionOAuthReadGrantOptions = Readonly<{
   grantKey: KeyObject;
   clock?: () => number;
   enablePreferenceWrite?: boolean;
+  enableMonitoringWrite?: boolean;
 }>;
 export type ProductionReadGrant = Readonly<{
   id: string;
@@ -14,7 +15,9 @@ export type ProductionReadGrant = Readonly<{
   clientId: string;
   scope: "library:read";
   additionalScopes?: readonly (
-    ProductionOAuthAdditionalReadScope | "preferences:write"
+    | ProductionOAuthAdditionalReadScope
+    | "preferences:write"
+    | "monitoring:write"
   )[];
   sources: readonly string[];
   expiresAtMs: number;
@@ -32,7 +35,9 @@ export type ProductionReadGrantList = Readonly<{
     clientKind: "chatgpt-metadata" | "registered-client" | "manual-client";
     scope: "library:read";
     additionalScopes?: readonly (
-      ProductionOAuthAdditionalReadScope | "preferences:write"
+      | ProductionOAuthAdditionalReadScope
+      | "preferences:write"
+      | "monitoring:write"
     )[];
     createdAtMs: number;
     refreshedAtMs: number;
@@ -48,7 +53,51 @@ export type ProductionPreferenceWriteAuthority = (
   revision: string,
   now: number,
 ) => boolean;
+export type NativeMonitoringOperation =
+  "movie-monitoring" | "episode-monitoring";
+export type NativeMonitoringExactBinding = Readonly<{
+  actor: string;
+  source: string;
+  operation: NativeMonitoringOperation;
+  revision: string;
+  activationId: string;
+  writeEpoch: string;
+}>;
+declare const nativeMonitoringAuthorityMarker: unique symbol;
+export type ProductionNativeMonitoringAuthority = Readonly<{
+  kind: "production-native-monitoring";
+  [nativeMonitoringAuthorityMarker]: true;
+}>;
+export function isProductionNativeMonitoringAuthority(
+  value: unknown,
+): value is ProductionNativeMonitoringAuthority;
+export function productionNativeMonitoringStamp(value: unknown): string | null;
+export function checkProductionNativeMonitoringAuthority(
+  value: unknown,
+  db: DatabaseSync,
+  exact: NativeMonitoringExactBinding,
+  now: number,
+): boolean;
+export function nativeMonitoringLedgerAttribution(
+  value: unknown,
+  exact: NativeMonitoringExactBinding,
+  intentId: string,
+): Readonly<{ stamp: string; mac: string }> | null;
 export interface ProductionOAuthReadGrantStore {
+  monitoringConsentRevision(
+    actor: string,
+    source: string,
+    sessionDigest: Uint8Array,
+  ): Promise<string | null>;
+  nativeMonitoringAuthority(
+    clientId: string,
+    grantId: string,
+    accountId: string,
+    source: string,
+    operation: NativeMonitoringOperation,
+    expiresAtSeconds: number,
+    signal: AbortSignal,
+  ): ProductionNativeMonitoringAuthority | null;
   preferenceWriteAuthority(
     clientId: string,
     grantId: string,
@@ -75,6 +124,7 @@ export interface ProductionOAuthReadGrantStore {
       sessionDigest: Uint8Array;
       sources: readonly string[];
       revisions: Readonly<Record<string, string>>;
+      monitoringRevisions?: Readonly<Record<string, string>>;
       scope?: string;
     }>,
   ): Promise<boolean>;

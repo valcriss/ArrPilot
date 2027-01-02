@@ -3,7 +3,8 @@ import {
   recordFictionalMfaSession,
 } from "./fictional-mfa-session.mjs";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, createSecretKey } from "node:crypto";
+import { createProductionOAuthReadGrantStore } from "../dist/production-oauth-read-grant.mjs";
 import {
   readActiveEpisodeMonitoringMaterialUnderLease,
   readActiveSeriesAdditionMaterialUnderLease,
@@ -124,7 +125,7 @@ async function fixture(t) {
     try {
       return runEpisodeMonitoringLedgerUnderLease(file, req);
     } finally {
-      req.token.fill(0);
+      if (req.token instanceof Uint8Array) req.token.fill(0);
     }
   }
   function grant(a = owner, d = token) {
@@ -931,5 +932,113 @@ test("durable mode steps neither lose their fence at admission nor run after a l
           .run(first2.intent.operationId),
       ),
     /IMMUTABLE_EPISODE_MODE_STEP/u,
+  );
+});
+
+test("durable native OAuth episode monitoring permits only one exact episode and fences the original claim across clients and revocation", async (t) => {
+  const f = await fixture(t),
+    g = f.grant();
+  const store = createProductionOAuthReadGrantStore(f.file, {
+    issuer: "https://arrpilot.example.com",
+    grantKey: createSecretKey(Buffer.alloc(32, 56)),
+    enableMonitoringWrite: true,
+  });
+  t.after(() => store.close());
+  const client = "arrpilot-manual-12345678",
+    otherClient = "arrpilot-manual-87654321";
+  const preview = await store.monitoringConsentRevision(owner, source, token);
+  assert.ok(preview);
+  const grant = (clientId, grantId) =>
+    store.activate({
+      clientId,
+      grantId,
+      accountId: owner,
+      sessionDigest: token,
+      sources: [source],
+      revisions: { [source]: g.revision },
+      monitoringRevisions: { [source]: preview },
+      scope: "library:read monitoring:write",
+    });
+  assert.equal(await grant(client, "native"), true);
+  assert.equal(await grant(otherClient, "native-other"), true);
+  const expiry = Math.floor(Date.now() / 1000) + 60,
+    signal = new globalThis.AbortController();
+  const authority = store.nativeMonitoringAuthority(
+      client,
+      "native",
+      owner,
+      source,
+      "episode-monitoring",
+      expiry,
+      signal.signal,
+    ),
+    foreign = store.nativeMonitoringAuthority(
+      otherClient,
+      "native-other",
+      owner,
+      source,
+      "episode-monitoring",
+      expiry,
+      signal.signal,
+    );
+  assert.ok(authority);
+  assert.ok(foreign);
+  const call = (action, value, credential = authority) =>
+    f.call(action, value, owner, credential);
+  const p = plan(g, 601, 602);
+  p.intent.channel = "mcp";
+  assert.equal(call("reserve", p).state, "invalid");
+  p.intent.targets = p.intent.targets.slice(0, 1);
+  assert.equal(call("access", { source }).state, "invalid");
+  assert.equal(call("reserve", p).state, "reserved");
+  assert.equal(call("reserve", p, foreign).state, "denied");
+  assert.equal(call("claim", p, token).state, "denied");
+  const claim = call("claim", p);
+  assert.equal(claim.state, "claimed");
+  const bound = { plan: p, claimId: claim.claimId };
+  assert.equal(call("admit", bound, foreign).state, "denied");
+  assert.equal(call("admit", bound).state, "admitted");
+  assert.equal(
+    call("settle", { ...bound, outcome: "reported" }, foreign).state,
+    "denied",
+  );
+  assert.equal(
+    call("settle", { ...bound, outcome: "reported" }).receipt.state,
+    "reported",
+  );
+  const q = { source, operationId: p.intent.operationId };
+  assert.equal(call("reconcile-check", q).state, "observation-ready");
+  assert.equal(
+    call("reconcile", {
+      ...q,
+      revision: g.revision,
+      observationDigest: p.expectedObservationDigest,
+      observedAtMs: Date.now(),
+    }).receipt.state,
+    "change-observed",
+  );
+  assert.equal(
+    call("read", { operationId: p.intent.operationId }, foreign).state,
+    "denied",
+  );
+  assert.equal(call("undo-check", q).state, "undo-ready");
+  assert.equal(call("undo-check", q, foreign).state, "denied");
+  const next = plan(g, 603, 604);
+  next.intent.channel = "mcp";
+  next.intent.targets = next.intent.targets.slice(0, 1);
+  assert.equal(call("reserve", next).state, "reserved");
+  const nextClaim = call("claim", next);
+  assert.equal(nextClaim.state, "claimed");
+  const nextBound = { plan: next, claimId: nextClaim.claimId };
+  signal.abort();
+  assert.equal(call("admit", nextBound).state, "denied");
+  assert.equal(
+    call("settle", { ...nextBound, outcome: "reported" }).receipt.state,
+    "refused",
+  );
+  assert.equal(call("reserve", next).state, "denied");
+  assert.equal(
+    f.call("read", { operationId: next.intent.operationId }).receipt.state,
+    "refused",
   );
 });

@@ -20,7 +20,12 @@ const maxBytes = 4096;
 type Provider = Parameters<
   typeof createLocalPrivateOAuthInteraction
 >[0]["provider"];
-type Source = Readonly<{ id: string; name: string; revision: string }>;
+type Source = Readonly<{
+  id: string;
+  name: string;
+  revision: string;
+  monitoringRevision?: string;
+}>;
 type Browser = ReturnType<typeof createWebBrowserAdmission>;
 type Grants = Pick<ProductionOAuthReadGrantStore, "activate" | "revokeGrant">;
 const headers = {
@@ -41,7 +46,7 @@ function reply(response: ServerResponse, status: number) {
   if (!response.destroyed && !response.headersSent)
     response.writeHead(status, headers).end();
 }
-function safeSources(input: readonly Source[] | null) {
+function safeSources(input: readonly Source[] | null, monitoring = false) {
   if (
     !Array.isArray(input) ||
     input.length > 16 ||
@@ -54,11 +59,20 @@ function safeSources(input: readonly Source[] | null) {
         typeof row.name !== "string" ||
         row.name.length < 1 ||
         row.name.length > 120 ||
-        !/^[0-9a-f]{64}$/u.test(row.revision),
+        !/^[0-9a-f]{64}$/u.test(row.revision) ||
+        (monitoring
+          ? typeof row.monitoringRevision !== "string" ||
+            !/^[0-9a-f]{64}$/u.test(row.monitoringRevision)
+          : row.monitoringRevision !== undefined),
     )
   )
     return null;
-  return input.map(({ id, name, revision }) => ({ id, name, revision }));
+  return input.map(({ id, name, revision, monitoringRevision }) => ({
+    id,
+    name,
+    revision,
+    ...(monitoringRevision ? { monitoringRevision } : {}),
+  }));
 }
 async function readForm(request: IncomingMessage) {
   const values = new Map<string, string[]>();
@@ -137,6 +151,7 @@ export function createProductionOAuthInteraction({
   grants,
   csrfKey,
   enablePreferenceWrite = false,
+  enableMonitoringWrite = false,
   now = Date.now,
 }: Readonly<{
   provider: Provider;
@@ -153,6 +168,7 @@ export function createProductionOAuthInteraction({
   grants: Grants;
   csrfKey: KeyObject;
   enablePreferenceWrite?: boolean;
+  enableMonitoringWrite?: boolean;
   now?: () => number;
 }>) {
   if (
@@ -172,6 +188,7 @@ export function createProductionOAuthInteraction({
       csrf: string;
       sources: readonly string[];
       revisions: Readonly<Record<string, string>>;
+      monitoringRevisions?: Readonly<Record<string, string>>;
       expires: number;
     }
   >();
@@ -185,6 +202,7 @@ export function createProductionOAuthInteraction({
     digest: Uint8Array,
     sources: readonly string[],
     revisions: Readonly<Record<string, string>>,
+    monitoringRevisions: Readonly<Record<string, string>> | undefined,
     expires: number,
   ) =>
     createHmac("sha256", csrfKey)
@@ -197,7 +215,11 @@ export function createProductionOAuthInteraction({
           redirect,
           scope,
           Buffer.from(digest).toString("hex"),
-          sources.map((id) => [id, revisions[id]]),
+          sources.map((id) => [
+            id,
+            revisions[id],
+            monitoringRevisions?.[id] ?? null,
+          ]),
           expires,
         ]),
       )
@@ -238,8 +260,10 @@ export function createProductionOAuthInteraction({
     const requestedScopes = parseAdmittedProductionScopes(
       params.scope,
       enablePreferenceWrite,
+      enableMonitoringWrite,
     );
     const scope = requestedScopes?.join(" ");
+    const monitoring = requestedScopes?.includes("monitoring:write") === true;
     if (
       !uidPattern.test(uid) ||
       request.url !== localPrivateInteractionPath + uid ||
@@ -277,6 +301,7 @@ export function createProductionOAuthInteraction({
       if (request.method === "GET") {
         const visible = safeSources(
           await readSources(session.userId, digest, requestedScopes),
+          monitoring,
         );
         if (!visible) return reply(response, 403);
         if (!pending.has(uid) && pending.size >= 32)
@@ -286,6 +311,11 @@ export function createProductionOAuthInteraction({
         const revisions = Object.fromEntries(
           visible.map((row) => [row.id, row.revision]),
         );
+        const monitoringRevisions = monitoring
+          ? Object.fromEntries(
+              visible.map((row) => [row.id, row.monitoringRevision!]),
+            )
+          : undefined;
         const csrf = mac(
           uid,
           session.userId,
@@ -295,10 +325,12 @@ export function createProductionOAuthInteraction({
           digest,
           ids,
           revisions,
+          monitoringRevisions,
           expires,
         );
         pending.set(uid, {
           revisions,
+          ...(monitoringRevisions ? { monitoringRevisions } : {}),
           actor: session.userId,
           client,
           redirect,
@@ -324,9 +356,14 @@ export function createProductionOAuthInteraction({
           )
           .join("");
         const writing = requestedScopes.includes("preferences:write");
-        const explanation = writing
-          ? "Choisissez au plus deux sources HTTPS. Vous autorisez ce client à lire et à modifier vos préférences locales d’un titre ou épisode précis après votre confirmation explicite. Vous pouvez révoquer cet accès. Aucune clé API ni commande d’écriture Arr ne sera transmise."
-          : "Choisissez au plus deux sources. Aucune clé API ni action d’écriture ne sera transmise.";
+        const explanation = monitoring
+          ? "Choisissez au plus deux sources HTTPS déjà autorisées séparément pour la surveillance native. Ce client pourra préparer puis modifier la surveillance d’un film ou d’un épisode précis seulement après votre confirmation explicite. Aucune recherche ou commande de téléchargement ne sera déclenchée directement, mais une activation peut autoriser des recherches automatiques futures dans Arr. Vos clés API ne sont jamais transmises. Cet accès est révocable." +
+            (writing
+              ? " Vos préférences locales pourront également être modifiées après confirmation."
+              : "")
+          : writing
+            ? "Choisissez au plus deux sources HTTPS. Vous autorisez ce client à lire et à modifier vos préférences locales d’un titre ou épisode précis après votre confirmation explicite. Vous pouvez révoquer cet accès. Aucune clé API ni commande d’écriture Arr ne sera transmise."
+            : "Choisissez au plus deux sources. Aucune clé API ni action d’écriture ne sera transmise.";
         const html = `<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Autoriser un client · ArrPilot</title><h1>Autoriser un client MCP</h1><p>${escape(clientName)} (${escape(client)}). Autorisations demandées (${writing ? "lecture et écriture locale limitée" : "lecture seule"}) :</p><ul>${scopeRows}</ul><p>${explanation}</p><form method="post" action="${localPrivateInteractionPath + uid}"><input type="hidden" name="csrf" value="${csrf}">${rows || "<p>Aucune source approuvée disponible.</p>"}<button name="decision" value="approve">Autoriser</button> <button name="decision" value="deny">Refuser</button></form></html>`;
         response
           .writeHead(200, {
@@ -362,6 +399,7 @@ export function createProductionOAuthInteraction({
               digest,
               row.sources,
               row.revisions,
+              row.monitoringRevisions,
               row.expires,
             ),
           ),
@@ -375,6 +413,7 @@ export function createProductionOAuthInteraction({
       }
       const current = safeSources(
         await readSources(session.userId, digest, requestedScopes),
+        monitoring,
       );
       if (
         !current ||
@@ -383,7 +422,10 @@ export function createProductionOAuthInteraction({
             !row.sources.includes(id) ||
             !current.some(
               (source) =>
-                source.id === id && source.revision === row.revisions[id],
+                source.id === id &&
+                source.revision === row.revisions[id] &&
+                (!monitoring ||
+                  source.monitoringRevision === row.monitoringRevisions?.[id]),
             ),
         ) ||
         (await resolveSession(token))?.userId !== session.userId
@@ -415,6 +457,16 @@ export function createProductionOAuthInteraction({
             revisions: Object.fromEntries(
               form.sources.map((id) => [id, row.revisions[id]!]),
             ),
+            ...(monitoring
+              ? {
+                  monitoringRevisions: Object.fromEntries(
+                    form.sources.map((id) => [
+                      id,
+                      row.monitoringRevisions![id]!,
+                    ]),
+                  ),
+                }
+              : {}),
           }))
         ) {
           await grant.destroy();

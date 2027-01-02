@@ -349,3 +349,42 @@ test("explicit Sonarr series/future/season policy is independently off by defaul
     }),
   ).toBeNull();
 });
+
+test("native MCP singleton monitoring needs independent explicit opt-in, native monitoring, MCP and source approval", () => {
+  const qualified = {
+    ...env,
+    ARRPILOT_SOURCE_APPROVAL_FILE: "/run/sources.json",
+    ARRPILOT_PRODUCTION_MCP: "1",
+    ARRPILOT_PRODUCTION_NATIVE_MONITORING: "1",
+  };
+  expect(readProductionWebRuntimeConfig(qualified)).not.toHaveProperty(
+    "mcpMonitoringWriteEnabled",
+  );
+  expect(
+    readProductionWebRuntimeConfig({
+      ...qualified,
+      ARRPILOT_PRODUCTION_MCP_PREFERENCE_WRITE: "1",
+    }),
+  ).not.toHaveProperty("mcpMonitoringWriteEnabled");
+  expect(
+    readProductionWebRuntimeConfig({
+      ...qualified,
+      ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE: "1",
+    }),
+  ).toHaveProperty("mcpMonitoringWriteEnabled", true);
+  for (const invalid of [
+    { ...env, ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE: "1" },
+    {
+      ...qualified,
+      ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE: "1",
+      ARRPILOT_PRODUCTION_NATIVE_MONITORING: "0",
+    },
+    {
+      ...qualified,
+      ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE: "1",
+      ARRPILOT_PRODUCTION_MCP: "0",
+    },
+    { ...qualified, ARRPILOT_PRODUCTION_MCP_MONITORING_WRITE: "true" },
+  ])
+    expect(readProductionWebRuntimeConfig(invalid)).toBeNull();
+});

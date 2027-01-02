@@ -1,6 +1,14 @@
+import {
+  nativeMonitoringCredential,
+  nativeMonitoringCredentialStamp,
+  copyNativeMonitoringCredential,
+  releaseNativeMonitoringCredential,
+  type NativeMonitoringCredential,
+  type ProductionNativeMonitoringCapability,
+} from "./native-monitoring-credential.js";
 import { customNativeWebProof } from "./custom-web-action-policy.js";
 import type { CustomSourceReadAuthorization } from "@arrpilot/database";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { acquireStartupDatabase } from "@arrpilot/database";
 import type { createSecretEnvelope } from "@arrpilot/security";
@@ -55,7 +63,17 @@ type Store = Pick<
   | "readActiveMovieMonitoringBinding"
   | "readActiveMovieMonitoringKey"
   | "runArrMovieMonitoringLedger"
->;
+> &
+  Partial<
+    Pick<
+      Extract<
+        Awaited<ReturnType<typeof acquireStartupDatabase>>,
+        { status: "verified" }
+      >,
+      | "readProductionMovieMonitoringBinding"
+      | "readProductionMovieMonitoringKey"
+    >
+  >;
 type Permission = Readonly<{
   customRead?: CustomSourceReadAuthorization | undefined;
   signal: AbortSignal;
@@ -71,12 +89,12 @@ export type MovieMonitoringCapability = Readonly<{
   sessionDigest: Uint8Array;
   permission: Permission;
 }>;
-type Capability = MovieMonitoringCapability;
+type Capability =
+  MovieMonitoringCapability | ProductionNativeMonitoringCapability;
 const ttl = 120000,
   maxProofs = 128;
 const denied = { state: "not-submitted" } as const;
-const stamp = (digest: Uint8Array) =>
-  createHash("sha256").update(digest).digest("hex");
+
 /** Web and MCP share this exact-movie monitoring review. It must be
  * reached only through a current MFA-bound source-specific movie monitoring grant and
  * explicit channel consent. Consultative metadata previews confer no monitoring proof. */
@@ -143,42 +161,59 @@ export function createActiveMovieMonitoringExecution(
           ReturnType<typeof createVerifiedRadarrMovieMonitoringTransport>
         >
       >;
-      token: Uint8Array;
+      token: NativeMonitoringCredential;
     }) => Promise<T>,
   ): Promise<T | typeof denied> {
+    const credential = nativeMonitoringCredential(cap);
     if (
       !nativeQualified() ||
       !cap.actor ||
       !cap.scope ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      cap.sessionDigest.byteLength !== 32 ||
+      !credential ||
       cap.permission.signal.aborted ||
       !(await cap.permission.stillSignedIn())
     )
       return denied;
-    const customWrite = customNativeWebProof(
-      cap.permission.customRead,
-      cap.channel,
-      cap.sessionDigest,
-      "movie:monitor",
-    );
+    const customWrite = !(credential instanceof Uint8Array)
+      ? undefined
+      : customNativeWebProof(
+          cap.permission.customRead,
+          cap.channel,
+          credential,
+          "movie:monitor",
+        );
     if (customWrite === null) return denied;
     const pin = approval.find(sourceId);
-    if (!pin) return denied;
+    if (
+      !pin ||
+      (!(credential instanceof Uint8Array) &&
+        (!pin.baseUrl.startsWith("https://") || pin.allowPlainHttp === true))
+    )
+      return denied;
     const digest = Buffer.from(pin.keySha256, "hex"),
-      token = new Uint8Array(cap.sessionDigest);
+      token = copyNativeMonitoringCredential(credential);
     try {
       const current = () =>
-        store.readActiveMovieMonitoringBinding(
-          cap.actor,
-          sourceId,
-          pin.baseUrl,
-          pin.address,
-          digest,
-          token,
-          openEnvelope,
-          ...(customWrite ? ([customWrite] as const) : []),
-        );
+        token instanceof Uint8Array
+          ? store.readActiveMovieMonitoringBinding(
+              cap.actor,
+              sourceId,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              token,
+              openEnvelope,
+              ...(customWrite ? ([customWrite] as const) : []),
+            )
+          : (store.readProductionMovieMonitoringBinding?.(
+              cap.actor,
+              sourceId,
+              pin.baseUrl,
+              pin.address,
+              digest,
+              token,
+              openEnvelope,
+            ) ?? Promise.resolve(null));
       const binding = await current();
       if (
         !binding ||
@@ -210,19 +245,32 @@ export function createActiveMovieMonitoringExecution(
       const readKey = async (id: string, signal: AbortSignal) =>
         id !== binding.id || signal.aborted || !(await canContinue())
           ? null
-          : store.readActiveMovieMonitoringKey(
-              cap.actor,
-              id,
-              pin.baseUrl,
-              pin.address,
-              digest,
-              token,
-              openEnvelope,
-              binding.revision,
-              binding.activationId,
-              binding.writeEpoch,
-              ...(customWrite ? ([customWrite] as const) : []),
-            );
+          : token instanceof Uint8Array
+            ? store.readActiveMovieMonitoringKey(
+                cap.actor,
+                id,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                token,
+                openEnvelope,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+                ...(customWrite ? ([customWrite] as const) : []),
+              )
+            : (store.readProductionMovieMonitoringKey?.(
+                cap.actor,
+                id,
+                pin.baseUrl,
+                pin.address,
+                digest,
+                token,
+                openEnvelope,
+                binding.revision,
+                binding.activationId,
+                binding.writeEpoch,
+              ) ?? Promise.resolve(null));
       const native = {
         kind: "Radarr" as const,
         instanceId: sourceId,
@@ -265,7 +313,7 @@ export function createActiveMovieMonitoringExecution(
       return denied;
     } finally {
       digest.fill(0);
-      token.fill(0);
+      releaseNativeMonitoringCredential(token);
     }
   }
 
@@ -300,6 +348,10 @@ export function createActiveMovieMonitoringExecution(
     undo?: UndoBinding,
     childId?: string,
   ) {
+    const proofStamp = nativeMonitoringCredentialStamp(
+      nativeMonitoringCredential(cap),
+    );
+    if (!proofStamp) return denied;
     const { source, tmdbId, nativeMovieId } = evidence;
     const exact = { source, tmdbId, nativeMovieId };
     if (evidence.monitored === monitored)
@@ -331,7 +383,7 @@ export function createActiveMovieMonitoringExecution(
       actor: cap.actor,
       scope: cap.scope,
       channel: cap.channel,
-      sessionStamp: stamp(cap.sessionDigest),
+      sessionStamp: proofStamp,
       revision: binding.revision,
       intent,
       ...(undo ? { undo } : {}),
@@ -361,7 +413,9 @@ export function createActiveMovieMonitoringExecution(
     const q = movieMonitoringPrepareQuery.safeParse(raw);
     if (
       !q.success ||
-      (childId !== undefined && !z.uuidv4().safeParse(childId).success)
+      (childId !== undefined &&
+        (!z.uuidv4().safeParse(childId).success ||
+          !(nativeMonitoringCredential(cap) instanceof Uint8Array)))
     )
       return denied;
     sweep();
@@ -506,7 +560,16 @@ export function createActiveMovieMonitoringExecution(
       digest.fill(0);
     }
   }
-  async function executeInternal(cap: Capability, raw: unknown, batch = false) {
+  async function executeInternal(
+    cap: Capability,
+    raw: unknown,
+    batch = false,
+    undoConfirmed?: boolean,
+  ) {
+    const credential = nativeMonitoringCredential(cap);
+    const proofStamp = nativeMonitoringCredentialStamp(credential);
+    if (!proofStamp || (batch && !(credential instanceof Uint8Array)))
+      return denied;
     const q = movieMonitoringConfirmQuery.safeParse(raw);
     if (!q.success) return denied;
     sweep();
@@ -514,12 +577,12 @@ export function createActiveMovieMonitoringExecution(
     const proof = map.get(q.data.proof);
     if (
       !proof ||
+      (undoConfirmed !== undefined && !!proof.undo !== undoConfirmed) ||
       proof.actor !== cap.actor ||
       proof.scope !== cap.scope ||
       proof.channel !== cap.channel ||
       proof.intent.source !== q.data.source ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      proof.sessionStamp !== stamp(cap.sessionDigest)
+      proof.sessionStamp !== proofStamp
     )
       return denied;
     map.delete(q.data.proof);
@@ -554,20 +617,25 @@ export function createActiveMovieMonitoringExecution(
     );
   }
   async function readReceipt(cap: Capability, raw: unknown) {
+    const credential = nativeMonitoringCredential(cap);
     const q = movieMonitoringReceiptQuery.safeParse(raw);
     if (
       !q.success ||
       !cap.actor ||
       !cap.scope ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      cap.sessionDigest.byteLength !== 32 ||
+      !credential ||
       cap.permission.signal.aborted ||
       !(await cap.permission.stillSignedIn())
     )
       return denied;
     const pin = approval.find(q.data.source);
-    if (!pin) return denied;
-    const token = new Uint8Array(cap.sessionDigest),
+    if (
+      !pin ||
+      (!(credential instanceof Uint8Array) &&
+        (!pin.baseUrl.startsWith("https://") || pin.allowPlainHttp === true))
+    )
+      return denied;
+    const token = copyNativeMonitoringCredential(credential),
       digest = Buffer.from(pin.keySha256, "hex");
     try {
       const binding = await store.readActiveArrBinding(
@@ -606,34 +674,42 @@ export function createActiveMovieMonitoringExecution(
     } catch {
       return denied;
     } finally {
-      token.fill(0);
+      releaseNativeMonitoringCredential(token);
       digest.fill(0);
     }
   }
   async function reconcileReceipt(cap: Capability, raw: unknown) {
+    const credential = nativeMonitoringCredential(cap);
     const q = movieMonitoringReceiptQuery.safeParse(raw);
     if (
       !q.success ||
       !cap.actor ||
       !cap.scope ||
-      !(cap.sessionDigest instanceof Uint8Array) ||
-      cap.sessionDigest.byteLength !== 32 ||
+      !credential ||
       cap.permission.signal.aborted ||
       !(await cap.permission.stillSignedIn())
     )
       return denied;
-    const customProof = customNativeWebProof(
-      cap.permission.customRead,
-      cap.channel,
-      cap.sessionDigest,
-      "movie:monitor",
-    );
+    const customProof =
+      credential instanceof Uint8Array
+        ? customNativeWebProof(
+            cap.permission.customRead,
+            cap.channel,
+            credential,
+            "movie:monitor",
+          )
+        : undefined;
     if (customProof === null) return denied;
     const customRead = customProof ? cap.permission.customRead : undefined;
     const source = q.data.source,
       pin = approval.find(source);
-    if (!pin) return denied;
-    const token = new Uint8Array(cap.sessionDigest),
+    if (
+      !pin ||
+      (!(credential instanceof Uint8Array) &&
+        (!pin.baseUrl.startsWith("https://") || pin.allowPlainHttp === true))
+    )
+      return denied;
+    const token = copyNativeMonitoringCredential(credential),
       digest = Buffer.from(pin.keySha256, "hex");
     try {
       const current = () =>
@@ -760,7 +836,7 @@ export function createActiveMovieMonitoringExecution(
     } catch {
       return denied;
     } finally {
-      token.fill(0);
+      releaseNativeMonitoringCredential(token);
       digest.fill(0);
     }
   }
@@ -771,7 +847,17 @@ export function createActiveMovieMonitoringExecution(
       prepareInternal(cap, raw, childId),
     prepareUndo,
     history,
-    execute: (cap: Capability, raw: unknown) => executeInternal(cap, raw),
+    execute: (cap: Capability, raw: unknown) =>
+      executeInternal(
+        cap,
+        raw,
+        false,
+        nativeMonitoringCredential(cap) instanceof Uint8Array
+          ? undefined
+          : false,
+      ),
+    executeUndo: (cap: Capability, raw: unknown) =>
+      executeInternal(cap, raw, false, true),
     executeBatchChild: (cap: Capability, raw: unknown) =>
       executeInternal(cap, raw, true),
     discardBatchChildren(ids: readonly string[]) {

@@ -1,6 +1,7 @@
 import type {
   ProductionOAuthReadGrantOptions,
   ProductionOAuthReadGrantStore,
+  ProductionNativeMonitoringAuthority,
 } from "./production-oauth-read-grant.mjs";
 import type {
   DurableOAuthReadConsent,
@@ -535,7 +536,15 @@ export function acquireStartupDatabase(databasePath: string): Promise<
       /** Internal startup admission: redacted aggregate flags, no account data. */
       readonly openProductionOAuthReadGrants: (
         options: ProductionOAuthReadGrantOptions,
-      ) => Promise<ProductionOAuthReadGrantStore>;
+      ) => Promise<
+        Omit<ProductionOAuthReadGrantStore, "nativeMonitoringAuthority"> & {
+          nativeMonitoringAuthority: (
+            ...args: Parameters<
+              ProductionOAuthReadGrantStore["nativeMonitoringAuthority"]
+            >
+          ) => Promise<ProductionNativeMonitoringAuthority | null>;
+        }
+      >;
       readonly openDurableOAuthReadConsent: (
         options: DurableOAuthReadConsentOptions,
       ) => Promise<DurableOAuthReadConsent>;
@@ -896,6 +905,60 @@ export function acquireStartupDatabase(databasePath: string): Promise<
         activationId: unknown,
         writeEpoch: unknown,
         customWrite?: import("./custom-native-authority.mjs").CustomNativeWebProof,
+      ) => Promise<Buffer | null>;
+      readonly readProductionEpisodeMonitoringBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativeMonitoringAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveEpisodeMonitoringBinding | null>;
+      readonly readProductionEpisodeMonitoringKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativeMonitoringAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
+      ) => Promise<Buffer | null>;
+      readonly readProductionMovieMonitoringBinding: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativeMonitoringAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+      ) => Promise<ActiveMovieMonitoringBinding | null>;
+      readonly readProductionMovieMonitoringKey: (
+        actor: unknown,
+        id: unknown,
+        url: unknown,
+        address: string,
+        keyDigest: Uint8Array,
+        credential: ProductionNativeMonitoringAuthority,
+        open: (
+          encoded: string,
+          context: SecretEnvelopeContext,
+        ) => Buffer | null,
+        revision: unknown,
+        activationId: unknown,
+        writeEpoch: unknown,
       ) => Promise<Buffer | null>;
       readonly readActiveEpisodeMonitoringBinding: (
         actor: unknown,

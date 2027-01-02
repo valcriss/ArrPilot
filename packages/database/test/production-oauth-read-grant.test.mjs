@@ -9,8 +9,16 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import {
   createProductionOAuthReadGrantStore,
+  isProductionNativeMonitoringAuthority,
+  productionNativeMonitoringStamp,
+  checkProductionNativeMonitoringAuthority,
+  nativeMonitoringLedgerAttribution,
   productionOAuthGrantLifetimeMs as lifetime,
 } from "../src/production-oauth-read-grant.mjs";
+import {
+  attachNativeMonitoringLedgerCredential,
+  matchesNativeMonitoringLedgerCredential,
+} from "../src/native-monitoring-ledger-credential.mjs";
 import { createSecretEnvelope } from "@arrpilot/security";
 const issuer = "https://arrpilot.example.com",
   chatgpt = "https://chatgpt.com/oauth/client.json",
@@ -138,6 +146,7 @@ async function fixture(t) {
     sessionDigest = digestA,
     accountId = "owner",
     scope = "library:read",
+    monitoringRevisions,
   ) =>
     store.activate({
       clientId,
@@ -146,6 +155,7 @@ async function fixture(t) {
       sessionDigest,
       scope,
       sources,
+      ...(monitoringRevisions ? { monitoringRevisions } : {}),
       revisions: Object.fromEntries(
         sources.map((id) => [
           id,
@@ -905,4 +915,536 @@ test("explicit production preference write consent binds exact actor, client, so
   assert.ok(await store.read(chatgpt, "disabled-after-consent"));
   assert.equal(await disabled.read(chatgpt, "disabled-after-consent"), null);
   assert.equal(await store.read(chatgpt, "disabled-after-consent"), null);
+});
+
+test("production native monitoring consent binds exact admin MFA, approved source epoch and opaque grant attribution", async (t) => {
+  const f = await fixture(t);
+  const disabled = f.create({ enablePreferenceWrite: true });
+  const store = f.create({ enableMonitoringWrite: true });
+  const scope = "library:read monitoring:write";
+  const activation = "11111111-1111-4111-8111-111111111112";
+  const firstEpoch = "22222222-2222-4222-8222-222222222222";
+  const secondEpoch = "33333333-3333-4333-8333-333333333333";
+  const intentId = "44444444-4444-4444-8444-444444444444";
+  const signal = new globalThis.AbortController();
+  const expiry = Math.floor(start / 1000) + 60;
+  const grant = (
+    id,
+    preview,
+    client = chatgpt,
+    actor = "owner",
+    digest = digestA,
+    source = sourceB,
+    instance = store,
+  ) =>
+    f.activate(instance, id, client, [source], digest, actor, scope, {
+      [source]: preview,
+    });
+  const mint = (
+    id = "native",
+    client = chatgpt,
+    actor = "owner",
+    source = sourceB,
+    operation = "movie-monitoring",
+    expires = expiry,
+    abort = signal.signal,
+  ) =>
+    store.nativeMonitoringAuthority(
+      client,
+      id,
+      actor,
+      source,
+      operation,
+      expires,
+      abort,
+    );
+  assert.equal(
+    await store.monitoringConsentRevision("owner", sourceB, digestA),
+    null,
+  );
+  assert.equal(
+    await disabled.monitoringConsentRevision("owner", sourceB, digestA),
+    null,
+  );
+  assert.equal(
+    await grant(
+      "disabled",
+      "a".repeat(64),
+      chatgpt,
+      "owner",
+      digestA,
+      sourceB,
+      disabled,
+    ),
+    false,
+  );
+  const setEpoch = (epoch) =>
+    f.sql((db) => {
+      db.prepare(
+        "DELETE FROM arr_movie_monitoring_grants WHERE user_id=? AND instance_id=?",
+      ).run("owner", sourceB);
+      db.prepare(
+        "INSERT INTO arr_movie_monitoring_grants VALUES(?,?,?,?,?)",
+      ).run("owner", sourceB, activation, epoch, start);
+    });
+  setEpoch(firstEpoch);
+  const oldPreview = await store.monitoringConsentRevision(
+    "owner",
+    sourceB,
+    digestA,
+  );
+  assert.match(oldPreview, /^[0-9a-f]{64}$/);
+  assert.equal(
+    await store.monitoringConsentRevision("other", sourceB, digestOther),
+    null,
+  );
+  assert.equal(
+    await store.monitoringConsentRevision("owner", sourceA, digestA),
+    null,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "missing-review",
+      chatgpt,
+      [sourceB],
+      digestA,
+      "owner",
+      scope,
+    ),
+    false,
+  );
+  setEpoch(secondEpoch);
+  assert.equal(await grant("stale-preview", oldPreview), false);
+  const preview = await store.monitoringConsentRevision(
+    "owner",
+    sourceB,
+    digestA,
+  );
+  assert.notEqual(preview, oldPreview);
+  assert.equal(
+    await grant("wrong-session", preview, chatgpt, "owner", digestB),
+    false,
+  );
+  assert.equal(await grant("native", preview), true);
+  assert.deepEqual((await store.read(chatgpt, "native")).additionalScopes, [
+    "monitoring:write",
+  ]);
+  assert.equal(await f.activate(store, "read-only", chatgpt, [sourceB]), true);
+  assert.equal(await grant("native-other-client", preview, manual), true);
+  const row = f.sql((db) =>
+    db
+      .prepare(
+        "SELECT * FROM oauth_prod_native_monitoring_bindings WHERE source_id=? AND grant_digest=(SELECT grant_digest FROM oauth_production_read_grants WHERE client_kind='chatgpt-metadata' AND grant_digest IN (SELECT grant_digest FROM oauth_prod_native_monitoring_bindings))",
+      )
+      .get(sourceB),
+  );
+  assert.equal(row.operation, "movie-monitoring");
+  assert.equal(row.activation_id, activation);
+  assert.equal(row.write_epoch, secondEpoch);
+  const exact = {
+    actor: "owner",
+    source: sourceB,
+    operation: "movie-monitoring",
+    revision: row.binding_revision,
+    activationId: activation,
+    writeEpoch: secondEpoch,
+  };
+  const authority = mint();
+  assert.equal(isProductionNativeMonitoringAuthority(authority), true);
+  assert.equal(
+    isProductionNativeMonitoringAuthority({
+      kind: "production-native-monitoring",
+    }),
+    false,
+  );
+  const check = (credential = authority, binding = exact, now = start) =>
+    f.sql((db) =>
+      checkProductionNativeMonitoringAuthority(credential, db, binding, now),
+    );
+  assert.equal(check(), true);
+  assert.equal(check({ kind: "production-native-monitoring" }), false);
+  assert.equal(mint("read-only"), null);
+  assert.equal(mint("native", manual), null);
+  assert.equal(mint("native", chatgpt, "other"), null);
+  assert.equal(mint("native", chatgpt, "owner", sourceA), null);
+  assert.equal(
+    mint("native", chatgpt, "owner", sourceB, "episode-monitoring"),
+    null,
+  );
+  assert.equal(
+    mint(
+      "native",
+      chatgpt,
+      "owner",
+      sourceB,
+      "movie-monitoring",
+      Math.floor(start / 1000),
+    ),
+    null,
+  );
+  assert.equal(check(authority, { ...exact, revision: "a".repeat(64) }), false);
+  assert.equal(check(authority, { ...exact, writeEpoch: firstEpoch }), false);
+  assert.equal(check(authority, exact, expiry * 1000), false);
+  const otherAuthority = mint("native-other-client", manual);
+  assert.equal(check(otherAuthority), true);
+  assert.notEqual(
+    productionNativeMonitoringStamp(authority),
+    productionNativeMonitoringStamp(otherAuthority),
+  );
+  assert.notDeepEqual(
+    nativeMonitoringLedgerAttribution(authority, exact, intentId),
+    nativeMonitoringLedgerAttribution(otherAuthority, exact, intentId),
+  );
+  assert.equal(
+    nativeMonitoringLedgerAttribution(
+      authority,
+      { ...exact, writeEpoch: firstEpoch },
+      intentId,
+    ),
+    null,
+  );
+  const reserve = (db, id, channel, nativeId) => {
+    db.prepare(
+      `INSERT INTO arr_movie_monitoring_intents(id,creator_id,instance_id,activation_id,write_epoch,revision,channel,native_movie_id,tmdb_id,before_monitored,monitored,evidence_digest,expected_observation_digest,state,reason,created_at_ms,updated_at_ms) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'reserved','confirmed',?,?)`,
+    ).run(
+      id,
+      "owner",
+      sourceB,
+      activation,
+      secondEpoch,
+      row.binding_revision,
+      channel,
+      nativeId,
+      nativeId,
+      0,
+      1,
+      "1".repeat(64),
+      "2".repeat(64),
+      start,
+      start,
+    );
+    return db
+      .prepare("SELECT * FROM arr_movie_monitoring_intents WHERE id=?")
+      .get(id);
+  };
+  f.sql((db) => {
+    db.exec("BEGIN IMMEDIATE");
+    const intent = reserve(db, intentId, "mcp", 1);
+    assert.equal(
+      attachNativeMonitoringLedgerCredential(
+        db,
+        authority,
+        intent,
+        "movie-monitoring",
+        start,
+      ),
+      true,
+    );
+    assert.equal(
+      matchesNativeMonitoringLedgerCredential(
+        db,
+        authority,
+        intent,
+        "movie-monitoring",
+      ),
+      true,
+    );
+    assert.equal(
+      matchesNativeMonitoringLedgerCredential(
+        db,
+        otherAuthority,
+        intent,
+        "movie-monitoring",
+      ),
+      false,
+    );
+    assert.equal(
+      matchesNativeMonitoringLedgerCredential(
+        db,
+        digestA,
+        intent,
+        "movie-monitoring",
+      ),
+      false,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "DELETE FROM oauth_prod_native_monitoring_movie_intents WHERE intent_id=?",
+          )
+          .run(intentId),
+      /IMMUTABLE/,
+    );
+    const web = reserve(db, "77777777-7777-4777-8777-777777777777", "web", 2);
+    assert.equal(
+      matchesNativeMonitoringLedgerCredential(
+        db,
+        digestA,
+        web,
+        "movie-monitoring",
+      ),
+      true,
+    );
+    assert.equal(
+      attachNativeMonitoringLedgerCredential(
+        db,
+        authority,
+        web,
+        "movie-monitoring",
+        start,
+      ),
+      false,
+    );
+    assert.throws(
+      () =>
+        db
+          .prepare(
+            "INSERT INTO oauth_prod_native_monitoring_movie_intents VALUES(?,?,?)",
+          )
+          .run(web.id, "a".repeat(64), "b".repeat(64)),
+      /NOT_RESERVED/,
+    );
+    db.exec("COMMIT");
+  });
+  assert.throws(
+    () =>
+      f.sql((db) =>
+        db
+          .prepare(
+            "UPDATE oauth_prod_native_monitoring_bindings SET write_epoch=? WHERE grant_digest=?",
+          )
+          .run(firstEpoch, row.grant_digest),
+      ),
+    /IMMUTABLE/,
+  );
+  f.sql((db) => {
+    db.prepare(
+      "DELETE FROM oauth_prod_native_monitoring_bindings WHERE grant_digest=?",
+    ).run(row.grant_digest);
+    db.prepare(
+      "INSERT INTO oauth_prod_native_monitoring_bindings VALUES(?,?,?,?,?,?,?)",
+    ).run(
+      row.grant_digest,
+      sourceB,
+      row.operation,
+      row.binding_revision,
+      row.activation_id,
+      row.write_epoch,
+      "a".repeat(64),
+    );
+  });
+  assert.equal(check(), false);
+  assert.equal(mint(), null);
+  f.sql((db) => {
+    db.prepare(
+      "DELETE FROM oauth_prod_native_monitoring_bindings WHERE grant_digest=?",
+    ).run(row.grant_digest);
+    db.prepare(
+      "INSERT INTO oauth_prod_native_monitoring_bindings VALUES(?,?,?,?,?,?,?)",
+    ).run(
+      row.grant_digest,
+      sourceB,
+      row.operation,
+      row.binding_revision,
+      row.activation_id,
+      row.write_epoch,
+      row.binding_mac,
+    );
+  });
+  assert.equal(check(), true);
+  setEpoch(firstEpoch);
+  assert.equal(check(), false);
+  assert.equal(mint(), null);
+  const newPreview = await store.monitoringConsentRevision(
+    "owner",
+    sourceB,
+    digestA,
+  );
+  assert.equal(await grant("new-epoch", newPreview), true);
+  const newAuthority = mint("new-epoch");
+  assert.equal(check(newAuthority, { ...exact, writeEpoch: firstEpoch }), true);
+  signal.abort();
+  assert.equal(
+    check(newAuthority, { ...exact, writeEpoch: firstEpoch }),
+    false,
+  );
+  assert.equal(await store.revokeGrant(chatgpt, "native", "owner"), true);
+  assert.equal(
+    f.sql((db) =>
+      db
+        .prepare(
+          "SELECT 1 FROM oauth_prod_native_monitoring_bindings WHERE grant_digest=?",
+        )
+        .get(row.grant_digest),
+    ),
+    undefined,
+  );
+  assert.equal(
+    f.sql((db) =>
+      matchesNativeMonitoringLedgerCredential(
+        db,
+        authority,
+        { id: intentId },
+        "movie-monitoring",
+      ),
+    ),
+    true,
+  );
+  // The original immutable attribution is still available for an already
+  // admitted intent's conservative settlement, never for a new dispatch.
+  assert.ok(nativeMonitoringLedgerAttribution(authority, exact, intentId));
+  assert.equal(check(), false);
+  store.close();
+  disabled.close();
+});
+
+test("native monitoring scope allows only independently granted exact Sonarr episode HTTPS bindings and never creates native approval", async (t) => {
+  const f = await fixture(t);
+  const store = f.create({ enableMonitoringWrite: true });
+  const activation = "55555555-5555-4555-8555-555555555555";
+  const epoch = "66666666-6666-4666-8666-666666666666";
+  const scope = "library:read monitoring:write";
+  const revisionFor = (id, url) =>
+    f.sql((db) => {
+      db.prepare(
+        "DELETE FROM arr_instance_connections WHERE instance_id=?",
+      ).run(id);
+      db.prepare(
+        "INSERT INTO arr_instance_connections VALUES(?,?,?,?,?,?,?)",
+      ).run(
+        id,
+        url,
+        "fixture-envelope",
+        "192.168.244.1",
+        "4.0.20.3014",
+        start,
+        activation,
+      );
+      db.prepare(
+        "INSERT INTO arr_episode_monitoring_grants VALUES(?,?,?,?,?)",
+      ).run("owner", id, activation, epoch, start);
+    });
+  revisionFor(sourceA, "https://synthetic.invalid/");
+  assert.throws(
+    () => revisionFor(sourceC, "http://synthetic.invalid/"),
+    /ARR_PRIVATE_HTTP_READ_ONLY/,
+  );
+  const preview = await store.monitoringConsentRevision(
+    "owner",
+    sourceA,
+    digestA,
+  );
+  assert.match(preview, /^[0-9a-f]{64}$/);
+  assert.equal(
+    await store.monitoringConsentRevision("owner", sourceC, digestA),
+    null,
+  );
+  assert.equal(
+    await f.activate(
+      store,
+      "native-episode",
+      chatgpt,
+      [sourceA],
+      digestA,
+      "owner",
+      scope,
+      { [sourceA]: preview },
+    ),
+    true,
+  );
+  const row = f.sql((db) =>
+    db
+      .prepare(
+        "SELECT * FROM oauth_prod_native_monitoring_bindings WHERE source_id=?",
+      )
+      .get(sourceA),
+  );
+  assert.equal(row.operation, "episode-monitoring");
+  assert.equal(row.write_epoch, epoch);
+  const signal = new globalThis.AbortController();
+  const expiry = Math.floor(start / 1000) + 60;
+  const authority = store.nativeMonitoringAuthority(
+    chatgpt,
+    "native-episode",
+    "owner",
+    sourceA,
+    "episode-monitoring",
+    expiry,
+    signal.signal,
+  );
+  assert.ok(authority);
+  assert.equal(
+    store.nativeMonitoringAuthority(
+      chatgpt,
+      "native-episode",
+      "owner",
+      sourceA,
+      "movie-monitoring",
+      expiry,
+      signal.signal,
+    ),
+    null,
+  );
+  const exact = {
+    actor: "owner",
+    source: sourceA,
+    operation: "episode-monitoring",
+    revision: row.binding_revision,
+    activationId: activation,
+    writeEpoch: epoch,
+  };
+  assert.equal(
+    f.sql((db) =>
+      checkProductionNativeMonitoringAuthority(authority, db, exact, start),
+    ),
+    true,
+  );
+  assert.equal(
+    f.sql(
+      (db) =>
+        db
+          .prepare("SELECT count(*) AS n FROM arr_episode_monitoring_grants")
+          .get().n,
+    ),
+    1,
+  );
+  // Read source permission removal cascades native source approval and OAuth
+  // selected binding, and cannot be reversed by recreating one of those rows.
+  f.sql((db) =>
+    db
+      .prepare(
+        "DELETE FROM arr_instance_grants WHERE user_id=? AND instance_id=?",
+      )
+      .run("owner", sourceA),
+  );
+  assert.equal(
+    f.sql((db) =>
+      checkProductionNativeMonitoringAuthority(authority, db, exact, start),
+    ),
+    false,
+  );
+  assert.equal(await store.read(chatgpt, "native-episode"), null);
+  assert.equal(
+    f.sql(
+      (db) =>
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM oauth_prod_native_monitoring_bindings",
+          )
+          .get().n,
+    ),
+    0,
+  );
+  assert.equal(
+    f.sql(
+      (db) =>
+        db
+          .prepare("SELECT count(*) AS n FROM arr_episode_monitoring_grants")
+          .get().n,
+    ),
+    0,
+  );
+  store.close();
 });

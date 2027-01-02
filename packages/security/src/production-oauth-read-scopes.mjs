@@ -50,14 +50,15 @@ export function productionOAuthReadScopeSubset(requested, approved) {
 /** Explicit production capability vocabulary. Historical read parser stays
  * read-only; a write grant requires a separately enabled and approved scope. */
 export const productionOAuthPreferenceWriteScope = "preferences:write";
+export const productionOAuthMonitoringWriteScope = "monitoring:write";
 export function parseProductionOAuthGrantScopes(
   value,
   enablePreferenceWrite = false,
+  enableMonitoringWrite = false,
 ) {
   const read = parseProductionOAuthReadScopes(value);
   if (read) return read;
   if (
-    !enablePreferenceWrite ||
     typeof value !== "string" ||
     value.length > 256 ||
     !/^[a-z:]+(?: [a-z:]+)*$/u.test(value)
@@ -65,30 +66,54 @@ export function parseProductionOAuthGrantScopes(
     return null;
   const parts = value.split(" "),
     set = new Set(parts);
+  const preference = set.has(productionOAuthPreferenceWriteScope),
+    monitoring = set.has(productionOAuthMonitoringWriteScope);
   if (
     set.size !== parts.length ||
-    !set.has("preferences:write") ||
-    !set.has("preferences:read") ||
+    (!preference && !monitoring) ||
     !set.has("library:read") ||
+    (preference && (!enablePreferenceWrite || !set.has("preferences:read"))) ||
+    (monitoring && !enableMonitoringWrite) ||
     parts.some(
       (p) =>
-        p !== "preferences:write" && !productionOAuthReadScopes.includes(p),
+        p !== productionOAuthPreferenceWriteScope &&
+        p !== productionOAuthMonitoringWriteScope &&
+        !productionOAuthReadScopes.includes(p),
     )
   )
     return null;
   const base = parseProductionOAuthReadScopes(
-    parts.filter((p) => p !== "preferences:write").join(" "),
+    parts
+      .filter(
+        (p) =>
+          p !== productionOAuthPreferenceWriteScope &&
+          p !== productionOAuthMonitoringWriteScope,
+      )
+      .join(" "),
   );
   return base
-    ? Object.freeze([...base, productionOAuthPreferenceWriteScope])
+    ? Object.freeze([
+        ...base,
+        ...(preference ? [productionOAuthPreferenceWriteScope] : []),
+        ...(monitoring ? [productionOAuthMonitoringWriteScope] : []),
+      ])
     : null;
 }
 export function productionOAuthGrantScopeSubset(
   requested,
   approved,
   enablePreferenceWrite = false,
+  enableMonitoringWrite = false,
 ) {
-  const r = parseProductionOAuthGrantScopes(requested, enablePreferenceWrite);
-  const a = parseProductionOAuthGrantScopes(approved, enablePreferenceWrite);
+  const r = parseProductionOAuthGrantScopes(
+    requested,
+    enablePreferenceWrite,
+    enableMonitoringWrite,
+  );
+  const a = parseProductionOAuthGrantScopes(
+    approved,
+    enablePreferenceWrite,
+    enableMonitoringWrite,
+  );
   return !!r && !!a && r.every((scope) => a.includes(scope));
 }

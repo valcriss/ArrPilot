@@ -12,7 +12,8 @@ import {
   cancelMonitoringAutomationRuleUnderLease,
 } from "../dist/monitoring-automation-authority.mjs";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, createSecretKey } from "node:crypto";
+import { createProductionOAuthReadGrantStore } from "../dist/production-oauth-read-grant.mjs";
 import {
   readActiveMovieMonitoringMaterialUnderLease,
   readActiveMovieAdditionMaterialUnderLease,
@@ -138,7 +139,7 @@ async function fixture(t) {
     try {
       return runMovieMonitoringLedgerUnderLease(file, req);
     } finally {
-      req.token.fill(0);
+      if (req.token instanceof Uint8Array) req.token.fill(0);
     }
   }
   function grant(a = owner, d = token) {
@@ -1516,4 +1517,134 @@ test("confirmed revision atomically replaces an untouched schedule, preserves li
   assert.equal(updated.supersedes, next.ruleId);
   assert.equal(read(next.ruleId).supersedes, old.ruleId);
   assert.equal(read(next.ruleId).supersededBy, third.ruleId);
+});
+
+test("durable native OAuth movie monitoring is grant-bound at each writer transition, revocation settles unknown without replay", async (t) => {
+  const f = await fixture(t),
+    g = f.grant();
+  const store = createProductionOAuthReadGrantStore(f.file, {
+    issuer: "https://arrpilot.example.com",
+    grantKey: createSecretKey(Buffer.alloc(32, 55)),
+    enableMonitoringWrite: true,
+  });
+  t.after(() => store.close());
+  const client = "arrpilot-manual-12345678",
+    otherClient = "arrpilot-manual-87654321";
+  const preview = await store.monitoringConsentRevision(owner, source, token);
+  assert.ok(preview);
+  const grant = (clientId, grantId) =>
+    store.activate({
+      clientId,
+      grantId,
+      accountId: owner,
+      sessionDigest: token,
+      sources: [source],
+      revisions: { [source]: g.revision },
+      monitoringRevisions: { [source]: preview },
+      scope: "library:read monitoring:write",
+    });
+  assert.equal(await grant(client, "native"), true);
+  assert.equal(await grant(otherClient, "native-other"), true);
+  const expiry = Math.floor(Date.now() / 1000) + 60;
+  const signal = new globalThis.AbortController();
+  const authority = store.nativeMonitoringAuthority(
+    client,
+    "native",
+    owner,
+    source,
+    "movie-monitoring",
+    expiry,
+    signal.signal,
+  );
+  const foreign = store.nativeMonitoringAuthority(
+    otherClient,
+    "native-other",
+    owner,
+    source,
+    "movie-monitoring",
+    expiry,
+    signal.signal,
+  );
+  assert.ok(authority);
+  assert.ok(foreign);
+  const call = (action, value, credential = authority) =>
+    f.call(action, value, owner, credential);
+  const p = plan(g, 501, 502);
+  p.intent.channel = "mcp";
+  const deniedWeb = plan(g, 503, 504);
+  assert.equal(call("reserve", deniedWeb).state, "denied");
+  assert.equal(call("access", { source }).state, "invalid");
+  assert.equal(call("reserve", p).state, "reserved");
+  assert.equal(call("reserve", p, foreign).state, "denied");
+  assert.equal(call("reserve", p, token).state, "denied");
+  assert.equal(call("claim", p, foreign).state, "denied");
+  assert.equal(call("claim", p, token).state, "denied");
+  const claim = call("claim", p);
+  assert.equal(claim.state, "claimed");
+  const bound = { plan: p, claimId: claim.claimId };
+  assert.equal(call("admit", bound, foreign).state, "denied");
+  assert.equal(call("admit", bound).state, "admitted");
+  assert.equal(
+    call("settle", { ...bound, outcome: "reported" }, token).state,
+    "denied",
+  );
+  assert.equal(
+    call("settle", { ...bound, outcome: "reported" }).receipt.state,
+    "reported",
+  );
+  const q = { source, operationId: p.intent.operationId };
+  assert.equal(call("reconcile-check", q).state, "observation-ready");
+  assert.equal(call("reconcile-check", q, foreign).state, "denied");
+  assert.equal(
+    call("reconcile", {
+      ...q,
+      revision: g.revision,
+      observationDigest: p.expectedObservationDigest,
+      observedAtMs: Date.now(),
+    }).receipt.state,
+    "change-observed",
+  );
+  assert.equal(
+    call("read", { operationId: p.intent.operationId }).receipt.state,
+    "change-observed",
+  );
+  assert.equal(
+    call("read", { operationId: p.intent.operationId }, foreign).state,
+    "denied",
+  );
+  assert.equal(call("undo-check", q).state, "undo-ready");
+  assert.equal(call("undo-check", q, foreign).state, "denied");
+  // New target, same grant. Revocation after admission cannot result in a
+  // reported receipt or a second dispatch, but the original claim can settle.
+  const next = plan(g, 505, 506);
+  next.intent.channel = "mcp";
+  assert.equal(call("reserve", next).state, "reserved");
+  const nextClaim = call("claim", next);
+  assert.equal(nextClaim.state, "claimed");
+  const nextBound = { plan: next, claimId: nextClaim.claimId };
+  assert.equal(call("admit", nextBound).state, "admitted");
+  assert.equal(await store.revokeGrant(client, "native", owner), true);
+  assert.equal(
+    call("settle", { ...nextBound, outcome: "reported" }).receipt.state,
+    "outcome-unknown",
+  );
+  assert.equal(call("reserve", next).state, "denied");
+  assert.equal(
+    call("read", { operationId: next.intent.operationId }).state,
+    "denied",
+  );
+  assert.equal(
+    f.call("read", { operationId: next.intent.operationId }).receipt.state,
+    "outcome-unknown",
+  );
+  assert.equal(
+    f.call("reconcile", {
+      source,
+      operationId: next.intent.operationId,
+      revision: g.revision,
+      observationDigest: next.expectedObservationDigest,
+      observedAtMs: Date.now(),
+    }).receipt.state,
+    "change-observed",
+  );
 });
